@@ -35,3 +35,17 @@ def import_request(conn, request, sid, client, queue):
     if overall!="000" or per_request!="000":
         if code<8: raise ValueError("RFC_IMPORT_UNCERTAIN")
     return dict(apiCode=overall,requestCode=per_request,code=code,steps=added,message=str(result["MESSAGE"]).strip())
+
+def add_queue(conn, request, sid, client, read_queue):
+    """Optional SAP-delivered ST-PI interface; do not reinitialize an existing entry."""
+    if not ID.fullmatch(request): raise ValueError("RFC_INVALID_REQUEST")
+    target=sid+"/"+client
+    if any(x["TRKORR"]==request for x in read_queue(conn,target)):
+        return dict(transportId=request,target=target,alreadyQueued=True)
+    reply=conn.call("/SDF/TMW_MAINTAIN_TR_QUEUE",IV_COMMAND="ADDTOBUFFER",IV_SYSTEM=sid,
+                    IV_REQUEST=request,IV_TARCLI=client,IV_MONITOR="X")
+    if not re.fullmatch(r"0{1,4}",str(reply["EV_TP_RET_CODE"]).strip()):
+        raise ValueError("RFC_QUEUE_ADD_REJECTED")
+    if sum(x["TRKORR"]==request for x in read_queue(conn,target))!=1:
+        raise ValueError("RFC_QUEUE_ADD_UNCERTAIN")
+    return dict(transportId=request,target=target,alreadyQueued=False)
