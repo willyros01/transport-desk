@@ -28,14 +28,18 @@ with Peer(0,sys.argv[1],sys.argv[2],sys.argv[3],'TDLAB','test-only-secret',sys.a
  assert.ok((await sap.call({operation:'CATALOG'})).requests.length);
  assert.equal((await sap.call({operation:'DETAIL',transportId:'DEVK900101'})).request.id,'DEVK900101');
  assert.ok((await sap.call({operation:'QUEUE',target:'QAS/200'})).queue.length);
- const caps=await sap.call({operation:'CAPABILITIES'});assert.equal(caps.ready,false);assert.equal(caps.checks.CATALOG,true);
+ const caps=await sap.call({operation:'CAPABILITIES'});assert.equal(caps.ready,true);assert.equal(caps.checks.CATALOG,true);assert.ok(Object.values(caps.checks).every(Boolean),JSON.stringify(caps));
  const uuid='7a978b09-25cc-4256-897f-bef1f1415c54';
  const imp={operation:'IMPORT',target:'QAS/200',transportId:'DEVK900101',operationId:uuid};
  assert.equal((await sap.call(imp)).code,0);
  assert.equal((await sap.call({operation:'LOG',target:'QAS/200',transportId:'DEVK900101',operationId:uuid})).rows.length,1);
  await assert.rejects(sap.call(imp),/RFC_IMPORT_NOT_IN_QUEUE/);
  assert.equal((await sap.call({...imp,target:'PRD/300'})).code,0);
+ const add={operation:'ADD_QUEUE',target:'DEV/100',transportId:'DEVK900101',force:true,reason:'Lab return',actorId:'operator'};
+ assert.equal((await sap.call(add)).alreadyQueued,false);
+ assert.equal((await sap.call(add)).alreadyQueued,true);
+ assert.equal((await sap.call({...imp,target:'DEV/100',force:true,reason:'Lab return',actorId:'operator'})).code,0);
 
  sap.save({...cfg,sid:'QAS'});await assert.rejects(sap.ping(),/RFC_WRONG_SYSTEM/);
- console.log('Native Node connector, encrypted configuration, route confirmation, capability reporting and fail-closed import: PASS');
+ console.log('Native Node connector, encrypted configuration, route confirmation, capability reporting, QAS/PRD imports, duplicate prevention and return queue: PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{for(const peer of peers)peer.kill();fs.rmSync(root,{recursive:true,force:true});});
