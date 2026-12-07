@@ -43,7 +43,7 @@ function decode(envelope,call,configuration){
   if(!Array.isArray(envelope.requests)||envelope.requests.some(r=>!request.test(r.id)))throw bad('SAP_INVALID_RESPONSE','Invalid transport catalog.');
   return {requests:envelope.requests};
  }
- if(call.operation==='DETAIL'){
+ if(['DETAIL','RELEASE'].includes(call.operation)){
   const r=envelope.request;
   if(!r||r.id!==call.transportId||!Array.isArray(r.objects)||!Array.isArray(r.tasks)||!Array.isArray(r.dependencies))throw bad('SAP_INVALID_RESPONSE','Invalid transport detail.');
   return {request:r};
