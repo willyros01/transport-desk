@@ -19,7 +19,7 @@ from saprfclib.session import Session
 from saprfclib.server import RfcServer
 from saprfclib.types import FieldDesc, FunctionDesc, RFC_IMPORT, RFC_EXPORT, RFC_TABLES, TypeDesc
 from saprfclib.metadata import BOOTSTRAP_GET_FUNCTION_INTERFACE
-from saprfclib.codec import RFCTYPE_CHAR, RFCTYPE_TABLE
+from saprfclib.codec import RFCTYPE_CHAR, RFCTYPE_TABLE, RFCTYPE_INT, RFCTYPE_NUM
 
 MAX_FRAME = 1024 * 1024
 def exact(sock, n):
@@ -93,10 +93,49 @@ DESCRIPTORS.update({
     "TMS_MGR_READ_TRANSPORT_QUEUE":FunctionDesc("TMS_MGR_READ_TRANSPORT_QUEUE",[char("IV_SYSTEM",10,RFC_IMPORT),char("IV_COLLECT_DATA",1,RFC_IMPORT),table("TT_BUFFER","TMSBUFFER")])
 })
 
+# Standard RFC names and minimum read-side lab schema; no claim of full DDIC fidelity.
+STRUCTURES.update({
+    "TMW_TRACKLIST":structure("TMW_TRACKLIST",[("OBJ_NAME",128),("CLIENT",3),("A_DATE",8),("A_TIME",6),("OBJ_TYPE",1),("PROJECT",32),("STEP",1),("STATUS",1),("TEXT",60),("A_USER",12)]),
+    "RFC_DB_FLD":structure("RFC_DB_FLD",[("FIELDNAME",30),("OFFSET",6),("LENGTH",6),("TYPE",1),("FIELDTEXT",60)]),
+    "RFC_DB_OPT":structure("RFC_DB_OPT",[("TEXT",72)]),
+    "TAB512":structure("TAB512",[("WA",512)])
+})
+for f in STRUCTURES["RFC_DB_FLD"].fields:
+    if f.name in ("OFFSET","LENGTH"):f.rfctype=RFCTYPE_NUM
+def integer(name):
+    return FieldDesc(name,RFCTYPE_INT,4,0,4,0,0,direction=RFC_IMPORT)
+DESCRIPTORS.update({
+    "TMW_CFG_READ_CONFIGURATION":FunctionDesc("TMW_CFG_READ_CONFIGURATION",[
+        char("IV_LOCAL_DOMAIN",1,RFC_IMPORT),char("IV_ONLY_ACTIVE",1,RFC_IMPORT),char("IV_ALL_SYSTEMS",1,RFC_IMPORT),table("TT_SYS","TMSCSYS")]),
+    "TMW_GET_LOCAL_TP_BUFFER":FunctionDesc("TMW_GET_LOCAL_TP_BUFFER",[char("IV_SYSTEM",10,RFC_IMPORT),table("ET_TPBUFFER","TMW_TRACKLIST")]),
+    "RFC_READ_TABLE":FunctionDesc("RFC_READ_TABLE",[char("QUERY_TABLE",30,RFC_IMPORT),char("DELIMITER",1,RFC_IMPORT),integer("ROWCOUNT"),table("FIELDS","RFC_DB_FLD"),table("OPTIONS","RFC_DB_OPT"),table("DATA","TAB512")])
+})
+LAB_TABLES={
+    "E070":([("TRKORR",20),("TRFUNCTION",1),("TRSTATUS",1),("TARSYSTEM",10),("AS4USER",12),("STRKORR",20)],
+            [["DEVK900101","K","R","QAS","ALICE",""],["DEVK900102","S","R","","BOB","DEVK900101"]]),
+    "E07T":([("TRKORR",20),("LANGU",1),("AS4TEXT",60)],[["DEVK900101","E","Pricing report update"]]),
+    "E071":([("TRKORR",20),("PGMID",4),("OBJECT",4),("OBJ_NAME",120)],[["DEVK900101","R3TR","PROG","ZPRICING"]])
+}
+def db_read(req):
+    import re
+    table_name=req["QUERY_TABLE"].strip()
+    layout,values=LAB_TABLES[table_name]
+    rows=[dict(zip([f for f,_ in layout],row)) for row in values]
+    for option in req.get("OPTIONS",[]):
+        for clause in option["TEXT"].strip().split(" AND "):
+            match=re.fullmatch(r"(TRKORR|STRKORR|LANGU) = '([A-Z0-9 ]*)'",clause)
+            if not match:raise ValueError("unsupported lab query")
+            rows=[r for r in rows if r[match[1]]==match[2].strip()]
+    fields=[r["FIELDNAME"].strip() for r in req["FIELDS"]]
+    widths=dict(layout);offset=0;meta=[]
+    for f in fields:
+        n=widths[f];meta.append(dict(FIELDNAME=f,OFFSET=str(offset),LENGTH=str(n),TYPE="C",FIELDTEXT=""));offset+=n
+    return dict(FIELDS=meta,DATA=[dict(WA="".join(r[f].ljust(widths[f]) for f in fields)) for r in rows[:req.get("ROWCOUNT",10000)]])
+
 def gfi_row(field, pos):
     def fixed(s,n): return wide(s.ljust(n))
     return (fixed({RFC_IMPORT:"I",RFC_EXPORT:"E",RFC_TABLES:"T"}[field.direction],1)
-            +fixed(field.name,30)+fixed(field.type_desc.name if field.type_desc else "",30)+fixed("",30)+fixed("u" if field.type_desc else "C",1)
+            +fixed(field.name,30)+fixed(field.type_desc.name if field.type_desc else "",30)+fixed("",30)+fixed("u" if field.type_desc else "I" if field.rfctype==RFCTYPE_INT else "C",1)
             +struct.pack("<IIII",pos,0,field.uc_length,0)
             +fixed("",21)+fixed("",79)+fixed("",1))
 
@@ -118,11 +157,20 @@ def dispatch(tlv, state, cfg):
         desc=STRUCTURES.get(req.get("TABNAME","").strip())
         if desc:
             rows=[wide(desc.name.ljust(30))+wide(f.name.ljust(30))+
-                  struct.pack("<HHHHHHHH",i+1,0,f.uc_offset,0,f.uc_length,0,0,0)+wide("C")
+                  struct.pack("<HHHHHHHH",i+1,0,f.uc_offset,0,f.uc_length,0,0,0)+wide("N" if f.rfctype==RFCTYPE_NUM else "C")
                   for i,f in enumerate(desc.fields)]
             return records([(0x0500,b""),(0x0420,b"\0"*4),
                 (0x0301,wide("FIELDS")),(0x0330,struct.pack(">I",1)),
                 (0x0302,struct.pack(">II",138,len(rows))),*[(0x0304,r) for r in rows]])
+    if name=="RFC_READ_TABLE":
+        req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name])
+        return RfcServer({})._build_response(DESCRIPTORS[name],db_read(req))
+    if name=="TMW_CFG_READ_CONFIGURATION":
+        return RfcServer({})._build_response(DESCRIPTORS[name],{"TT_SYS":[{"SYSNAM":sid} for sid in state["systems"]]})
+    if name=="TMW_GET_LOCAL_TP_BUFFER":
+        req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name])
+        rows=state["queues"].get(req["IV_SYSTEM"].strip(),[])
+        return RfcServer({})._build_response(DESCRIPTORS[name],{"ET_TPBUFFER":[dict(OBJ_NAME=r["TRKORR"],CLIENT=r["TARCLI"],TEXT=r["AS4TEXT"]) for r in rows]})
     if name=="TMS_CFG_READ_CONFIGURATION":
         return RfcServer({})._build_response(DESCRIPTORS[name],{"TT_SYS":[{"SYSNAM":sid} for sid in state["systems"]]})
     if name=="TMS_MGR_READ_TRANSPORT_QUEUE":
