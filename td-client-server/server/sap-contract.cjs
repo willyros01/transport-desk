@@ -34,6 +34,10 @@ function decode(envelope,call,configuration){
   return {...envelope,tmsValidated:false};
  }
  if(envelope.operation!==call.operation)throw bad('SAP_INVALID_RESPONSE','RFC operation mismatch.');
+ if(call.operation==='CAPABILITIES'){
+  if(typeof envelope.ready!=='boolean'||!envelope.checks||!Array.isArray(envelope.pending)||Object.values(envelope.checks).some(v=>typeof v!=='boolean'))throw bad('SAP_INVALID_RESPONSE','Invalid RFC capability report.');
+  return {ready:envelope.ready,checks:envelope.checks,pending:envelope.pending};
+ }
  if(call.operation==='DISCOVER'){
   const inv=envelope.routeInventory;
   if(!Array.isArray(envelope.systems)||envelope.systems.some(s=>!/^([A-Z][A-Z0-9]{2})$/.test(s))||!inv||!/^\d{4}$/.test(inv.version)||!Array.isArray(inv.consolidation)||!Array.isArray(inv.delivery)||!Array.isArray(inv.groups))throw bad('SAP_INVALID_RESPONSE','Invalid SAP route inventory.');
