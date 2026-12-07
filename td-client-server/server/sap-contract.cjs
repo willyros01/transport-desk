@@ -34,9 +34,14 @@ function decode(envelope,call,configuration){
   return {...envelope,tmsValidated:false};
  }
  if(envelope.operation!==call.operation)throw bad('SAP_INVALID_RESPONSE','RFC operation mismatch.');
- if(call.operation==='CAPABILITIES'){
-  if(envelope.ready!==false||!Array.isArray(envelope.pending)||!envelope.checks||['LANDSCAPE','QUEUE','STATUS'].some(k=>typeof envelope.checks[k]!=='boolean'))throw bad('SAP_INVALID_RESPONSE','Invalid RFC capability report.');
-  return {ready:false,checks:envelope.checks,pending:envelope.pending};
+ if(call.operation==='CATALOG'){
+  if(!Array.isArray(envelope.requests)||envelope.requests.some(r=>!request.test(r.id)))throw bad('SAP_INVALID_RESPONSE','Invalid transport catalog.');
+  return {requests:envelope.requests};
+ }
+ if(call.operation==='DETAIL'){
+  const r=envelope.request;
+  if(!r||r.id!==call.transportId||!Array.isArray(r.objects)||!Array.isArray(r.tasks)||!Array.isArray(r.dependencies))throw bad('SAP_INVALID_RESPONSE','Invalid transport detail.');
+  return {request:r};
  }
  if(call.operation==='QUEUE'){
   if(!Array.isArray(envelope.rows))throw bad('SAP_INVALID_RESPONSE','Queue table missing.');
