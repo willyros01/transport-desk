@@ -33,8 +33,21 @@ function decode(envelope,call,configuration){
   if(envelope.pingVerified!==true)throw bad('SAP_INVALID_RESPONSE','SAP did not confirm the RFC ping.');
   return {...envelope,tmsValidated:false};
  }
- // Standard RFC output is intentionally not accepted as a commissioned workflow
- // until its native field mapping and authorization are verified.
+ if(envelope.operation!==call.operation)throw bad('SAP_INVALID_RESPONSE','RFC operation mismatch.');
+ if(call.operation==='QUEUE'){
+  if(!Array.isArray(envelope.rows))throw bad('SAP_INVALID_RESPONSE','Queue table missing.');
+  const queue=envelope.rows.filter(r=>String(r.TARCLI||'').trim()===call.target.split('/')[1]).map(r=>({id:String(r.TRKORR||'').trim(),description:String(r.AS4TEXT||'').trim(),status:'Released',objects:[],tasks:[]}));
+  if(queue.some(r=>!request.test(r.id)))throw bad('SAP_INVALID_RESPONSE','Invalid transport in queue.');
+  return {queue,target:call.target};
+ }
+ if(call.operation==='IMPORT'){
+  if(typeof envelope.tpKey!=='string'||!envelope.tpKey.trim())throw bad('SAP_IMPORT_UNCERTAIN','Import outcome unknown; never redispatch automatically.');
+  return {tpKey:envelope.tpKey};
+ }
+ if(call.operation==='STATUS'){
+  if(!Array.isArray(envelope.rows))throw bad('SAP_INVALID_RESPONSE','Missing tp status rows.');
+  return {rows:envelope.rows};
+ }
  throw bad('STANDARD_RFC_MAPPING_UNVERIFIED','Standard SAP RFC response received; workflow mapping is not yet validated.');
 }
 module.exports={input,decode,normalize};

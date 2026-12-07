@@ -38,7 +38,17 @@ def execute(cfg, request):
         if op=="QUEUE":
             result=conn.call(STANDARD[op],IV_SYSTEM=request["target"].split("/")[0],IV_COLLECT_DATA="X")
             return dict(reply,operation=op,standardFunction=STANDARD[op],rows=result["TT_BUFFER"])
-        # No mutations until standard signatures and completion correlation are proven.
+        if op=="IMPORT":
+            if request.get("force"): raise ValueError("STANDARD_RFC_OPERATION_NOT_VALIDATED")
+            sid,client=request["target"].split("/")
+            result=conn.call(STANDARD[op],IV_SYSTEM=sid,IV_REQUEST=request["transportId"],IV_CLIENT=client)
+            key=str(result.get("EV_TPSTAT_KEY","")).strip()
+            if not key: raise ValueError("SAP_IMPORT_UNCERTAIN")
+            return dict(reply,operation=op,tpKey=key)
+        if op=="STATUS":
+            result=conn.call(STANDARD[op],IV_SYSTEM=request["target"].split("/")[0],IV_READ_TPSTAT="X")
+            return dict(reply,operation=op,rows=result["TT_TPSTAT"])
+        # Other mutations remain blocked until their interfaces are mapped.
         raise ValueError("STANDARD_RFC_OPERATION_NOT_VALIDATED")
     finally:
         conn.close()

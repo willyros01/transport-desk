@@ -109,18 +109,19 @@ async function start() {
     if(operation.backendIdentity!==backendIdentity())throw model.error(409,'This operation belongs to a different or older backend configuration. Reconcile its original SAP operation before changing the connection.');
     let job;
     try {
-      if (operation.status !== 'Prepared') {
-        try { ({job} = await callDev('STATUS', {target: operation.target, operationId: operation.operationId})); }
-        catch (failure) {
-          if (failure.code !== 'OPERATION_NOT_FOUND' || operation.status === 'Running') throw failure;
-          // Confirmed absence permits dispatch with the SAME persistent operation ID.
-        }
-      }
-      if (!job) {
-        model.updateOperation(operation.operationId, {status: 'Dispatching'});
+      if(operation.status==='Prepared'){
+        model.updateOperation(operation.operationId,{status:'Dispatching'});
         const {record}=model.getRequest(id);
-        ({job} = await callDev('IMPORT', {target: operation.target, transportId: operation.transportId, operationId: operation.operationId, actorId: record.override?.actorId || record.approvals.at(-1)?.actorId || record.requesterId, reason: record.override?.reason || record.force?.reason || record.reason,force:record.force?.enabled===true}));
+        const result=await callDev('IMPORT',{target:operation.target,transportId:operation.transportId,operationId:operation.operationId,actorId:record.override?.actorId||record.approvals.at(-1)?.actorId||record.requesterId,reason:record.override?.reason||record.force?.reason||record.reason,force:record.force?.enabled===true});
+        operation=model.updateOperation(operation.operationId,{status:'Running',tpKey:result.tpKey});
       }
+      if(!operation.tpKey)throw model.error(409,'Import dispatch outcome is uncertain. Reconcile in SAP; automatic redispatch is prohibited.');
+      const {rows}=await callDev('STATUS',{target:operation.target,operationId:operation.operationId});
+      const matches=rows.filter(r=>String(r.TIMESTAMP||'').trim()===operation.tpKey&&String(r.TRKORR||'').trim()===operation.transportId);
+      if(matches.length!==1)throw model.error(502,'No unique matching SAP import status; do not redispatch.');
+      const row=matches[0],final=String(row.STATUS||'').trim()==='F',code=String(row.RETCODE??'').trim();
+      if(final&&!/^\d{1,4}$/.test(code))throw model.error(502,'Invalid SAP final return code.');
+      job={operationId:operation.operationId,transportId:operation.transportId,target:operation.target,jobId:operation.tpKey,status:final?'Completed':'Running',code:final?Number(code):null,finishedAt:final?new Date().toISOString():null,steps:[{message:'Matched SAP tp status key '+operation.tpKey,code:final?Number(code):null}]};
       model.updateOperation(operation.operationId, {status: job.status, jobId: job.jobId, steps: job.steps, lastError: null});
       if (job.status === 'Completed') return model.finishOperation(id, job, trigger, rfc.mode);
       return {transportId: operation.transportId, result: 'Import running', code: null, operationId: operation.operationId};
