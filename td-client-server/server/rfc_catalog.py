@@ -4,7 +4,7 @@ import re
 HEADER = ("TRKORR", "TRFUNCTION", "TRSTATUS", "TARSYSTEM", "AS4USER", "STRKORR")
 FIELDS = {"E070":HEADER, "E07T":("TRKORR","LANGU","AS4TEXT"), "E071":("TRKORR","PGMID","OBJECT","OBJ_NAME")}
 FIELDS.update({"TCEVERS":("VERSION","ACTIVE"),"TCERELE":("VERSION","TRANSLAYER","INTSYS","CONSYS"),
-               "TCEDELI":("VERSION","FROMSYSTEM","FROMCLIENT","TOSYSTEM","INACTIVE")})
+               "TCEDELI":("VERSION","FROMSYSTEM","FROMCLIENT","TOSYSTEM","INACTIVE"),"TCETARG":("VERSION","TARG_GROUP","TARSYSTEM","TARCLIENT")})
 ID = re.compile(r"[A-Z][A-Z0-9]{2}K[A-Z0-9]{6}")
 STATUS = {"D":"Modifiable","L":"Protected","N":"Released (protected)","O":"Release started","R":"Released"}
 TYPE = {"K":"Workbench","W":"Customizing","T":"Transport of copies"}
@@ -66,9 +66,10 @@ def route_inventory(conn):
     where="VERSION = '"+version+"'"
     consolidation=read(conn,"TCERELE",where)
     delivery=read(conn,"TCEDELI",where)
-    if any(r["VERSION"]!=version for r in consolidation+delivery):
+    groups=read(conn,"TCETARG",where)
+    if any(r["VERSION"]!=version for r in consolidation+delivery+groups):
         raise ValueError("RFC_ROUTE_VERSION_MISMATCH")
-    return dict(version=version,consolidation=consolidation,delivery=[r for r in delivery if not r["INACTIVE"]])
+    return dict(version=version,consolidation=consolidation,delivery=[r for r in delivery if not r["INACTIVE"]],groups=groups)
 
 def release(conn, request, sid):
     """Release an existing request only, never implicitly release its tasks."""
