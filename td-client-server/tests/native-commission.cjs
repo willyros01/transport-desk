@@ -11,6 +11,7 @@ const {createAuthority, issue} = require(path.join(workspace, 'td-owner-tools/is
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'td-integration-'));
 const product = path.join(root, 'product');
 const runtime = path.join(root, 'runtime');
+const split=process.env.TD_TEST_SPLIT_DIR;
 const keyStore = path.join(root, 'owner');
 const jobs = [];
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -45,8 +46,9 @@ function client(ca) {
 (async()=>{
  try {
   const packaged=process.env.TD_TEST_PACKAGE_ROOT;
-  fs.cpSync(packaged||source, product, {recursive:true,filter:src=>!src.split(path.sep).includes('tests')&&(packaged||!src.split(path.sep).includes('node_modules'))});
-  if(!packaged){fs.symlinkSync(path.join(source,'server/node_modules'),path.join(product,'server/node_modules'),'dir');
+  if(split){for(const name of ['Server','Client','Simulator','Owner'])execFileSync('unzip',['-q',path.join(split,'TD-'+name+'-0.4.0.zip'),'-d',root]);}
+  fs.cpSync(split?path.join(root,'TD-Server'):packaged||source, product, {recursive:true,filter:src=>!src.split(path.sep).includes('tests')&&(packaged||split||!src.split(path.sep).includes('node_modules'))});
+  if(!packaged&&!split){fs.symlinkSync(path.join(source,'server/node_modules'),path.join(product,'server/node_modules'),'dir');
   fs.symlinkSync(path.join(source,'shared/node_modules'),path.join(product,'shared/node_modules'),'dir');}
   let classes;
   if(sapPath){classes=path.join(root,'jco-fixture');fs.mkdirSync(classes);execFileSync('java',[path.join(source,'tests/jco-fixture/Compile.java'),path.join(source,'tests/jco-fixture'),classes],{stdio:'pipe'});}
@@ -54,7 +56,8 @@ function client(ca) {
   delete env.TD_OIDC_ISSUER;delete env.TD_OIDC_CLIENT_ID;delete env.TD_OIDC_CLIENT_SECRET;
   execFileSync(process.execPath,[path.join(product,'setup.cjs'),'--host','localhost'],{env,stdio:'pipe'});
   createAuthority(keyStore,product,'Integration owner passphrase only 42!');
-  const ca=fs.readFileSync(path.join(runtime,'tls/root.crt'));
+  let ca=fs.readFileSync(path.join(runtime,'tls/root.crt'));
+  const serverCa=ca;
   const p12=path.join(root,'mail.p12');
   execFileSync('openssl',['pkcs12','-export','-out',p12,'-inkey',path.join(runtime,'tls/server.key'),'-in',path.join(runtime,'tls/server.crt'),'-passout','pass:fixture-only'],{stdio:'pipe'});
   const green=path.join(workspace,'test-tools/greenmail.jar');
@@ -63,6 +66,14 @@ function client(ca) {
     '-Dgreenmail.users=td:mail-password@company.test,manager:review-password@company.test',
     '-Dgreenmail.tls.keystore.file='+p12,'-Dgreenmail.tls.keystore.password=fixture-only','-jar',green]);
   const supervisor=child(process.execPath,[path.join(product,'run.cjs')],{env:{...env,NODE_EXTRA_CA_CERTS:path.join(runtime,'tls/root.crt')}});
+  if(split){
+    const clientRoot=path.join(root,'client-runtime'),clientProduct=path.join(root,'TD-Client');
+    const clientEnv={...env,TD_RUNTIME_DIR:clientRoot};
+    await until(()=>new Promise(resolve=>https.get('https://127.0.0.1:18766/api/health',{ca:serverCa},r=>{r.resume();resolve(r.statusCode===200)}).on('error',()=>resolve(false))),'separate server startup');
+    execFileSync(process.execPath,[path.join(clientProduct,'setup.cjs'),'--host','localhost','--server-url','https://127.0.0.1:18766','--server-ca',path.join(runtime,'tls/root.crt')],{env:clientEnv,stdio:'pipe'});
+    ca=fs.readFileSync(path.join(clientRoot,'tls/root.crt'));
+    child(process.execPath,[path.join(clientProduct,'run.cjs')],{env:clientEnv});
+  }
   const admin=client(ca), requester=client(ca), anonymous=client(ca);
   await until(()=>admin('/api/health'),'HTTPS startup');
   const initial=await admin('/api/session');assert(initial.bootstrapRequired);assert.equal(initial.user,null);assert.equal(initial.licensing.activated,false);
@@ -83,7 +94,7 @@ function client(ca) {
   await admin('/api/setup/start-hosts',{},404);
   await admin('/api/setup/wizard',{step:0},409);
   const ports=[19330,19331,19332], ids=['DEV','QAS','PRD'], clients=['100','200','300'];
-  for(let i=0;i<3;i++)child(process.env.TD_PYTHON||'python3',[path.join(source,'simulator/native/peer.py'),'--sid',ids[i],'--sysnr','0'+i,'--client',clients[i],'--port',String(ports[i]),'--state-file',path.join(root,'lab.json')],{env:{...env,TD_LAB_RFC_USER:'TDLAB',TD_LAB_RFC_PASSWORD:'test-only-secret'}});
+  for(let i=0;i<3;i++)child(process.env.TD_PYTHON||'python3',[split?path.join(root,'TD-Simulator/peer.py'):path.join(source,'simulator/native/peer.py'),'--sid',ids[i],'--sysnr','0'+i,'--client',clients[i],'--port',String(ports[i]),'--state-file',path.join(root,'lab.json')],{env:{...env,TD_LAB_RFC_USER:'TDLAB',TD_LAB_RFC_PASSWORD:'test-only-secret'}});
   await sleep(500);
   await admin('/api/admin/sap-setup',{sid:'DEV',host:'127.0.0.1',port:String(ports[0]),sysnr:'00',client:'100',user:'TDLAB',password:'test-only-secret'});
   await step(0);
@@ -148,12 +159,12 @@ function client(ca) {
   await until(async()=>(await admin('/api/admin')).messages.some(m=>m.status==='Sent'&&m.to==='manager@company.test'&&m.role===reviewerRole),'approval delivery');
   const {ImapFlow}=require(path.join(source,'server/node_modules/imapflow'));
   const {simpleParser}=require(path.join(source,'server/node_modules/mailparser'));
-  const mailbox=new ImapFlow({host:'localhost',port:19993,secure:true,auth:{user:'manager',pass:'review-password'},tls:{ca},logger:false});
+  const mailbox=new ImapFlow({host:'localhost',port:19993,secure:true,auth:{user:'manager',pass:'review-password'},tls:{ca:serverCa},logger:false});
   mailbox.on('error',()=>{});await mailbox.connect();const lock=await mailbox.getMailboxLock('INBOX',{readOnly:true});
   let parsed;try{const message=await mailbox.fetchOne('1',{source:true});parsed=await simpleParser(message.source)}finally{lock.release();await mailbox.logout()}
   const link=String(parsed.text).match(/Approve: (mailto:[^\r\n]+)/)[1];
   const subject=new URL(link).searchParams.get('subject');assert(subject.startsWith('TD-REPLY APPROVE '));
-  const transport=require(path.join(source,'server/node_modules/nodemailer')).createTransport({host:'localhost',port:19465,secure:true,auth:{user:'manager',pass:'review-password'},tls:{ca}});
+  const transport=require(path.join(source,'server/node_modules/nodemailer')).createTransport({host:'localhost',port:19465,secure:true,auth:{user:'manager',pass:'review-password'},tls:{ca:serverCa}});
   await transport.sendMail({from:'manager@company.test',to:'td@company.test',subject,text:'Reason: '});transport.close();
   await until(async()=>{await admin('/api/admin/check-inbox',{});return (await requester('/api/dev')).requests.find(r=>r.id===record.id).approvals.length===1},'email approval');
   await admin('/api/run-worker',{});
