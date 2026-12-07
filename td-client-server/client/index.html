@@ -10,7 +10,7 @@
 <body>
   <main>
     <header>
-      <p>Transport Desk Client · 0.4.0</p>
+      <p>Transport Desk Client · 0.4.1</p>
       <h1>Transport management</h1>
       <p>Worker entry point <strong id="entry-system">Not yet discovered</strong></p>
       <p id="scheduler-status" role="status"></p>
@@ -125,7 +125,7 @@
 </div><div data-wizard-step="6"><h3>Validate and enable operations</h3>
       <form id="setup-proof-form">
         <h3>Authorized transport test</h3>
-        <p>This action imports a real queued transport into the selected destination. Use only a dedicated, approved commissioning transport. Startup checks will not repeat the import.</p>
+        <p>This action imports a real queued transport into the selected destination. On a configured forced-return route this can also add the request to the destination queue. Use only a dedicated, approved commissioning transport. Startup checks will not repeat the import.</p>
         <label>Enabled route<select name="routeId" required></select></label>
         <label>Dedicated released transport ID<input name="transportId" required pattern="[A-Z][A-Z0-9]{2}K[A-Z0-9]{6}"></label>
         <label><input name="confirm" type="checkbox" required>I authorize this specific test import into the selected destination.</label>
