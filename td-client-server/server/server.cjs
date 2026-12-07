@@ -80,7 +80,6 @@ async function start() {
 
   let refreshInFlight=null, lastRefresh=0;
   async function refreshBackend(force=true) {
-    if (!['pseudo','sap'].includes(rfc.mode)) return;
     if(refreshInFlight)return refreshInFlight;
     if(!force&&Date.now()-lastRefresh<5000)return;
     const identity=backendIdentity();
@@ -93,15 +92,15 @@ async function start() {
       catch (failure) { queues[target] = prior.queues[target] || []; systemStatus[target] = {online: false, error: failure.message}; }
     }));
     if(identity!==backendIdentity())throw model.error(409,'The backend changed during discovery. Refresh the configured connection.');
-    model.syncBackend({landscape, catalog, queues, systemStatus, requiresAssignment: rfc.mode === 'pseudo'});
+    model.syncBackend({landscape, catalog, queues, systemStatus, requiresAssignment: false});
     lastRefresh=Date.now();
     })();
     try{return await refreshInFlight;}finally{refreshInFlight=null;}
   }
 
   function backendIdentity() {
-    const cfg=rfc.mode==='sap'?require('./sap-connection.cjs').configuration():{root:require('../simulator/common.cjs').root()};
-    return require('node:crypto').createHash('sha256').update(JSON.stringify({mode:rfc.mode,sid:cfg.sid,host:cfg.host,sysnr:cfg.sysnr,client:cfg.client,root:cfg.root})).digest('hex');
+    const cfg=require('./sap-connection.cjs').configuration();
+    return require('node:crypto').createHash('sha256').update(JSON.stringify({sid:cfg.sid,host:cfg.host,sysnr:cfg.sysnr,client:cfg.client,programId:cfg.programId,gatewayService:cfg.gatewayService})).digest('hex');
   }
   async function asynchronousImport(id, trigger) {
     let operation = model.operationFor(id);
@@ -133,17 +132,13 @@ async function start() {
 
   function importThroughDev(id, trigger) {
     const work = importTail.then(async () => {
-      if(['pseudo','sap'].includes(rfc.mode))await refreshBackend();
+      await refreshBackend();
       commission.assertOperational();
       const {record: submitted} = model.getRequest(id);
       const currentRoute = model.landscape.routes.find(route => route.id === submitted.route.id);
       if (!commission.routeEnabled(submitted.route.id) || !currentRoute || currentRoute.from !== submitted.route.from || currentRoute.to !== submitted.route.to) throw model.error(409, 'This route is disabled or its target changed. The request must be reviewed before import.');
       if (!submitted.override && JSON.stringify(currentRoute.approvers) !== JSON.stringify(submitted.route.approvers)) throw model.error(409, 'Approval requirements changed after submission. Review this request explicitly before import.');
-      if (['pseudo','sap'].includes(rfc.mode)) { const result = await asynchronousImport(id, trigger); mail.tick(); return result; }
-      const {record, existing} = model.prepareImport(id);
-      if (existing) return existing;
-      const reply = await callDev('IMPORT', {transportId: record.transportId, target: record.route.to});
-      const result = model.importRequest(id, trigger, reply.code, rfc.mode); mail.tick(); return result;
+      const result = await asynchronousImport(id, trigger); mail.tick(); return result;
     });
     importTail = work.catch(() => {});
     return work;
@@ -194,7 +189,7 @@ async function start() {
         return;
       }
       if (method === 'GET' && route === '/api/health') {
-        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.3.2', simulator: ['mock','pseudo'].includes(rfc.mode), operational: commission.operational()});
+        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.3.2', operational: commission.operational()});
       }
       if (method === 'GET' && route === '/auth/silent') {
         try { await auth.begin(response, returnTo, {silent: true}); }
@@ -263,37 +258,18 @@ async function start() {
         if (method === 'POST' && route === '/api/setup/validate') return json(response, 200, await commission.validate(user));
         if (method === 'POST' && route === '/api/setup/complete') return json(response, 200, commission.complete(user));
         if (method === 'POST' && route === '/api/setup/mail-test') return json(response, 200, await mail.verifyRoundTrip(user));
-        if (route === '/api/setup/simulator-landscape') {
-          if (rfc.mode !== 'pseudo') throw model.error(409, 'This configuration belongs to the standalone simulated SAP landscape.');
-          if (method === 'POST') {
-            const {landscape} = await callDev('SET_LANDSCAPE', {landscape: data});
-            await require('../simulator/gateway-deployment.cjs').deploy();
-            await refreshBackend();
-            return json(response, 200, {landscape});
-          }
-          if (method === 'GET') return json(response, 200, await callDev('LANDSCAPE'));
-        }
-        if (method === 'POST' && route === '/api/setup/discover') { if(rfc.mode==='pseudo')await require('../simulator/gateway-deployment.cjs').deploy(); await refreshBackend(); return json(response, 200, {...commission.status(), landscape: model.landscape}); }
-        if (method === 'POST' && route === '/api/setup/start-hosts') {
-          if (rfc.mode !== 'pseudo') throw model.error(409, 'This action requires the standalone pseudo-SAP backend.');
-          const control = require('../simulator/control.cjs');
-          let systems = []; try { systems = Object.values(require('../simulator/common.cjs').domain().systems); } catch {}
-          for (const role of ['DEV', 'QAS', 'PRD']) await control.start(systems.find(system => system.role === role)?.sid || role, role);
-          const deployment=await require('../simulator/gateway-deployment.cjs').deploy();
-          await refreshBackend(); return json(response, 200, {...commission.status(),deployment});
-        }
+        if (method === 'POST' && route === '/api/setup/discover') { await refreshBackend(); return json(response, 200, {...commission.status(), landscape: model.landscape}); }
         throw model.error(404, 'Setup endpoint not found.');
       }
       if (!route.startsWith('/api/admin')) commission.assertOperational();
 
       if (method === 'GET' && route === '/api/dev') {
-        if (['pseudo','sap'].includes(rfc.mode)) { try { await refreshBackend(false); } catch {} }
+        try { await refreshBackend(false); } catch {}
         const state = model.snapshot();
         const visible = state.requests.filter(record => access.canSee(user, record));
         const allowed = model.landscape.routes.filter(item => commission.routeEnabled(item.id) && access.permitted(user, item.id, 'request'));
-        let connectionMode = rfc.mode;
-        if(['pseudo','sap'].includes(rfc.mode)){if(Object.values(state.systemStatus||{}).length&&!Object.values(state.systemStatus||{}).some(item=>item.online))connectionMode='offline';}
-        else {try { await callDev('PING'); } catch { connectionMode = 'offline'; }}
+        let connectionMode = 'sap';
+        if(Object.values(state.systemStatus||{}).length&&!Object.values(state.systemStatus||{}).some(item=>item.online))connectionMode='offline';
         return json(response, 200, {
           ...state, connectionMode,
           requests: visible.map(record => ({...record, canReview: access.canReview(user, record)})),
@@ -312,7 +288,7 @@ async function start() {
         return json(response, 200, await callDev('LOG', {target: operation.target, operationId: operation.operationId}));
       }
       if (method === 'POST' && route === '/api/requests') {
-        if (['pseudo','sap'].includes(rfc.mode)) await refreshBackend();
+        await refreshBackend();
         if (!commission.routeEnabled(data.routeId)) throw model.error(403, 'This route is not enabled for this installation.');
         const scopes = access.routeIds.filter(id => access.permitted(user, id, 'request'));
         const record = model.submit(data, user, scopes);
@@ -338,9 +314,7 @@ async function start() {
       }
       if (!user.admin) throw model.error(403, 'Administrator access required.');
       if (method === 'GET' && route === '/api/admin/transports') {
-        if (!['pseudo','sap'].includes(rfc.mode)) throw model.error(409, 'Choose a transport backend first.');
-        if(rfc.mode==='pseudo')await callDev('SET_USERS', {users: access.accounts().map(({id,name,enabled,authType}) => ({id,name,enabled,authType}))});
-        return json(response, 200, {catalog: (await callDev('CATALOG')).requests, simulation:rfc.mode==='pseudo',
+        return json(response, 200, {catalog: (await callDev('CATALOG')).requests,
           users: access.accounts().filter(item => item.enabled && item.authType !== 'email'),
           routes:model.landscape.routes,requestRoutes:model.landscape.routes.filter(route=>route.from.startsWith(model.landscape.entry+'/'))});
       }
@@ -356,22 +330,11 @@ async function start() {
         catch(failure){change.status='Unknown';change.error=failure.message;storeChange();throw failure;}
       }
       if (method === 'GET' && route === '/api/admin/transport-detail') {
-        if(rfc.mode==='sap')return json(response,200,await callDev('DETAIL',{transportId:url.searchParams.get('transport')}));
-        const {requests}=await callDev('CATALOG');const record=requests.find(item=>item.id===url.searchParams.get('transport'));
-        if(!record)throw model.error(404,'Transport not found.');return json(response,200,{request:record});
+        return json(response,200,await callDev('DETAIL',{transportId:url.searchParams.get('transport')}));
       }
       if (method === 'POST' && route === '/api/admin/release-transport') {
         commission.assertOperational();
-        if (!['pseudo','sap'].includes(rfc.mode)) throw model.error(409, 'Choose a transport backend first.');
         const result = await callDev('RELEASE', {transportId: data.transportId, actorId: user.id,reason: typeof data.reason==='string'?data.reason:'Release requested by '+user.id});
-        await refreshBackend(); return json(response, 200, result);
-      }
-      if (method === 'POST' && route === '/api/admin/transport-assignment') {
-        if (rfc.mode !== 'pseudo') throw model.error(409, 'This operation requires the standalone pseudo-SAP host.');
-        const users = access.accounts().filter(item => item.enabled && item.authType !== 'email');
-        if (!users.some(item => item.id === data.creatorId) || !users.some(item => item.id === data.requesterId && model.landscape.routes.some(route=>route.from.startsWith(model.landscape.entry+'/')&&access.permitted(item,route.id,'request')))) throw model.error(400, 'Choose an enabled creator and a requester authorized for the development route.');
-        await callDev('SET_USERS', {users: users.map(({id,name,enabled,authType}) => ({id,name,enabled,authType}))});
-        const result = await callDev('ASSIGN', {transportId: data.transportId, creatorId: data.creatorId, requesterId: data.requesterId, actorId: user.id});
         await refreshBackend(); return json(response, 200, result);
       }
       if (method === 'GET' && route === '/api/admin') {
@@ -394,7 +357,6 @@ async function start() {
       if (method === 'POST' && route === '/api/admin/users') {
         if (data.password && data.password !== data.confirmPassword) throw model.error(400, 'Enter and confirm the same password.');
         const saved = await access.saveUser(data, user);
-        if (rfc.mode === 'pseudo') callDev('SET_USERS', {users: access.accounts().map(({id,name,enabled,authType}) => ({id,name,enabled,authType}))}).catch(() => {});
         mail.tick();
         return json(response, 200, saved);
       }
@@ -416,7 +378,7 @@ async function start() {
   web.headersTimeout = 15_000;
   web.listen(port, process.env.TD_SERVER_BIND || '127.0.0.1', () => {
     console.log('TD server 0.3.2 listening at ' + serverOrigin);
-    commission.startup().catch(e => console.error('Startup check:',e.message));
+    (async()=>{if(require('./sap-connection.cjs').configuration().host)await refreshBackend();await commission.startup();})().catch(e=>console.error('Startup check:',e.message));
     console.log('Automatic scheduler runs every ' + interval / 1000 + ' seconds.');
   });
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {

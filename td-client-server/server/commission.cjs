@@ -12,37 +12,34 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, cert, backend
   const load = () => fs.existsSync(file) ? read(file) : {schema: 1, settings: {}, checks: [], commissioned: null};
   function fingerprint() {
     const state = load();
-    let backendLandscape = null;
-    if (backend.mode === 'pseudo') { try { const current=require('../simulator/transport-area.cjs').readLandscape(); backendLandscape={systems:current.systems,routes:current.routes,transportDirectory:require('../simulator/transport-area.cjs').area()}; } catch { backendLandscape='not-configured'; } }
-    return createHash('sha256').update(JSON.stringify({settings: state.settings, backendLandscape, access: access.configuration(),
+    return createHash('sha256').update(JSON.stringify({settings: state.settings, backendLandscape: {entry:landscape.entry,systems:landscape.systems,routes:landscape.routes}, access: access.configuration(),
       credentialRevisions: require('./identities.cjs') && access.accounts().filter(u => u.authType === 'local')
         .map(u => [u.id, require('./identities.cjs').revision(u.id)]),
       vault: vault.open(), cert: String(cert), origin: publicOrigin, backend: backend.mode,
       issuer: process.env.TD_OIDC_ISSUER || '', client: process.env.TD_OIDC_CLIENT_ID || ''})).digest('hex');
   }
   let startupPassed = false, startupRunning = false;
-  const steps = ["mode","connection","routes","sso","people","mail","validation"];
+  const steps = ["connection","discovery","routes","sso","people","mail","validation"];
   function operational() {
     const state = load();
-    return Boolean(startupPassed && require('./licensing.cjs').status().activated && state.commissioned && state.commissioned.fingerprint === fingerprint() &&
-      ((state.settings.mode === 'simulation' && ['mock', 'pseudo'].includes(backend.mode)) || (state.settings.mode === 'sap' && backend.mode === 'sap')));
+    return Boolean(startupPassed && require('./licensing.cjs').status().activated && state.commissioned && state.commissioned.fingerprint === fingerprint() );
   }
   function assertOperational() {
     if (!operational()) throw error(423, 'Setup is incomplete or has changed. An administrator must finish and validate configuration before operations are allowed.');
   }
   function save(input, actor) {
     if (!actor?.admin) throw error(403, 'Administrator access required.');
-    if (!['simulation', 'sap'].includes(input.mode) || !Array.isArray(input.routes) || !input.routes.length ||
-        input.routes.some(id => !landscape.routes.some(route => route.id === id))) throw error(400, 'Choose an operating mode and at least one valid route.');
+    if (!Array.isArray(input.routes) || !input.routes.length ||
+        input.routes.some(id => !landscape.routes.some(route => route.id === id))) throw error(400, 'Choose at least one valid discovered route.');
     const state = load();
-    if (state.settings.mode !== input.mode || state.wizardStep !== 2) throw error(409, "Complete mode and connection steps first.");
+    if (state.wizardStep !== 2) throw error(409, "Complete connection and discovery first.");
     const approvalRequired = {};
     for (const route of landscape.routes) {
       const required = input.approvalRequired?.[route.id] ?? true;
       if (typeof required !== 'boolean') throw error(400, 'Choose whether approval is required for each route.');
       approvalRequired[route.id] = required;
     }
-    state.settings = {mode: input.mode, routes: [...new Set(input.routes)], approvalRequired, emailRequired: true};
+    state.settings = {routes: [...new Set(input.routes)], approvalRequired, emailRequired: true};
     state.commissioned = null; state.checks = []; state.changedBy = actor.id; state.changedAt = new Date().toISOString();
     write(file, state); require('./model.cjs').refreshWorkflow(); return status();
   }
@@ -50,10 +47,8 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, cert, backend
     const state = load();
     return {...state, wizardStep: state.wizardStep ?? 0, steps, startupRunning, startupPassed, operational: operational(), needsSetup: !operational(),
       validationCurrent: state.validatedFingerprint === fingerprint(),
-      backend: {mode: backend.mode, protocol: backend.mode === 'pseudo' ? 'td-pseudo-sap-tls-json' : backend.mode === 'mock' ? 'tcp-json-simulation' : 'sap-rfc'},
-      ssoConfigured: auth.hasSso, mailVerification: mail.verification(),
-      supportedModes: [{id: 'simulation', label: 'Simulated SAP operations (TCP/JSON; not SAP RFC)'},
-        {id: 'sap', label: 'SAP RFC through the installed Transport Desk gateway'}]};
+      backend: {protocol:'sap-rfc'},
+      ssoConfigured: auth.hasSso, mailVerification: mail.verification()};
   }
   async function validate(actor, internal = false) {
     if (!actor?.admin) throw error(403, 'Administrator access required.');
@@ -63,7 +58,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, cert, backend
     const state = load();
     const initialFingerprint = fingerprint();
     check('license', 'Installation license activated', require('./licensing.cjs').status().activated, 'A valid owner-issued key must have been consumed for this installation.');
-    check('mode', 'Operating mode and routes', ['simulation', 'sap'].includes(state.settings.mode) && state.settings.routes?.length, 'Choose the back end and enable only the routes you will use.');
+    check('mode', 'Discovered routes', state.settings.routes?.length && state.settings.routes.every(id=>landscape.routes.some(r=>r.id===id)), 'Enable only discovered routes.');
     const probe = path.join(storeRoot, '.write-check');
     let writable = false;
     try { fs.writeFileSync(probe, 'ok', {flag: 'wx', mode: 0o600}); fs.unlinkSync(probe); writable = process.platform === 'win32' || (fs.statSync(storeRoot).mode & 0o077) === 0; } catch {}
@@ -94,17 +89,12 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, cert, backend
     let pingOk = false;
     try {
       await backend.call({operation: 'PING'});
-      if (['pseudo','sap'].includes(backend.mode)) for (const target of new Set(routes.flatMap(route => [route.from, route.to]))) await backend.call({operation: 'QUEUE', target});
+      for (const target of new Set(routes.flatMap(route => [route.from, route.to]))) await backend.call({operation: 'QUEUE', target});
       pingOk = true;
     } catch {}
-    check('connection', 'Backend connection', pingOk, backend.mode === 'sap' ? 'Genuine SAP RFC ping is separate from TMS import validation.' : 'Network simulation only. This is not genuine SAP RFC.');
-    let adapterReady = state.settings.mode === 'simulation' && ['mock','pseudo'].includes(backend.mode);
-    let adapterDetail = 'The selected standalone simulated backend is implemented.';
-    if(state.settings.mode==='simulation'&&backend.mode==='pseudo'){try{const systems=require('../simulator/transport-area.cjs').readLandscape().systems;for(const target of systems){const result=await backend.call({operation:'GATEWAY_STATUS',target});if(!result.ready)throw new Error('Gateway code and policy transports are not installed on '+target);}adapterDetail='Simulated ABAP gateway and route-policy transports verified on every host (not ABAP execution).';}catch(e){adapterReady=false;adapterDetail=e.message;}}
-    if (state.settings.mode === 'sap') {
-      try { const capabilities = await backend.call({operation:'CAPABILITIES'}); adapterReady = capabilities.ready === true; for(const target of new Set(routes.map(route=>route.to))){const targetCapabilities=await backend.call({operation:'CAPABILITIES',target});adapterReady=adapterReady&&targetCapabilities.ready===true;} adapterDetail = 'SAP gateway ' + capabilities.gatewayVersion + ', SAP_BASIS ' + capabilities.sapBasis + ': required interfaces passed the SAP-side checks. This check is not a production import acceptance test.'; }
-      catch (failure) { adapterReady = false; adapterDetail = failure.message; }
-    }
+    check('connection', 'Backend connection', pingOk, 'RFC connectivity and target queue checks.');
+    let adapterReady=false,adapterDetail='';
+    try {const capabilities=await backend.call({operation:'CAPABILITIES'});adapterReady=capabilities.ready===true;for(const target of new Set(routes.flatMap(r=>[r.from,r.to])))adapterReady=adapterReady&&(await backend.call({operation:'CAPABILITIES',target})).ready===true;adapterDetail='Standard SAP RFC interfaces verified.';}catch(e){adapterReady=false;adapterDetail=e.message;}
     check('adapter', 'Selected backend interfaces verified', adapterReady, adapterDetail);
     if (fingerprint() !== initialFingerprint) throw error(409, 'Configuration changed during validation. Run validation again.');
     state.checks = checks; state.validatedAt = new Date().toISOString(); state.validatedFingerprint = fingerprint(); state.commissioned = null;
@@ -126,11 +116,11 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, cert, backend
       state.wizardStep = Math.max(0, step - 1);
     } else {
       if (step === 0) {
-        if (!['simulation','sap'].includes(input.mode)) throw error(400, 'Select Simulation or Real SAP.');
-        if (state.settings.mode !== input.mode) state.settings = {mode:input.mode, routes:[]};
-      } else if (step === 1) {
         await backend.call({operation:'PING'});
-        if(backend.mode==='pseudo')for(const target of require('../simulator/transport-area.cjs').readLandscape().systems){const result=await backend.call({operation:'GATEWAY_STATUS',target});if(!result.ready)throw error(409,'Deploy gateway code and configuration transports to '+target+' first.');}
+        delete state.settings.mode;
+      } else if (step === 1) {
+        const result=await backend.call({operation:'CAPABILITIES'});
+        if(!result.ready||!landscape.routes.length)throw error(409,'Discover a working SAP landscape before continuing.');
       } else if (step === 2) {
         if (!state.settings.routes?.length) throw error(409,'Save at least one enabled transport route.');
       } else if (step === 3) {

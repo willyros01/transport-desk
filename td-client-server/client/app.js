@@ -164,8 +164,6 @@ async function refresh() {
     'Automatic worker is starting.');
   $('#connection').textContent = {
     sap: 'Connected through SAP RFC to the configured entry system',
-    mock: 'Legacy TCP/JSON simulation · not SAP RFC',
-    pseudo: 'Connected to pseudo-SAP DEV · TLS/JSON simulation · not SAP RFC',
     offline: 'DEV connection unavailable'
   }[state.connectionMode];
   $('#new-request').hidden = !state.requestRoutes.length;
@@ -345,8 +343,8 @@ function showAccountMethod() {
   }
 }
 let wizardState;
-const wizardLabels = ['Operating mode','Connect to backend','Routes and approval rules','Company sign-in','Users and approvers','Email configuration and verification','Final validation'];
-const wizardInstructions = ['1. Select Simulation or Real SAP. 2. Press Next step.','1. Start simulation hosts and deploy gateway transports OR save and test the real SAP connection. 2. Discover landscape. 3. Press Next step.','1. Enable the required routes. 2. Set approval requirements. 3. Save setup choices. 4. Press Next step.','1. Select local login or company SSO. 2. Verify and save. 3. Press Next step to confirm.','1. Open Create users and approvers. 2. Save named accounts and route permissions. 3. Return to wizard. 4. Press Next step.','1. Configure and save service mailbox. 2. Return to wizard. 3. Send setup test email. 4. Check for test email until verified. 5. Press Next step.','1. Run setup checks. 2. Resolve every failed check using Back. 3. Complete setup and enable operations.'];
+const wizardLabels = ['Connect to SAP','Discover SAP landscape','Routes and approval rules','Company sign-in','Users and approvers','Email configuration and verification','Final validation'];
+const wizardInstructions = ['1. Enter and save the RFC connection. 2. Test genuine SAP RFC. 3. Press Next step.','1. Discover transport landscape. 2. Verify systems and routes. 3. Press Next step.','1. Enable the required routes. 2. Set approval requirements. 3. Save setup choices. 4. Press Next step.','1. Select local login or company SSO. 2. Verify and save. 3. Press Next step to confirm.','1. Open Create users and approvers. 2. Save named accounts and route permissions. 3. Return to wizard. 4. Press Next step.','1. Configure and save service mailbox. 2. Return to wizard. 3. Send setup test email. 4. Check for test email until verified. 5. Press Next step.','1. Run setup checks. 2. Resolve every failed check using Back. 3. Complete setup and enable operations.'];
 function paintWizard(setup, show) {
   wizardState=setup;
   const active=!setup.operational && session.user.admin;
@@ -356,11 +354,10 @@ function paintWizard(setup, show) {
   const step=setup.wizardStep;
   $('#wizard-title').textContent='Configuration wizard — Step '+(step+1)+' of 7: '+wizardLabels[step];
   $('#wizard-instructions').textContent=wizardInstructions[step];
-  $('#wizard-mode').textContent='Mode: '+(setup.settings.mode==='sap'?'REAL SAP':setup.settings.mode==='simulation'?'SIMULATION — no live SAP':'Not selected');
+  $('#wizard-mode').textContent='Connection protocol: SAP RFC / JCo';
   $('#wizard-back').disabled=step===0||setup.startupRunning;
   $('#wizard-next').hidden=step===6;
   $('#wizard-next').disabled=setup.startupRunning || (!show && (!$('#admin-view').hidden || !$('#email-view').hidden));
-  $('#setup-start-hosts').hidden=setup.settings.mode!=='simulation';
   $('#wizard-return').hidden=show||($('#admin-view').hidden&&$('#email-view').hidden);
   for(const element of document.querySelectorAll('[data-wizard-step]')) element.hidden=Number(element.dataset.wizardStep)!==step;
   if(setup.startupRunning)$('#wizard-instructions').textContent='Startup checks are running. Please wait.';
@@ -368,7 +365,7 @@ function paintWizard(setup, show) {
 for(const [id,back] of [['wizard-next',false],['wizard-back',true]]) {
   $('#'+id).addEventListener('click',async()=>{
     try {
-      await api('/api/setup/wizard',{step:wizardState.wizardStep,back,mode:$('#setup-settings-form').elements.mode.value,confirm:true});
+      await api('/api/setup/wizard',{step:wizardState.wizardStep,back,confirm:true});
       await refreshSetup(true);
     } catch(e){notice(e.message,true);}
   });
@@ -383,28 +380,14 @@ async function refreshSetup(show = false) {
     const access = await api('/api/admin');
     const sap = await api('/api/admin/sap-setup');
     const sapFields = $('#sap-setup-form').elements;
-    for (const key of ['sid','host','sysnr','client','user','jar','nativeDir','sncPartner','sncName','sncLib']) sapFields[key].value = sap[key] || '';
+    for (const key of ['sid','host','sysnr','client','user','jar','nativeDir','sncPartner','sncName','sncLib','connectionType','gatewayService','programId']) sapFields[key].value = sap[key] || (key==='connectionType'?'application':'');
     sapFields.snc.checked = Boolean(sap.snc); sapFields.password.value = '';
     const ssoFields = $('#sso-setup-form').elements;
     for (const key of ['type', 'issuer', 'tenant', 'clientId', 'directoryClientId', 'prdAcr']) ssoFields[key].value = access.ssoSetup[key] || (key === 'type' ? 'none' : '');
     ssoFields.clientSecret.value = ''; ssoFields.directoryClientSecret.value = '';
     $('#sso-setup-fields').disabled = access.ssoSetup.managed;
     $('#sso-callback').textContent = 'Register this redirect URI: ' + location.origin + '/auth/callback';
-    const mode = $('#setup-settings-form').elements.mode;
-    mode.value = setup.settings.mode || '';
-    showBackendOptions();
     showSsoOptions();
-    $('#simulator-landscape-form').hidden = true;
-    if (setup.backend.mode === 'pseudo') {
-      try {
-        const {landscape} = await api('/api/setup/simulator-landscape');
-        simulatorLandscape = landscape;
-        $('#simulator-transport-directory').textContent = 'Shared transport directory: ' + landscape.transportDirectory;
-        $('#simulator-route-editor').replaceChildren();
-        for (const route of landscape.routes) addSimulatorRoute(route);
-        $('#simulator-landscape-form').hidden = false;
-      } catch { /* Start the simulated instances before editing their shared landscape. */ }
-    }
     $('#setup-route-options').replaceChildren(...access.routes.map(route => {
       const fieldset = node('fieldset'), legend = node('legend', route.from + ' → ' + route.to);
       const enabled = node('input'); enabled.type = 'checkbox'; enabled.name = 'routes'; enabled.value = route.id;
@@ -576,13 +559,13 @@ $('#setup-users').addEventListener('click', () => showAdmin('', 'access').catch(
 $('#setup-mail').addEventListener('click', () => showAdmin(undefined, 'email').catch(error => notice(error.message, true)));
 $('#setup-settings-form').addEventListener('submit', async event => {
   event.preventDefault(); const form = new FormData(event.currentTarget);
-  try { await api('/api/setup/settings', {mode: form.get('mode'), routes: form.getAll('routes'), approvalRequired: Object.fromEntries([...document.querySelectorAll('#setup-route-options input[name^="approval:"]')].map(input => [input.name.slice(9), input.checked]))}); await refreshSetup(true); notice('Setup choices saved. Complete the remaining steps.'); }
+  try { await api('/api/setup/settings', {routes: form.getAll('routes'), approvalRequired: Object.fromEntries([...document.querySelectorAll('#setup-route-options input[name^="approval:"]')].map(input => [input.name.slice(9), input.checked]))}); await refreshSetup(true); notice('Setup choices saved. Complete the remaining steps.'); }
   catch (failure) { notice(failure.message, true); }
 });
-for (const [id, endpoint] of [['#setup-start-hosts', '/api/setup/start-hosts'], ['#setup-discover', '/api/setup/discover'], ['#setup-mail-test', '/api/setup/mail-test'], ['#setup-mail-check', '/api/admin/check-inbox'], ['#setup-validate', '/api/setup/validate'], ['#setup-complete', '/api/setup/complete']]) {
+for (const [id, endpoint] of [['#setup-discover', '/api/setup/discover'], ['#setup-mail-test', '/api/setup/mail-test'], ['#setup-mail-check', '/api/admin/check-inbox'], ['#setup-validate', '/api/setup/validate'], ['#setup-complete', '/api/setup/complete']]) {
   $(id).addEventListener('click', async event => {
     const button = event.currentTarget; button.disabled = true;
-    try { const result=await api(endpoint, {}); await refreshSetup(true); if(result.deployment){const d=result.deployment;$('#gateway-deployment-status').textContent='Gateway Workbench transport '+d.transports.code+'; configuration transport '+d.transports.configuration+'. Verified on '+d.systems.map(s=>s.sid).join(', ')+'. SIMULATION ONLY.';} if (endpoint.endsWith('/complete')) await refresh(); }
+    try { const result=await api(endpoint, {}); await refreshSetup(true); if (endpoint.endsWith('/complete')) await refresh(); }
     catch (failure) { notice(failure.message, true); }
     finally { if (id !== '#setup-complete') button.disabled = false; }
   });
@@ -601,8 +584,8 @@ $('#check-directory').addEventListener('click', async event => {
 let transportCatalog;
 async function showSimulatorTransports() {
   transportCatalog = await api('/api/admin/transports');
-  $('#transports-heading').textContent=transportCatalog.simulation?'Generated simulator transports':'SAP transport management';
-  $('#transports-description').textContent=transportCatalog.simulation?'Assign generated test transports to named creators and requesters. Releases export simulator cofiles/data to the shared area.':'Live SAP transport metadata is read through the configured RFC gateway. SAP controls object ownership, release and export.';
+  $('#transports-heading').textContent='SAP transport management';
+  $('#transports-description').textContent='SAP transport metadata is read through the configured RFC gateway. SAP controls object ownership, release and export.';
   $('#add-queue-form').elements.routeId.replaceChildren(...(transportCatalog.routes||[]).map(route=>new Option(route.from+' → '+route.to+(route.forceOnly?' · Force only':''),route.id)));
   const form = $('#transport-assignment-form').elements;
   const selected = form.transportId.value;
@@ -611,14 +594,14 @@ async function showSimulatorTransports() {
   form.creatorId.replaceChildren(new Option('Choose a creator', ''), ...transportCatalog.users.map(user => new Option(user.name, user.id)));
   form.requesterId.replaceChildren(new Option('Choose a requester', ''), ...transportCatalog.users.filter(user => (transportCatalog.requestRoutes||[]).some(route=>user.permissions[route.id]?.includes('request'))).map(user => new Option(user.name, user.id)));
   $('#work-view').hidden = true; $('#admin-view').hidden = true; $('#email-view').hidden = true; $('#setup-view').hidden = true; $('#transports-view').hidden = false;
-  for(const id of ['#transport-creator-label','#transport-requester-label','#save-transport-assignment'])$(id).hidden=!transportCatalog.simulation;
+  for(const id of ['#transport-creator-label','#transport-requester-label','#save-transport-assignment'])$(id).hidden=true;
   await displayTransportMetadata();
 }
 async function displayTransportMetadata() {
   const fields = $('#transport-assignment-form').elements;
   let record = transportCatalog?.catalog.find(item => item.id === fields.transportId.value);
-  if(record&&!transportCatalog.simulation){try{const selected=record.id;const detail=await api('/api/admin/transport-detail?transport='+encodeURIComponent(selected));if(fields.transportId.value!==selected)return;record=detail.request;}catch(error){notice(error.message,true);return;}}
-  if (!record) { $('#transport-metadata').replaceChildren(node('p', 'No generated transports. Start the DEV pseudo-SAP host.')); return; }
+  if(record&&true){try{const selected=record.id;const detail=await api('/api/admin/transport-detail?transport='+encodeURIComponent(selected));if(fields.transportId.value!==selected)return;record=detail.request;}catch(error){notice(error.message,true);return;}}
+  if (!record) { $('#transport-metadata').replaceChildren(node('p', 'No transports discovered. Check the RFC connection and SAP catalog.')); return; }
   fields.creatorId.value = record.creatorId || ''; fields.requesterId.value = record.requesterId || '';
   const details = node('div');
   details.append(node('h3', record.type + ' · ' + record.status), node('p', record.description), node('p', record.createdAt ? 'Created ' + new Date(record.createdAt).toLocaleString() : 'Source system: '+record.sourceSid));
@@ -630,7 +613,7 @@ async function displayTransportMetadata() {
 $('#show-transports').addEventListener('click', () => showSimulatorTransports().catch(error => notice(error.message, true)));
 $('#transport-assignment-form').elements.transportId.addEventListener('change',()=>displayTransportMetadata().catch(error=>notice(error.message,true)));
 $('#release-simulated-transport').addEventListener('click', async () => {
-  try { await api('/api/admin/release-transport', {transportId: $('#transport-assignment-form').elements.transportId.value}); await showSimulatorTransports(); notice(transportCatalog.simulation?'Simulated transport released; cofile and data file exported to the shared transport area.':'SAP release processed. Check its returned status and export logs.'); }
+  try { await api('/api/admin/release-transport', {transportId: $('#transport-assignment-form').elements.transportId.value}); await showSimulatorTransports(); notice('SAP release processed. Check its returned status and export logs.'); }
   catch (error) { notice(error.message, true); }
 });
 $('#transport-assignment-form').addEventListener('submit', async event => {
@@ -658,40 +641,15 @@ $('#test-sap-connection').addEventListener('click', async event => {
   finally { button.disabled = false; }
 });
 
-function showBackendOptions() { $('#sap-setup-form').hidden = $('#setup-settings-form').elements.mode.value !== 'sap'; }
 function showSsoOptions() {
   const type = $('#sso-setup-form').elements.type.value;
   $('#sso-provider-fields').hidden = type === 'none';
   for (const label of document.querySelectorAll('.sso-generic-only')) label.hidden = type !== 'oidc';
   for (const label of document.querySelectorAll('.sso-entra-only')) label.hidden = type !== 'entra';
 }
-$('#setup-settings-form').elements.mode.addEventListener('change', showBackendOptions);
 $('#sso-setup-form').elements.type.addEventListener('change', showSsoOptions);
 
-let simulatorLandscape = null;
-function addSimulatorRoute(route = {}) {
-  const fieldset = node('fieldset'); fieldset.className = 'simulator-route-row';
-  fieldset.append(node('legend', 'Transport route'));
-  for (const [name, title] of [['id', 'Route ID'], ['from', 'Source system and client'], ['to', 'Target system and client'], ['role', 'Approver role']]) {
-    const label = node('label', title);
-    const input = node(name === 'from' || name === 'to' ? 'select' : 'input'); input.name = name; input.required = true;
-    if (input.tagName === 'SELECT') for (const system of simulatorLandscape.systems) { const option = node('option', system); option.value = system; input.append(option); }
-    input.value = name === 'role' ? (route.approvers?.[0] || 'Transport Approver') : route[name] || '';
-    if (name === 'id') { input.pattern = '[a-z][a-z0-9-]{0,39}'; input.maxLength = 40; }
-    label.append(input); fieldset.append(label);
-  }
-  const productionLabel=node('label',null,'check'),production=node('input');production.type='checkbox';production.name='isProduction';production.checked=typeof route.isProduction==='boolean'?route.isProduction:route.id==='qa-prd';productionLabel.append(production,node('span','Production target (applies the configured production MFA policy)'));fieldset.append(productionLabel);
-  const forceLabel=node('label',null,'check'),force=node('input');force.type='checkbox';force.name='forceOnly';force.checked=route.forceOnly===true;forceLabel.append(force,node('span','Force-only return route (never automatically forwards transports)'));fieldset.append(forceLabel);
-  const remove = node('button', 'Remove route', 'secondary'); remove.type = 'button'; remove.addEventListener('click', () => fieldset.remove()); fieldset.append(remove);
-  $('#simulator-route-editor').append(fieldset);
-}
-$('#simulator-add-route').addEventListener('click', () => addSimulatorRoute());
-$('#simulator-landscape-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const routes = [...document.querySelectorAll('.simulator-route-row')].map(row => ({id: row.querySelector('[name="id"]').value.trim(), from: row.querySelector('[name="from"]').value, to: row.querySelector('[name="to"]').value, approvers: [row.querySelector('[name="role"]').value.trim()], isProduction:row.querySelector('[name="isProduction"]').checked,forceOnly:row.querySelector('[name="forceOnly"]').checked}));
-  try { await api('/api/setup/simulator-landscape', {systems: simulatorLandscape.systems, routes}); await refreshSetup(true); notice('Shared landscape updated. Review route permissions and validate setup again.'); }
-  catch (error) { notice(error.message, true); }
-});
+
 
 $('#add-queue-form').addEventListener('submit',async event=>{
  event.preventDefault();const fields=new FormData(event.currentTarget),data=Object.fromEntries(fields);data.force=event.currentTarget.elements.force.checked;

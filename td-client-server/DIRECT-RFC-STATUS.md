@@ -1,0 +1,3 @@
+# Engineering checkpoint — not a release
+No custom ABAP application gateway is permitted in the new architecture.
+The Java worker now requests standard SAP function metadata, and has initial read-only calls for landscape and queue. It deliberately refuses commissioning and all mutations until native interface signatures, native authorization, route discovery, result mapping, and import reconciliation are verified. The old simulator handler is not compatible and must be replaced with typed standard RFC interfaces and native JCo verification; do not distribute it as a working direct-RFC simulator. No SAP SDK or SAP system is available in this workspace. Existing application workflow tests from before this change do not certify it.

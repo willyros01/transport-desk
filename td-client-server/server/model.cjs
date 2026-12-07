@@ -8,14 +8,7 @@ const requestDir = path.resolve(process.env.TRANSPORT_DESK_REQUEST_DIR || path.j
 const requestsDir = path.join(requestDir, 'requests');
 const tmsFile = path.join(requestDir, 'dummy-tms.json');
 
-const landscape = {
-  entry: 'DEV',
-  systems: ['DEV/100', 'QAS/200', 'PRD/300'],
-  routes: [
-    {id: 'dev-qa', from: 'DEV/100', to: 'QAS/200', approvers: ['QA Lead']},
-    {id: 'qa-prd', from: 'QAS/200', to: 'PRD/300', approvers: ['QA Lead', 'Release Manager']}
-  ]
-};
+const landscape = {entry:null,systems:[],routes:[]};
 function applyWorkflow(layout) {
   const file = path.join(requestDir, 'commissioning.json');
   const policy = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).settings?.approvalRequired || {} : {};
@@ -50,8 +43,8 @@ function initialize() {
   fs.mkdirSync(requestsDir, {recursive: true, mode: 0o700});
   if (!fs.existsSync(tmsFile)) {
     write(tmsFile, {
-      queues: {'DEV/100': [], 'QAS/200': process.env.TD_RFC_MODE === 'mock' ? samples.map(item => item.id) : [], 'PRD/300': []},
-      catalog: process.env.TD_RFC_MODE === 'mock' ? samples : [], operations: [], attempts: []
+      queues: {},
+      catalog: [], operations: [], attempts: []
     });
   }
 }
@@ -165,7 +158,7 @@ function importRequest(id, trigger, code, connectionMode) {
 
 function snapshot() {
   const state = read(tmsFile);
-  return {landscape, samples: state.catalog || samples.map(({id, description}) => ({id, description})), operations: state.operations || [],
+  return {landscape, samples: state.catalog || [], operations: state.operations || [],
     ...state, requests: requests()};
 }
 

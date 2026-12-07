@@ -33,34 +33,8 @@ function decode(envelope,call,configuration){
   if(envelope.pingVerified!==true)throw bad('SAP_INVALID_RESPONSE','SAP did not confirm the RFC ping.');
   return {...envelope,tmsValidated:false};
  }
- if(envelope.operation!==call.operation||typeof envelope.payload!=='string')throw bad('SAP_INVALID_RESPONSE','The RFC response does not match the requested operation.');
- let reply;try{reply=normalize(JSON.parse(envelope.payload));}catch(error){if(error.code)throw error;throw bad('SAP_INVALID_RESPONSE','The SAP gateway returned invalid JSON.');}
- if(reply.protocol!=='TD_SAP_RFC_1'||reply.schema!==1)throw bad('SAP_GATEWAY_VERSION','Install a compatible Transport Desk SAP gateway.');
- if(!yes(reply.ok))throw bad(reply.errorCode||'SAP_APPLICATION_ERROR',String(reply.errorText||'The SAP gateway rejected this operation.').slice(0,500));
- if(call.operation==='CAPABILITIES'){
-  if(!Array.isArray(reply.operations)||!['LANDSCAPE','CATALOG','DETAIL','QUEUE','IMPORT','STATUS','LOG','RELEASE','ADD_QUEUE'].every(op=>reply.operations.includes(op))||!yes(reply.ready))throw bad('SAP_CAPABILITY_MISSING','The installed SAP gateway has not passed its required interface and configuration checks.');
-  return {schema:1,protocol:'sap-rfc',sid:configuration.sid,client:configuration.client,sapBasis:reply.sapBasis,gatewayVersion:reply.gatewayVersion,operations:reply.operations,ready:true};
- }
- if(call.operation==='LANDSCAPE'){
-  const value=reply.landscape;
-  if(!value||!Array.isArray(value.systems)||!Array.isArray(value.routes)||!value.systems.every(s=>target.test(s)))throw bad('SAP_INVALID_RESPONSE','The SAP gateway returned an invalid transport landscape.');
-  const ids=new Set();
-  for(const route of value.routes){if(!/^[a-z][a-z0-9-]{0,39}$/.test(route.id)||ids.has(route.id)||!value.systems.includes(route.from)||!value.systems.includes(route.to)||!Array.isArray(route.approvers))throw bad('SAP_INVALID_RESPONSE','The SAP gateway returned an invalid transport route.');if(typeof route.isProduction!=='undefined')route.isProduction=yes(route.isProduction);if(typeof route.forceOnly!=='undefined')route.forceOnly=yes(route.forceOnly);ids.add(route.id);}
-  return {landscape:value};
- }
- if(call.operation==='CATALOG'||call.operation==='QUEUE'){
-  const rows=call.operation==='CATALOG'?reply.requests:reply.queue;
-  if(!Array.isArray(rows)||rows.some(row=>!request.test(row.id)||!Array.isArray(row.objects)||!Array.isArray(row.tasks)))throw bad('SAP_INVALID_RESPONSE','The SAP gateway returned an invalid transport list.');
-  return call.operation==='CATALOG'?{requests:rows}:{queue:rows,target:call.target};
- }
- if(['IMPORT','STATUS','LOG'].includes(call.operation)){
-  const job=reply.job;
-  if(!job||job.operationId!==call.operationId||job.target!==call.target||!request.test(job.transportId)||call.transportId&&job.transportId!==call.transportId||!['Prepared','Running','Completed','Unknown'].includes(job.status)||!Array.isArray(job.steps))throw bad('SAP_INVALID_RESPONSE','The SAP import result did not match the persisted operation.');
-  if(job.status==='Completed'&&(!Number.isInteger(job.code)||job.code<0||job.code>9999||!yes(job.completionVerified)))throw bad('SAP_COMPLETION_UNVERIFIED','The SAP gateway did not provide a verified final import result.');
-  if(job.status!=='Completed')job.code=null;
-  return {job,...(reply.log?{log:reply.log}:{})};
- }
- if(['RELEASE','DETAIL'].includes(call.operation)&&reply.request?.id!==call.transportId)throw bad('SAP_INVALID_RESPONSE','SAP released a different request than the one selected.');
- return ['RELEASE','DETAIL'].includes(call.operation)?{request:reply.request}:{added:yes(reply.added)};
+ // Standard RFC output is intentionally not accepted as a commissioned workflow
+ // until its native field mapping and authorization are verified.
+ throw bad('STANDARD_RFC_MAPPING_UNVERIFIED','Standard SAP RFC response received; workflow mapping is not yet validated.');
 }
 module.exports={input,decode,normalize};
