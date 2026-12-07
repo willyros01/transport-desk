@@ -46,7 +46,7 @@ function client(ca) {
 (async()=>{
  try {
   const packaged=process.env.TD_TEST_PACKAGE_ROOT;
-  if(split){for(const name of ['Server','Client','Simulator','Owner'])execFileSync('unzip',['-q',path.join(split,'TD-'+name+'-0.4.0.zip'),'-d',root]);}
+  if(split){for(const name of ['Server','Client','Simulator','Owner'])execFileSync('unzip',['-q',path.join(split,'TD-'+name+'-0.4.1.zip'),'-d',root]);}
   fs.cpSync(split?path.join(root,'TD-Server'):packaged||source, product, {recursive:true,filter:src=>!src.split(path.sep).includes('tests')&&(packaged||split||!src.split(path.sep).includes('node_modules'))});
   if(!packaged&&!split){fs.symlinkSync(path.join(source,'server/node_modules'),path.join(product,'server/node_modules'),'dir');
   fs.symlinkSync(path.join(source,'shared/node_modules'),path.join(product,'shared/node_modules'),'dir');}
@@ -100,17 +100,18 @@ function client(ca) {
   await step(0);
   const discovery=await admin('/api/setup/discover',{});
   assert.equal(discovery.candidates.length,2);
-  const mappings=discovery.candidates.map(c=>({key:c.key,sourceClient:c.sourceClient||'100',targetClient:c.to==='QAS'?'200':'300',isProduction:c.to==='PRD'}));
+  const mappings=discovery.candidates.map(c=>({key:c.key,sourceClient:c.sourceClient||'100',targetClient:c.to==='QAS'?'200':'300',isProduction:c.to==='PRD',allowReturn:c.to==='QAS'}));
   const destinations=ids.slice(1).map((sid,j)=>({target:sid+'/'+clients[j+1],host:'127.0.0.1',sysnr:'0'+(j+1),port:String(ports[j+1])}));
   const confirmed=await admin('/api/setup/route-mappings',{mappings,destinations});
-  const routeId=confirmed.landscape.routes.find(r=>r.to==='QAS/200').id;
+  const routeId=confirmed.landscape.routes.find(r=>r.to==='QAS/200'&&!r.forceOnly).id;
+  const reverseId=confirmed.landscape.routes.find(r=>r.forceOnly).id;
   await step(1);
-  await admin('/api/setup/settings',{routes:[routeId]});
+  await admin('/api/setup/settings',{routes:[routeId,reverseId]});
   await step(2);await step(3,{confirm:true});
   const reviewerRole='Transport Approver';
   const account=(id,authType,permissions={})=>({id,name:id==='alice'?'Alice Requester':'QA Manager',email:id==='alice'?'requester@company.test':'manager@company.test',authType,admin:false,enabled:true,permissions});
-  const alice={...account('alice','local',{[routeId]:['request']}),password:'A separate requester phrase 42!',confirmPassword:'A separate requester phrase 42!'};
-  await admin('/api/admin/users',alice);await admin('/api/admin/users',account('manager','email',{[routeId]:[reviewerRole]}));
+  const alice={...account('alice','local',{[routeId]:['request'],[reverseId]:['request']}),password:'A separate requester phrase 42!',confirmPassword:'A separate requester phrase 42!'};
+  await admin('/api/admin/users',alice);await admin('/api/admin/users',account('manager','email',{[routeId]:[reviewerRole],[reverseId]:[reviewerRole]}));
   await admin('/api/admin/users',{...account('sso-person','sso'),email:'sso@company.test',login:'person@company.test'},409);
   await admin('/api/admin/users',{...account('short','local'),email:'short@company.test',password:'short',confirmPassword:'short'},400);
   const users=(await admin('/api/admin')).users;
@@ -138,7 +139,8 @@ function client(ca) {
   checks=await admin('/api/setup/validate',{});assert(checks.checks.filter(c=>!c.passed).every(c=>c.id==='adapter'),JSON.stringify(checks.checks));assert(checks.checks.some(c=>c.id==='adapter'&&!c.passed));
   await admin('/api/setup/complete',{},409);await requester('/api/dev',undefined,423);
   await admin('/api/setup/prove',{routeId,transportId:'DEVK900101',confirm:false},400);
-  const proof=await admin('/api/setup/prove',{routeId,transportId:'DEVK900101',confirm:true});
+  await admin('/api/setup/prove',{routeId,transportId:'DEVK900101',confirm:true});
+  const proof=await admin('/api/setup/prove',{routeId:reverseId,transportId:'DEVK900101',confirm:true});
   assert(proof.checks.every(c=>c.passed),JSON.stringify(proof.checks));
   await admin('/api/setup/complete',{});assert((await admin('/api/setup')).operational);
   console.log('PASS actual commissioning import unlocks operational screen');
@@ -172,6 +174,18 @@ function client(ca) {
   let state=await requester('/api/dev');assert.equal(state.attempts.length,1);assert.equal(state.attempts[0].code,0);
   const currentLog=await requester('/api/transport-log?request='+record.id);assert(currentLog.rows.some(r=>r.TRKORR===transportId));
   await admin('/api/dev/import',{id:record.id});state=await requester('/api/dev');assert.equal(state.attempts.length,1);
+  await admin('/api/admin/add-queue',{routeId:reverseId,transportId,force:true,reason:'Authorized lab forced return'});
+  const returned=await requester('/api/requests',{routeId:reverseId,transportId,reason:'Return to DEV',force:true},201);
+  await until(async()=>(await admin('/api/admin')).messages.some(m=>m.text?.includes('FORCED TRANSPORT REQUEST')&&m.status==='Sent'&&m.role===reviewerRole),'return approval delivery');
+  const secondMailbox=new ImapFlow({host:'localhost',port:19993,secure:true,auth:{user:'manager',pass:'review-password'},tls:{ca:serverCa},logger:false});
+  secondMailbox.on('error',()=>{});await secondMailbox.connect();const lock2=await secondMailbox.getMailboxLock('INBOX',{readOnly:true});let secondParsed;
+  try{const message=await secondMailbox.fetchOne('*',{source:true});secondParsed=await simpleParser(message.source)}finally{lock2.release();await secondMailbox.logout()}
+  const secondSubject=new URL(String(secondParsed.text).match(/Approve: (mailto:[^\r\n]+)/)[1]).searchParams.get('subject');
+  const sender=require(path.join(source,'server/node_modules/nodemailer')).createTransport({host:'localhost',port:19465,secure:true,auth:{user:'manager',pass:'review-password'},tls:{ca:serverCa}});
+  await sender.sendMail({from:'manager@company.test',to:'td@company.test',subject:secondSubject,text:'Reason: test return'});sender.close();
+  await until(async()=>{await admin('/api/admin/check-inbox',{});return (await requester('/api/dev')).requests.find(r=>r.id===returned.id).approvals.length===1},'return email approval');
+  await admin('/api/run-worker',{});state=await requester('/api/dev');assert.equal(state.attempts.length,2);assert.equal(state.attempts.find(a=>a.requestId===returned.id).code,0);
+  console.log('PASS protected forced return through email approval and direct RFC import');
   await step(6,{back:true});await requester('/api/dev',undefined,423);
   console.log('PASS email-only approval, scheduler, actual TCP RFC import, log, deduplication, setup lock');
  } finally { for(const proc of jobs.reverse())proc.kill('SIGTERM');await sleep(500);fs.rmSync(root,{recursive:true,force:true}); }
