@@ -83,16 +83,6 @@ def table(name, typename):
     t=STRUCTURES[typename]
     return FieldDesc(name,RFCTYPE_TABLE,t.nuc_size,0,t.uc_size,0,0,
                      type_desc=t,direction=RFC_TABLES)
-DESCRIPTORS.update({
-    "TMS_MGR_IMPORT_TR_REQUEST":FunctionDesc("TMS_MGR_IMPORT_TR_REQUEST",[
-        char("IV_SYSTEM",10,RFC_IMPORT),char("IV_REQUEST",20,RFC_IMPORT),char("IV_CLIENT",3,RFC_IMPORT),
-        char("EV_TP_RET_CODE",4,RFC_EXPORT),char("EV_TPSTAT_KEY",20,RFC_EXPORT)]),
-    "TMS_MGR_READ_TP_LOGTAB":FunctionDesc("TMS_MGR_READ_TP_LOGTAB",[
-        char("IV_SYSTEM",10,RFC_IMPORT),char("IV_READ_TPSTAT",1,RFC_IMPORT),table("TT_TPSTAT","TPSTAT")]),
-    "TMS_CFG_READ_CONFIGURATION":FunctionDesc("TMS_CFG_READ_CONFIGURATION",[table("TT_SYS","TMSCSYS")]),
-    "TMS_MGR_READ_TRANSPORT_QUEUE":FunctionDesc("TMS_MGR_READ_TRANSPORT_QUEUE",[char("IV_SYSTEM",10,RFC_IMPORT),char("IV_COLLECT_DATA",1,RFC_IMPORT),table("TT_BUFFER","TMSBUFFER")])
-})
-
 # Standard RFC names and minimum read-side lab schema; no claim of full DDIC fidelity.
 STRUCTURES.update({
     "TMW_TRACKLIST":structure("TMW_TRACKLIST",[("OBJ_NAME",128),("CLIENT",3),("A_DATE",8),("A_TIME",6),("OBJ_TYPE",1),("PROJECT",32),("STEP",1),("STATUS",1),("TEXT",60),("A_USER",12)]),
@@ -111,6 +101,9 @@ DESCRIPTORS.update({
     "RFC_READ_TABLE":FunctionDesc("RFC_READ_TABLE",[char("QUERY_TABLE",30,RFC_IMPORT),char("DELIMITER",1,RFC_IMPORT),integer("ROWCOUNT"),table("FIELDS","RFC_DB_FLD"),table("OPTIONS","RFC_DB_OPT"),table("DATA","TAB512")])
 })
 LAB_TABLES={
+    "TCEVERS":([("VERSION",4),("ACTIVE",1)],[["0001","A"],["0002","M"]]),
+    "TCERELE":([("VERSION",4),("TRANSLAYER",4),("INTSYS",10),("CONSYS",10)],[["0001","ZDEV","DEV","QAS"],["0002","ZDEV","DEV","PRD"]]),
+    "TCEDELI":([("VERSION",4),("FROMSYSTEM",10),("FROMCLIENT",3),("TOSYSTEM",10),("INACTIVE",1)],[["0001","QAS","200","PRD",""],["0001","DEV","100","PRD","X"]]),
     "E070":([("TRKORR",20),("TRFUNCTION",1),("TRSTATUS",1),("TARSYSTEM",10),("AS4USER",12),("STRKORR",20)],
             [["DEVK900101","K","R","QAS","ALICE",""],["DEVK900102","S","R","","BOB","DEVK900101"]]),
     "E07T":([("TRKORR",20),("LANGU",1),("AS4TEXT",60)],[["DEVK900101","E","Pricing report update"]]),
@@ -123,7 +116,7 @@ def db_read(req):
     rows=[dict(zip([f for f,_ in layout],row)) for row in values]
     for option in req.get("OPTIONS",[]):
         for clause in option["TEXT"].strip().split(" AND "):
-            match=re.fullmatch(r"(TRKORR|STRKORR|LANGU) = '([A-Z0-9 ]*)'",clause)
+            match=re.fullmatch(r"(TRKORR|STRKORR|LANGU|ACTIVE|VERSION) = '([A-Z0-9 ]*)'",clause)
             if not match:raise ValueError("unsupported lab query")
             rows=[r for r in rows if r[match[1]]==match[2].strip()]
     fields=[r["FIELDNAME"].strip() for r in req["FIELDS"]]
@@ -171,32 +164,6 @@ def dispatch(tlv, state, cfg):
         req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name])
         rows=state["queues"].get(req["IV_SYSTEM"].strip(),[])
         return RfcServer({})._build_response(DESCRIPTORS[name],{"ET_TPBUFFER":[dict(OBJ_NAME=r["TRKORR"],CLIENT=r["TARCLI"],TEXT=r["AS4TEXT"]) for r in rows]})
-    if name=="TMS_CFG_READ_CONFIGURATION":
-        return RfcServer({})._build_response(DESCRIPTORS[name],{"TT_SYS":[{"SYSNAM":sid} for sid in state["systems"]]})
-    if name=="TMS_MGR_READ_TRANSPORT_QUEUE":
-        req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name])
-        if req.get("IV_SYSTEM","").strip() not in ("DEV","QAS","PRD"):
-            return records([(0x0402,wide("Unknown SAP system"))])
-        return RfcServer({})._build_response(DESCRIPTORS[name],{"TT_BUFFER":state["queues"].get(req["IV_SYSTEM"].strip(),[])})
-    if name=="TMS_MGR_IMPORT_TR_REQUEST":
-        req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name])
-        target,transport,client=(req[k].strip() for k in ("IV_SYSTEM","IV_REQUEST","IV_CLIENT"))
-        with cfg.lock:
-            state=cfg.read_state()
-            queue=state["queues"].get(target,[])
-            match=next((r for r in queue if r["TRKORR"]==transport and r["TARCLI"]==client),None)
-            if match is None:
-                return records([(0x0402,wide("Request not in target queue"))])
-            key=datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
-            state.setdefault("logs",{}).setdefault(target,[]).append({"TIMESTAMP":key,"TRKORR":transport,"STATUS":"F","RETCODE":"0000"})
-            queue.remove(match)
-            if target=="QAS":
-                state["queues"].setdefault("PRD",[]).append({**match,"TARCLI":"300"})
-            cfg.write_state(state)
-        return RfcServer({})._build_response(DESCRIPTORS[name],{"EV_TP_RET_CODE":"0000","EV_TPSTAT_KEY":key})
-    if name=="TMS_MGR_READ_TP_LOGTAB":
-        req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name])
-        return RfcServer({})._build_response(DESCRIPTORS[name],{"TT_TPSTAT":state.get("logs",{}).get(req["IV_SYSTEM"].strip(),[])})
     if name=="STFC_CONNECTION":
         req=RfcServer._deserialize_request(tlv,ECHO)
         return RfcServer({})._build_response(ECHO,{"ECHOTEXT":req["REQUTEXT"],"RESPTEXT":"RFC lab"})
