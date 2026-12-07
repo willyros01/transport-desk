@@ -131,7 +131,7 @@ async function start() {
       commission.assertOperational();
       const {record: submitted} = model.getRequest(id);
       const currentRoute = model.landscape.routes.find(route => route.id === submitted.route.id);
-      if (!commission.routeEnabled(submitted.route.id) || !currentRoute || currentRoute.from !== submitted.route.from || currentRoute.to !== submitted.route.to) throw model.error(409, 'This route is disabled or its target changed. The request must be reviewed before import.');
+      if (!commission.routeEnabled(submitted.route.id) || !currentRoute || currentRoute.from !== submitted.route.from || currentRoute.to !== submitted.route.to || Boolean(currentRoute.forceOnly)!==Boolean(submitted.route.forceOnly)) throw model.error(409, 'This route is disabled or its target changed. The request must be reviewed before import.');
       if (!submitted.override && JSON.stringify(currentRoute.approvers) !== JSON.stringify(submitted.route.approvers)) throw model.error(409, 'Approval requirements changed after submission. Review this request explicitly before import.');
       const result = await asynchronousImport(id, trigger); mail.tick(); return result;
     });
@@ -184,7 +184,7 @@ async function start() {
         return;
       }
       if (method === 'GET' && route === '/api/health') {
-        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.4.0', operational: commission.operational()});
+        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.4.1', operational: commission.operational()});
       }
       if (method === 'GET' && route === '/auth/silent') {
         try { await auth.begin(response, returnTo, {silent: true}); }
@@ -380,7 +380,7 @@ async function start() {
   web.requestTimeout = 30_000;
   web.headersTimeout = 15_000;
   web.listen(port, process.env.TD_SERVER_BIND || '127.0.0.1', () => {
-    console.log('TD server 0.4.0 listening at ' + serverOrigin);
+    console.log('TD server 0.4.1 listening at ' + serverOrigin);
     (async()=>{if(require('./sap-connection.cjs').configuration().host)await refreshBackend();await commission.startup();})().catch(e=>console.error('Startup check:',e.message));
     console.log('Automatic scheduler runs every ' + interval / 1000 + ' seconds.');
   });
