@@ -259,7 +259,14 @@ async function start() {
         if (method === 'POST' && route === '/api/setup/validate') return json(response, 200, await commission.validate(user));
         if (method === 'POST' && route === '/api/setup/complete') return json(response, 200, commission.complete(user));
         if (method === 'POST' && route === '/api/setup/mail-test') return json(response, 200, await mail.verifyRoundTrip(user));
-        if (method === 'POST' && route === '/api/setup/discover') { return json(response, 200, {...commission.status(), discovery: await callDev('DISCOVER')}); }
+        if (method === 'POST' && route === '/api/setup/discover') { const discovery=await callDev('DISCOVER');return json(response, 200, {...commission.status(), discovery, candidates:require('./route-discovery.cjs').candidates(discovery)}); }
+        if (method==='POST'&&route==='/api/setup/route-mappings'){
+          if(commission.status().wizardStep!==1)throw model.error(409,'Complete connection setup first.');
+          if(!Array.isArray(data.mappings)||data.mappings.length>1000)throw model.error(400,'Choose valid route mappings.');
+          const landscape=await require('./sap-connection.cjs').saveMappings(data.mappings);
+          await refreshBackend();
+          return json(response,200,{landscape});
+        }
         throw model.error(404, 'Setup endpoint not found.');
       }
       if (!route.startsWith('/api/admin')) commission.assertOperational();
