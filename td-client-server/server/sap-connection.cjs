@@ -55,7 +55,7 @@ async function saveMappings(input,destinationInput=[]){
  const cfg=configuration(),discovery=await call({operation:'DISCOVER'});
  if(JSON.stringify(cfg)!==JSON.stringify(configuration()))throw error(409,'Connection changed during discovery.');
  if(input.some(m=>!m||typeof m.key!=='string'||m.key.length>100))throw error(400,'Invalid route selection.');
- const mappings=input.map(m=>({key:m.key,sourceClient:m.sourceClient,targetClient:m.targetClient,isProduction:m.isProduction}));
+ const mappings=input.map(m=>({key:m.key,sourceClient:m.sourceClient,targetClient:m.targetClient,isProduction:m.isProduction,allowReturn:m.allowReturn===true}));
  const layout=require('./route-discovery.cjs').landscape(discovery,mappings,cfg.sid,cfg.client);
  const destinations={};
  for(const target of layout.systems){
