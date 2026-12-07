@@ -251,6 +251,7 @@ async function start() {
         if (method === 'POST' && route === '/api/setup/wizard') { if(data.step===1&&!data.back) await refreshBackend(); return json(response, 200, await commission.advance(data,user)); }
         if (method === 'POST' && route === '/api/setup/settings') return json(response, 200, commission.save(data, user));
         if (method === 'POST' && route === '/api/setup/validate') return json(response, 200, await commission.validate(user));
+        if (method === 'POST' && route === '/api/setup/prove') return json(response, 200, await commission.prove(data,user));
         if (method === 'POST' && route === '/api/setup/complete') return json(response, 200, commission.complete(user));
         if (method === 'POST' && route === '/api/setup/mail-test') return json(response, 200, await mail.verifyRoundTrip(user));
         if (method === 'POST' && route === '/api/setup/discover') { const discovery=await callDev('DISCOVER');return json(response, 200, {...commission.status(), discovery, candidates:require('./route-discovery.cjs').candidates(discovery)}); }
