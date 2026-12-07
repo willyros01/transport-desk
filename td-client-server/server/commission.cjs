@@ -94,11 +94,47 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, cert, backend
     } catch {}
     check('connection', 'Backend connection', pingOk, 'RFC connectivity and target queue checks.');
     let adapterReady=false,adapterDetail='';
-    try {const capabilities=await backend.call({operation:'CAPABILITIES'});adapterReady=capabilities.ready===true;for(const target of new Set(routes.flatMap(r=>[r.from,r.to])))adapterReady=adapterReady&&(await backend.call({operation:'CAPABILITIES',target})).ready===true;adapterDetail=adapterReady?'Standard SAP RFC interfaces verified.':'Unverified standard RFC interfaces: '+capabilities.pending.join(', ');}catch(e){adapterReady=false;adapterDetail=e.message;}
+    try {
+      const reports=[await backend.call({operation:'CAPABILITIES'})];
+      for(const target of new Set(routes.flatMap(r=>[r.from,r.to])))reports.push(await backend.call({operation:'CAPABILITIES',target}));
+      const pending=[...new Set(reports.flatMap(r=>r.pending))];
+      const unproved=routes.filter(r=>!state.proofs?.some(p=>p.routeId===r.id&&p.fingerprint===initialFingerprint&&p.code<8));
+      adapterReady=reports.every(r=>r.ready)&&!unproved.length;
+      adapterDetail=adapterReady?'Standard RFC interfaces and authorized test imports verified.':[
+       pending.length?'Interface checks missing: '+pending.join(', '):'Interface checks passed.',
+       unproved.length?'Test import required for: '+unproved.map(r=>r.from+' → '+r.to).join(', '):''
+      ].join(' ');
+    }catch(e){adapterReady=false;adapterDetail=e.message;}
     check('adapter', 'Selected backend interfaces verified', adapterReady, adapterDetail);
     if (fingerprint() !== initialFingerprint) throw error(409, 'Configuration changed during validation. Run validation again.');
     state.checks = checks; state.validatedAt = new Date().toISOString(); state.validatedFingerprint = fingerprint(); state.commissioned = null;
     write(file, state); return status();
+  }
+  let proving=false;
+  async function prove(input,actor){
+    if(!actor?.admin||load().wizardStep!==6)throw error(403,'Only an administrator at final setup may perform the test import.');
+    if(proving||startupRunning)throw error(409,'A setup test is already running.');
+    if(input.confirm!==true||!/^([A-Z][A-Z0-9]{2}K[A-Z0-9]{6})$/.test(input.transportId||''))throw error(400,'Explicitly authorize a dedicated released test transport and enter its ID.');
+    const route=landscape.routes.find(r=>r.id===input.routeId&&load().settings.routes?.includes(r.id));
+    if(!route)throw error(400,'Choose an enabled route.');
+    proving=true;
+    try{
+      const validated=await validate(actor,true);
+      if(validated.checks.some(c=>c.id!=='adapter'&&!c.passed))throw error(409,'Resolve every non-SAP validation check before running a test import.');
+      const before=fingerprint(),cap=await backend.call({operation:'CAPABILITIES',target:route.to});
+      if(!cap.ready)throw error(409,'Resolve target RFC interface checks first: '+cap.pending.join(', '));
+      const state=load();state.testAttempts ||= [];
+      if(state.testAttempts.some(p=>p.routeId===route.id&&p.transportId===input.transportId))throw error(409,'Test request already attempted. Do not repeat an uncertain mutation.');
+      const id=require('node:crypto').randomUUID();
+      state.testAttempts.push({id,routeId:route.id,transportId:input.transportId,actor:actor.id,at:new Date().toISOString(),status:'Dispatching'});write(file,state);
+      const result=await backend.call({operation:'IMPORT',target:route.to,transportId:input.transportId,operationId:id,actorId:actor.id,reason:'Authorized commissioning test',force:false});
+      const current=load(),attempt=current.testAttempts.find(p=>p.id===id);
+      Object.assign(attempt,{status:'Completed',code:result.code,steps:result.steps});
+      if(before!==fingerprint()) {write(file,current);throw error(409,'Configuration changed during test. Review the test log before commissioning.');}
+      if(result.code!==0&&result.code!==4){write(file,current);throw error(409,'Test import failed with tp return code '+result.code);}
+      current.proofs ||= [];current.proofs.push({routeId:route.id,transportId:input.transportId,code:result.code,fingerprint:before,at:new Date().toISOString()});write(file,current);
+      return await validate(actor,true);
+    }finally{proving=false;}
   }
   function complete(actor, internal = false) {
     if (!actor?.admin) throw error(403, 'Administrator access required.');
@@ -150,7 +186,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, cert, backend
     finally { startupRunning = false; }
     return status();
   }
-  return {status, save, validate, complete, advance, startup, operational, assertOperational,
+  return {status, save, validate, prove, complete, advance, startup, operational, assertOperational,
     routeEnabled: id => load().settings.routes?.includes(id) === true};
 }
 module.exports = {createCommission};
