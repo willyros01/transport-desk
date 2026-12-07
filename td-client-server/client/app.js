@@ -579,6 +579,14 @@ for (const [id, endpoint] of [['#setup-discover', '/api/setup/discover'], ['#set
           const selected=node('input');selected.type='checkbox';selected.checked=true;selected.name='selected';
           const selection=node('label');selection.append(selected,node('span','Use '+c.from+' → '+c.to));
           group.append(node('legend',c.from+' → '+c.to),selection);
+          group.dataset.from=c.from;group.dataset.to=c.to;
+          for(const side of ['source','target']){
+            const details=node('fieldset');details.append(node('legend',side==='source'?'Source RFC address':'Target RFC address'));
+            for(const [field,label] of [['host','Application host'],['sysnr','System number'],['port','TCP port (optional)'],['sncPartner','SNC partner (if enabled)']]){
+              const l=node('label',label),i=node('input');i.name=side+field;i.autocomplete='off';l.append(i);details.append(l);
+            }
+            group.append(details);
+          }
           for(const [name,label,value] of [['sourceClient','Source client',c.sourceClient],['targetClient','Target client',c.targetClient]]){
             const l=node('label',label), input=node('input');input.name=name;input.inputMode='numeric';input.maxLength=3;input.pattern='[0-9]{3}';input.value=value||'';input.readOnly=Boolean(value);l.append(input);group.append(l);
           }
@@ -595,9 +603,18 @@ for (const [id, endpoint] of [['#setup-discover', '/api/setup/discover'], ['#set
 $('#save-discovery-mappings').addEventListener('click',async event=>{
   const button=event.currentTarget;button.disabled=true;
   try{
-    const mappings=[...document.querySelectorAll('#discovery-mappings fieldset')].filter(el=>el.querySelector('[name=selected]').checked).map(el=>({key:el.dataset.key,sourceClient:el.querySelector('[name=sourceClient]').value,targetClient:el.querySelector('[name=targetClient]').value,isProduction:el.querySelector('[name=isProduction]').checked}));
+    const mappings=[...document.querySelectorAll('#discovery-mappings > fieldset')].filter(el=>el.querySelector('[name=selected]').checked).map(el=>({key:el.dataset.key,sourceClient:el.querySelector('[name=sourceClient]').value,targetClient:el.querySelector('[name=targetClient]').value,isProduction:el.querySelector('[name=isProduction]').checked}));
     if(!mappings.length||mappings.some(m=>!/^\d{3}$/.test(m.sourceClient)||!/^\d{3}$/.test(m.targetClient)))throw Error('Select routes and enter three-digit SAP clients.');
-    await api('/api/setup/route-mappings',{mappings});await refreshSetup(true);notice('Route clients confirmed. Remaining RFC interface checks must pass before operations.');
+    const destinations=[];
+    for(const el of document.querySelectorAll('#discovery-mappings > fieldset')){
+      if(!el.querySelector('[name=selected]').checked)continue;
+      for(const side of ['source','target']){
+        const target=(side==='source'?el.dataset.from:el.dataset.to)+'/'+el.querySelector('[name='+side+'Client]').value;
+        const get=k=>el.querySelector('[name='+side+k+']').value.trim();
+        if(get('host'))destinations.push({target,host:get('host'),sysnr:get('sysnr'),port:get('port'),sncPartner:get('sncPartner')});
+      }
+    }
+    await api('/api/setup/route-mappings',{mappings,destinations});await refreshSetup(true);notice('Route clients confirmed. Remaining RFC interface checks must pass before operations.');
   }catch(e){notice(e.message,true);}finally{button.disabled=false;}
 });
 $('#check-directory').addEventListener('click', async event => {
