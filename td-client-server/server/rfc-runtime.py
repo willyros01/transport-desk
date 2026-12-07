@@ -3,7 +3,7 @@ import json
 import os
 import sys
 import saprfclib
-from rfc_catalog import catalog, detail, route_inventory
+from rfc_catalog import catalog, detail, route_inventory, release
 
 from rfc_catalog import ID
 
@@ -24,7 +24,7 @@ def read_queue(conn,target):
 
 def execute(cfg, request):
     options = dict(ashost=cfg["host"], sysnr=cfg["sysnr"], client=cfg["client"],
-                   user=cfg["user"], passwd=cfg["password"], strict_params=True, read_timeout=15)
+                   user=cfg["user"], passwd=cfg["password"], strict_params=True, max_retries=0, read_timeout=15)
     if cfg.get("port"): options["port"]=int(cfg["port"])
     if cfg.get("snc"):
         options.update(snc_partnername=cfg["sncPartner"],snc_lib=cfg["sncLib"])
@@ -46,6 +46,8 @@ def execute(cfg, request):
             return dict(reply,operation=op,requests=catalog(conn))
         if op=="DETAIL":
             return dict(reply,operation=op,request=detail(conn,request["transportId"]))
+        if op=="RELEASE":
+            return dict(reply,operation=op,request=release(conn,request["transportId"],cfg["sid"]))
         if op=="CAPABILITIES":
             try:
                 catalog(conn)
