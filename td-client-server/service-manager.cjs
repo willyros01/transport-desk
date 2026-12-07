@@ -33,7 +33,7 @@ function native(command,args,privileged=false) {
 }
 function copyApplication(plan) {
  fs.mkdirSync(plan.application,{recursive:true,mode:0o700});
- for(const name of ['server','client','simulator','shared','sap','docs','README.txt','run.cjs','setup.cjs','bootstrap-node.sh','bootstrap-node.ps1','windows-service.ps1','uninstall-server.cjs','service-manager.cjs','install-service.cjs','Start-Desk.txt','Start-Desk.ps1','Start-Server.txt','Start-Server.ps1','Start-Client.txt','Start-Client.ps1','Install-Service.txt','Install-Service.ps1','Uninstall-Server.txt','Uninstall-Server.ps1']) {
+ for(const name of ['server','client','shared','docs','README.txt','run.cjs','setup.cjs','bootstrap-node.sh','bootstrap-node.ps1','windows-service.ps1','uninstall-server.cjs','service-manager.cjs','install-service.cjs','Start-Desk.txt','Start-Desk.ps1','Start-Server.txt','Start-Server.ps1','Start-Client.txt','Start-Client.ps1','Install-Service.txt','Install-Service.ps1','Uninstall-Server.txt','Uninstall-Server.ps1']) {
   const from=path.join(__dirname,name),to=path.join(plan.application,name);
   if(path.resolve(from)===path.resolve(to))continue;
   fs.cpSync(from,to,{recursive:true,filter:src=>!src.startsWith(path.join(__dirname,'server/data'))});
