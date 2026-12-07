@@ -398,6 +398,10 @@ async function refreshSetup(show = false) {
       const approvalLabel = node('label', null, 'check'); approvalLabel.append(approval, node('span', 'Require approval before import'));
       fieldset.append(legend, enabledLabel, approvalLabel); return fieldset;
     }));
+    const proofSelect=$('#setup-proof-form').elements.routeId;
+    const oldProofRoute=proofSelect.value;
+    proofSelect.replaceChildren(...access.routes.filter(r=>setup.settings.routes?.includes(r.id)).map(r=>new Option(r.from+' → '+r.to,r.id)));
+    if([...proofSelect.options].some(o=>o.value===oldProofRoute))proofSelect.value=oldProofRoute;
     $('#setup-mail-status').textContent = setup.mailVerification.detail;
     $('#setup-checks').replaceChildren(...setup.checks.map(check => node('li', (check.passed ? 'Passed: ' : 'Needs attention: ') + check.label + '. ' + check.detail)));
     $('#setup-complete').disabled = setup.operational || !setup.validationCurrent || setup.checks.length !== 10 || setup.checks.some(check => !check.passed);
@@ -713,4 +717,10 @@ $('#global-override-form').addEventListener('submit',async event=>{
  event.preventDefault();const current=event.currentTarget;
  try{const result=await api('/api/override',Object.fromEntries(new FormData(current)));current.elements.token.value='';notice(result.transportId+' approved by '+result.override.actorName+'. The mandatory reason was recorded.');}
  catch(error){current.elements.token.value='';notice(error.message,true);}
+});
+
+$('#setup-proof-form').addEventListener('submit',async event=>{
+ event.preventDefault();const form=event.currentTarget,button=form.querySelector('button');button.disabled=true;
+ try{await api('/api/setup/prove',{routeId:form.elements.routeId.value,transportId:form.elements.transportId.value.trim().toUpperCase(),confirm:form.elements.confirm.checked});form.reset();await refreshSetup(true);notice('Commissioning transport test recorded.');}
+ catch(e){notice(e.message,true);}finally{button.disabled=false;}
 });
