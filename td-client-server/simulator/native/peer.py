@@ -7,6 +7,8 @@ import hmac
 import json
 from pathlib import Path
 import threading
+import tempfile
+from datetime import datetime, timezone
 import os
 import secrets
 import socketserver
@@ -74,13 +76,19 @@ def structure(name, fields):
 
 STRUCTURES={
     "TMSCSYS":structure("TMSCSYS",[("SYSNAM",10)]),
-    "TMSBUFFER":structure("TMSBUFFER",[("TRKORR",20),("TARCLI",3),("AS4TEXT",60)])
+    "TMSBUFFER":structure("TMSBUFFER",[("TRKORR",20),("TARCLI",3),("AS4TEXT",60)]),
+    "TPSTAT":structure("TPSTAT",[("TIMESTAMP",20),("TRKORR",20),("STATUS",1),("RETCODE",4)])
 }
 def table(name, typename):
     t=STRUCTURES[typename]
     return FieldDesc(name,RFCTYPE_TABLE,t.nuc_size,0,t.uc_size,0,0,
                      type_desc=t,direction=RFC_TABLES)
 DESCRIPTORS.update({
+    "TMS_MGR_IMPORT_TR_REQUEST":FunctionDesc("TMS_MGR_IMPORT_TR_REQUEST",[
+        char("IV_SYSTEM",10,RFC_IMPORT),char("IV_REQUEST",20,RFC_IMPORT),char("IV_CLIENT",3,RFC_IMPORT),
+        char("EV_TP_RET_CODE",4,RFC_EXPORT),char("EV_TPSTAT_KEY",20,RFC_EXPORT)]),
+    "TMS_MGR_READ_TP_LOGTAB":FunctionDesc("TMS_MGR_READ_TP_LOGTAB",[
+        char("IV_SYSTEM",10,RFC_IMPORT),char("IV_READ_TPSTAT",1,RFC_IMPORT),table("TT_TPSTAT","TPSTAT")]),
     "TMS_CFG_READ_CONFIGURATION":FunctionDesc("TMS_CFG_READ_CONFIGURATION",[table("TT_SYS","TMSCSYS")]),
     "TMS_MGR_READ_TRANSPORT_QUEUE":FunctionDesc("TMS_MGR_READ_TRANSPORT_QUEUE",[char("IV_SYSTEM",10,RFC_IMPORT),char("IV_COLLECT_DATA",1,RFC_IMPORT),table("TT_BUFFER","TMSBUFFER")])
 })
@@ -92,7 +100,7 @@ def gfi_row(field, pos):
             +struct.pack("<IIII",pos,0,field.uc_length,0)
             +fixed("",21)+fixed("",79)+fixed("",1))
 
-def dispatch(tlv, state):
+def dispatch(tlv, state, cfg):
     name=RfcServer._read_func_name(tlv)
     if name=="RFCPING":
         return records([(0x0500,b""),(0x0420,b"\0"*4)])
@@ -122,6 +130,25 @@ def dispatch(tlv, state):
         if req.get("IV_SYSTEM","").strip() not in ("DEV","QAS","PRD"):
             return records([(0x0402,wide("Unknown SAP system"))])
         return RfcServer({})._build_response(DESCRIPTORS[name],{"TT_BUFFER":state["queues"].get(req["IV_SYSTEM"].strip(),[])})
+    if name=="TMS_MGR_IMPORT_TR_REQUEST":
+        req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name])
+        target,transport,client=(req[k].strip() for k in ("IV_SYSTEM","IV_REQUEST","IV_CLIENT"))
+        with cfg.lock:
+            state=cfg.read_state()
+            queue=state["queues"].get(target,[])
+            match=next((r for r in queue if r["TRKORR"]==transport and r["TARCLI"]==client),None)
+            if match is None:
+                return records([(0x0402,wide("Request not in target queue"))])
+            key=datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
+            state.setdefault("logs",{}).setdefault(target,[]).append({"TIMESTAMP":key,"TRKORR":transport,"STATUS":"F","RETCODE":"0000"})
+            queue.remove(match)
+            if target=="QAS":
+                state["queues"].setdefault("PRD",[]).append({**match,"TARCLI":"300"})
+            cfg.write_state(state)
+        return RfcServer({})._build_response(DESCRIPTORS[name],{"EV_TP_RET_CODE":"0000","EV_TPSTAT_KEY":key})
+    if name=="TMS_MGR_READ_TP_LOGTAB":
+        req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name])
+        return RfcServer({})._build_response(DESCRIPTORS[name],{"TT_TPSTAT":state.get("logs",{}).get(req["IV_SYSTEM"].strip(),[])})
     if name=="STFC_CONNECTION":
         req=RfcServer._deserialize_request(tlv,ECHO)
         return RfcServer({})._build_response(ECHO,{"ECHOTEXT":req["REQUTEXT"],"RESPTEXT":"RFC lab"})
@@ -176,7 +203,7 @@ class Handler(socketserver.BaseRequestHandler):
                 request = receive(s, b"\x06\xcb")
                 if request[40:48] != handle:
                     raise ValueError("conversation mismatch")
-                reply = dispatch(request[80:], cfg.read_state())
+                reply = dispatch(request[80:], cfg.read_state(), cfg)
                 send(s, header(0x06cb, handle, index=2, reply=True) + reply)
         except (EOFError, OSError, ValueError):
             return
@@ -196,6 +223,17 @@ class Peer(socketserver.ThreadingTCPServer):
     def read_state(self):
         with self.lock:
             return json.loads(self.state_file.read_text()) if self.state_file else self.state
+    def write_state(self, state):
+        with self.lock:
+            if self.state_file:
+                fd,name=tempfile.mkstemp(dir=self.state_file.parent)
+                try:
+                    with os.fdopen(fd,"w") as f:
+                        json.dump(state,f);f.flush();os.fsync(f.fileno())
+                    os.replace(name,self.state_file)
+                finally:
+                    if os.path.exists(name):os.unlink(name)
+            self.state=state
 
 if __name__ == "__main__":
     p=argparse.ArgumentParser()
