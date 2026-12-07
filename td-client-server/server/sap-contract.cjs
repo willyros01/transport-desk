@@ -36,7 +36,7 @@ function decode(envelope,call,configuration){
  if(envelope.operation!==call.operation)throw bad('SAP_INVALID_RESPONSE','RFC operation mismatch.');
  if(call.operation==='DISCOVER'){
   const inv=envelope.routeInventory;
-  if(!Array.isArray(envelope.systems)||envelope.systems.some(s=>!/^([A-Z][A-Z0-9]{2})$/.test(s))||!inv||!/^\d{4}$/.test(inv.version)||!Array.isArray(inv.consolidation)||!Array.isArray(inv.delivery))throw bad('SAP_INVALID_RESPONSE','Invalid SAP route inventory.');
+  if(!Array.isArray(envelope.systems)||envelope.systems.some(s=>!/^([A-Z][A-Z0-9]{2})$/.test(s))||!inv||!/^\d{4}$/.test(inv.version)||!Array.isArray(inv.consolidation)||!Array.isArray(inv.delivery)||!Array.isArray(inv.groups))throw bad('SAP_INVALID_RESPONSE','Invalid SAP route inventory.');
   return {systems:envelope.systems,routeInventory:inv};
  }
  if(call.operation==='CATALOG'){
