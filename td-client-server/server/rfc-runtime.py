@@ -5,17 +5,22 @@ import sys
 import saprfclib
 from rfc_catalog import catalog, detail
 
-STANDARD = {
-    "LANDSCAPE": "TMS_CFG_READ_CONFIGURATION",
-    "QUEUE": "TMS_MGR_READ_TRANSPORT_QUEUE",
-    "CATALOG": "RFC_READ_TABLE",
-    "DETAIL": "RFC_READ_TABLE",
-    "IMPORT": "TMS_MGR_IMPORT_TR_REQUEST",
-    "STATUS": "TMS_MGR_READ_TP_LOGTAB",
-    "LOG": "TR_READ_GLOBAL_INFO_OF_REQUEST",
-    "RELEASE": "TRINT_RELEASE_REQUEST",
-    "ADD_QUEUE": "TMS_MGR_MAINTAIN_TR_QUEUE",
-}
+from rfc_catalog import ID
+
+def discover_systems(conn):
+    result=conn.call("TMW_CFG_READ_CONFIGURATION",IV_LOCAL_DOMAIN="X",IV_ONLY_ACTIVE="X",IV_ALL_SYSTEMS="X")
+    rows=result["TT_SYS"]
+    if not isinstance(rows,list):raise ValueError("RFC_INVALID_SYSTEMS")
+    return sorted({str(r["SYSNAM"]).strip() for r in rows if len(str(r["SYSNAM"]).strip())==3})
+
+def read_queue(conn,target):
+    sid,client=target.split("/")
+    result=conn.call("TMW_GET_LOCAL_TP_BUFFER",IV_SYSTEM=sid)
+    rows=result["ET_TPBUFFER"]
+    if not isinstance(rows,list):raise ValueError("RFC_INVALID_QUEUE")
+    return [dict(TRKORR=str(r["OBJ_NAME"]).strip(),TARCLI=str(r["CLIENT"]).strip(),
+                 AS4TEXT=str(r["TEXT"]).strip()) for r in rows
+            if ID.fullmatch(str(r["OBJ_NAME"]).strip()) and str(r["CLIENT"]).strip()==client]
 
 def execute(cfg, request):
     options = dict(ashost=cfg["host"], sysnr=cfg["sysnr"], client=cfg["client"],
@@ -33,6 +38,8 @@ def execute(cfg, request):
         reply=dict(protocol="sap-rfc",sid=a.sys_id,client=a.client)
         op=request["operation"]
         if op=="PING": return dict(reply,pingVerified=True)
+        if op=="QUEUE":
+            return dict(reply,operation=op,rows=read_queue(conn,request["target"]))
         if op=="CATALOG":
             return dict(reply,operation=op,requests=catalog(conn))
         if op=="DETAIL":
@@ -43,7 +50,17 @@ def execute(cfg, request):
                 checks={"CATALOG":True}
             except Exception:
                 checks={"CATALOG":False}
-            checks.update(LANDSCAPE=False,QUEUE=False,STATUS=False)
+            try:
+                systems=discover_systems(conn)
+                checks["LANDSCAPE"]=cfg["sid"] in systems
+            except Exception:
+                checks["LANDSCAPE"]=False
+            try:
+                read_queue(conn,request.get("target",cfg["sid"]+"/"+cfg["client"]))
+                checks["QUEUE"]=True
+            except Exception:
+                checks["QUEUE"]=False
+            checks["STATUS"]=False
             return dict(reply,operation=op,ready=False,checks=checks,
                         pending=["LANDSCAPE_ROUTES","QUEUE","DETAIL_LIVE","LOG","RELEASE","ADD_QUEUE","IMPORT_INTERFACE","STATUS"])
         # The former TMS_MGR_* interfaces are normal ABAP functions, not
