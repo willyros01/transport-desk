@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import saprfclib
+from rfc_catalog import catalog, detail
 
 STANDARD = {
     "LANDSCAPE": "TMS_CFG_READ_CONFIGURATION",
@@ -32,39 +33,21 @@ def execute(cfg, request):
         reply=dict(protocol="sap-rfc",sid=a.sys_id,client=a.client)
         op=request["operation"]
         if op=="PING": return dict(reply,pingVerified=True)
+        if op=="CATALOG":
+            return dict(reply,operation=op,requests=catalog(conn))
+        if op=="DETAIL":
+            return dict(reply,operation=op,request=detail(conn,request["transportId"]))
         if op=="CAPABILITIES":
-            # Read-only probes establish connectivity, not mutation compatibility.
-            # Do not unlock commissioning until every required mapping is verified.
-            checks = {}
-            for name, params, table in (
-                ("LANDSCAPE", {}, "TT_SYS"),
-                ("QUEUE", {"IV_SYSTEM": cfg["sid"], "IV_COLLECT_DATA": "X"}, "TT_BUFFER"),
-                ("STATUS", {"IV_SYSTEM": cfg["sid"], "IV_READ_TPSTAT": "X"}, "TT_TPSTAT"),
-            ):
-                try:
-                    result = conn.call(STANDARD[name], **params)
-                    checks[name] = isinstance(result.get(table), list)
-                except Exception:
-                    checks[name] = False
-            pending = ["LANDSCAPE_ROUTES", "CATALOG", "DETAIL", "LOG", "RELEASE", "ADD_QUEUE", "IMPORT_INTERFACE"]
-            return dict(reply, operation=op, ready=False, checks=checks, pending=pending)
-        if op=="LANDSCAPE":
-            result=conn.call(STANDARD[op])
-            return dict(reply,operation=op,standardFunction=STANDARD[op],rows=result["TT_SYS"])
-        if op=="QUEUE":
-            result=conn.call(STANDARD[op],IV_SYSTEM=request["target"].split("/")[0],IV_COLLECT_DATA="X")
-            return dict(reply,operation=op,standardFunction=STANDARD[op],rows=result["TT_BUFFER"])
-        if op=="IMPORT":
-            if request.get("force"): raise ValueError("STANDARD_RFC_OPERATION_NOT_VALIDATED")
-            sid,client=request["target"].split("/")
-            result=conn.call(STANDARD[op],IV_SYSTEM=sid,IV_REQUEST=request["transportId"],IV_CLIENT=client)
-            key=str(result.get("EV_TPSTAT_KEY","")).strip()
-            if not key: raise ValueError("SAP_IMPORT_UNCERTAIN")
-            return dict(reply,operation=op,tpKey=key)
-        if op=="STATUS":
-            result=conn.call(STANDARD[op],IV_SYSTEM=request["target"].split("/")[0],IV_READ_TPSTAT="X")
-            return dict(reply,operation=op,rows=result["TT_TPSTAT"])
-        # Other mutations remain blocked until their interfaces are mapped.
+            try:
+                catalog(conn)
+                checks={"CATALOG":True}
+            except Exception:
+                checks={"CATALOG":False}
+            checks.update(LANDSCAPE=False,QUEUE=False,STATUS=False)
+            return dict(reply,operation=op,ready=False,checks=checks,
+                        pending=["LANDSCAPE_ROUTES","QUEUE","DETAIL_LIVE","LOG","RELEASE","ADD_QUEUE","IMPORT_INTERFACE","STATUS"])
+        # The former TMS_MGR_* interfaces are normal ABAP functions, not
+        # externally callable RFC contracts. Never dispatch those mutations.
         raise ValueError("STANDARD_RFC_OPERATION_NOT_VALIDATED")
     finally:
         conn.close()
