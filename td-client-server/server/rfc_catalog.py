@@ -69,3 +69,22 @@ def route_inventory(conn):
     if any(r["VERSION"]!=version for r in consolidation+delivery):
         raise ValueError("RFC_ROUTE_VERSION_MISMATCH")
     return dict(version=version,consolidation=consolidation,delivery=[r for r in delivery if not r["INACTIVE"]])
+
+def release(conn, request, sid):
+    """Release an existing request only, never implicitly release its tasks."""
+    if not ID.fullmatch(request) or request[:3]!=sid:
+        raise ValueError("RFC_INVALID_REQUEST")
+    before=detail(conn,request)
+    if before["status"]=="Released":
+        return before
+    if before["status"]!="Modifiable" or any(t["status"]!="Released" for t in before["tasks"]):
+        raise ValueError("RFC_RELEASE_PRECONDITIONS")
+    response=conn.call("BAPI_CTREQUEST_RELEASE",REQUESTID=request,COMPLETE="",BATCH_MODE="")
+    ret=response["RETURN"]
+    if not isinstance(ret,dict) or str(ret["TYPE"]).strip() not in ("","S","I","W"):
+        raise ValueError("RFC_RELEASE_REJECTED")
+    # Do not return success on an acknowledgement alone.
+    after=detail(conn,request)
+    if after["status"]!="Released":
+        raise ValueError("RFC_RELEASE_UNCERTAIN")
+    return after
