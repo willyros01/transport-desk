@@ -34,6 +34,10 @@ function decode(envelope,call,configuration){
   return {...envelope,tmsValidated:false};
  }
  if(envelope.operation!==call.operation)throw bad('SAP_INVALID_RESPONSE','RFC operation mismatch.');
+ if(call.operation==='CAPABILITIES'){
+  if(envelope.ready!==false||!Array.isArray(envelope.pending)||!envelope.checks||['LANDSCAPE','QUEUE','STATUS'].some(k=>typeof envelope.checks[k]!=='boolean'))throw bad('SAP_INVALID_RESPONSE','Invalid RFC capability report.');
+  return {ready:false,checks:envelope.checks,pending:envelope.pending};
+ }
  if(call.operation==='QUEUE'){
   if(!Array.isArray(envelope.rows))throw bad('SAP_INVALID_RESPONSE','Queue table missing.');
   const queue=envelope.rows.filter(r=>String(r.TARCLI||'').trim()===call.target.split('/')[1]).map(r=>({id:String(r.TRKORR||'').trim(),description:String(r.AS4TEXT||'').trim(),status:'Released',objects:[],tasks:[]}));
