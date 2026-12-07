@@ -44,9 +44,10 @@ function client(ca) {
 }
 (async()=>{
  try {
-  fs.cpSync(source, product, {recursive:true,filter:src=>!src.split(path.sep).includes('node_modules') && !src.split(path.sep).includes('tests')});
-  fs.symlinkSync(path.join(source,'server/node_modules'),path.join(product,'server/node_modules'),'dir');
-  fs.symlinkSync(path.join(source,'shared/node_modules'),path.join(product,'shared/node_modules'),'dir');
+  const packaged=process.env.TD_TEST_PACKAGE_ROOT;
+  fs.cpSync(packaged||source, product, {recursive:true,filter:src=>!src.split(path.sep).includes('tests')&&(packaged||!src.split(path.sep).includes('node_modules'))});
+  if(!packaged){fs.symlinkSync(path.join(source,'server/node_modules'),path.join(product,'server/node_modules'),'dir');
+  fs.symlinkSync(path.join(source,'shared/node_modules'),path.join(product,'shared/node_modules'),'dir');}
   let classes;
   if(sapPath){classes=path.join(root,'jco-fixture');fs.mkdirSync(classes);execFileSync('java',[path.join(source,'tests/jco-fixture/Compile.java'),path.join(source,'tests/jco-fixture'),classes],{stdio:'pipe'});}
   const env={...process.env,...(sapPath?{TD_TEST_SIM_SCRIPT:path.join(source,'tests/sap-fixture-host.cjs'),TD_TEST_NODE:process.execPath,TD_TEST_PRODUCT_ROOT:product}:{}),TD_RUNTIME_DIR:runtime,TD_CLIENT_PORT:'18765',TD_SERVER_PORT:'18766',TD_SERVER_URL:'https://127.0.0.1:18766',TD_SCHEDULER_MS:'600000',TD_RFC_MODE:pseudo?'pseudo':'mock',TD_SIM_ROOT:path.join(root,'simulator')};

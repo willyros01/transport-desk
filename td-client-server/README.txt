@@ -1,201 +1,73 @@
-TRANSPORT DESK CLIENT / SERVER 0.2.0
-First networked build with SAP simulation
+TRANSPORT DESK 0.3.0 — ENGINEERING REVIEW PACKAGE
 
-WHAT IS IN THIS PACKAGE
-client/ is a separate HTTPS program serving the browser interface.
-It forwards authenticated requests over verified HTTPS to server/.
-server/ is the only owner of transport data, credentials, approvals,
-mail workers, the automatic scheduler, and the RFC simulation.
-The processes can be restarted independently. Client programs and
-browser devices share one authoritative server.
+START WITH docs/TD-Deployment-Guide.html (large-print, numbered, illustrated).
+The PDF contains the same instructions. This replaces the older 0.2 guide.
 
-MAC QUICK START
-1. Extract this new ZIP into your home directory. It creates a
-   TD-Client-Server folder. This is a separate product folder.
-2. With Node.js 24 installed, open Terminal and run:
-   bash /Users/wrosales/TD-Client-Server/Start-Desk.txt
-3. Allow the Mac certificate and Keychain prompts if shown.
-   Setup generates a local test CA and HTTPS certificates.
-   The client opens in your browser when the server is ready.
-4. Copy the admin login password printed in Terminal.
-   Sign in as admin, open Email setup, choose iCloud Mail,
-   and enter the full address and an Apple app-specific password.
-   Click Save and connect and Check inbox now.
-   The worker restores the mailbox after restart.
-5. Under Configure access, select qa and set its Approval email
-   to an address you control, such as Gmail. Save.
-6. Sign out and sign in as requester with the password printed
-   in Terminal. Submit DEVK900101 for DEV to QA. Read the email
-   in the approver inbox, click Approve, and send the prefilled
-   reply. You can leave Reason: empty for approval.
-7. The server reads replies every 30 seconds. The scheduler runs
-   every 10 seconds and imports approved requests when due.
-   Refresh the browser to see status or wait for its refresh.
-   Inspect Import history and View detailed log.
+TONIGHT ON WILLY'S MAC
+1. Extract TD-Owner-Kit.zip into /Users/wrosales.
+2. Run: bash /Users/wrosales/TD-Owner-Kit/td-owner-tools/Start-Owner.txt
+   Choose 1 to create your private signing authority outside the product.
+3. Run: bash /Users/wrosales/TD-Owner-Kit/td-client-server/Start-Desk.txt
+   Answer the network questions. Leave this Terminal running.
+4. Copy the browser's installation request. In another Terminal use the owner
+   tool, choose 2, and issue a one-time activation key for that request.
+5. Activate in the browser; create your own administrator using the different
+   one-use administrator setup key printed by the server.
+6. Select Simulation; start DEV/QAS/PRD; discover the shared landscape.
+7. Create named requester and independent email-only approver accounts.
+8. Configure iCloud or the corporate mail option. iCloud needs the mailbox
+   address AND a new app-specific password. Send/receive the setup test reply.
+9. Run every commissioning check, then enable operations. Assign a generated
+   released transport to the requester and submit it for email approval.
+10. Approver clicks Approve or Deny and SENDS the prepared email reply.
+    Approval reason optional; denial reason mandatory. One eligible approval
+    is sufficient. Watch the automatic import and inspect its detailed log.
 
-Node.js and OpenSSL must be available on the worker computer.
-The Mac launcher keeps the machine awake while it runs.
-No Docker or Keycloak installation is needed for local demo login.
-Demo passwords are unique for this installation and persist across
-restarts. Company deployment uses OIDC SSO instead.
+Customer installations use the TD-Client-Server folder/ZIP prepared by you.
+Never include td-owner-tools or your private owner store in customer deliveries.
+Owner tool choice 4 builds a customer ZIP with only your public authority.
+The unprepared review package intentionally contains no production authority.
 
-KEEP THE MAC WORKER RUNNING AFTER TERMINAL CLOSES
-Complete the initial setup and stop the foreground launcher using
-Control+C. In the product folder run:
-  bash Install-Service.txt
-This installs a per-user Mac login service and copies the programs
-under Application Support. It restarts at user login and keeps the
-Mac awake while this user is signed in. It does not run after logout.
-View its log at:
-  /Users/wrosales/Library/Application Support/TransportDesk-CS/service.log
-To stop and remove the login service, run:
-  launchctl bootout gui/$(id -u)/com.cuberoot.transportdesk
-  rm /Users/wrosales/Library/LaunchAgents/com.cuberoot.transportdesk.plist
+PLATFORMS / PREREQUISITES
+The server and client host run as independent Node.js processes on Mac,
+Windows or supported Linux. Foreground and native background registration
+scripts are supplied. Bundled JS dependencies avoid npm during normal setup.
+Launchers can install a checksum-verified private Node.js 24 runtime for
+Mac/Linux/Windows x64/arm64. Other Unix platforms need IT-provided prerequisites.
+No Docker, SQLite or paid DB. Mail requires reachable approved mail services.
+Mobile/desktop browsers use HTTPS; no native App Store/APK/desktop wrappers
+are included. iPhone/iPad do not host the always-on worker.
 
-LOCAL FILES AND SAVED CREDENTIALS
-Runtime files are under:
-  /Users/wrosales/Library/Application Support/TransportDesk-CS
-All data is private flat files on the worker machine. The program
-enforces one server writer per data directory. Mail credentials
-are encrypted using AES-256-GCM. On Mac the encryption key is in
-the login Keychain. On Windows its key uses the current user's
-DPAPI. Unix uses a service-owned 0600 key file, or TD_VAULT_KEY from
-a secret manager. The app never returns saved secrets to clients.
-Blank password fields keep existing credentials when other mailbox
-settings are unchanged. Changing the mailbox needs its password.
-Keep a protected backup of the whole runtime folder and arrange
-Keychain recovery for the same Mac account.
-The old demo data is in its own folder. This build starts fresh.
+SIMULATOR
+bash simulator/startsap DEV DEV
+bash simulator/startsap QAS QAS
+bash simulator/startsap PRD PRD
+bash simulator/statussap
+bash simulator/stopsap DEV
+The shared tree defaults to /Users/wrosales/.transportdesk-simulator/usr/sap/trans
+on Willy's Mac. Its route/profile files, cofiles/data, buffers and logs are
+actively used. Never use a real transport share for this simulator.
+Simulation uses authenticated TLS/JSON; it is not the SAP RFC wire protocol.
 
-TOKEN OVERRIDE
-The administrator sets a shared token under Configure access.
-Use 16 to 256 characters. Every logged-in user holding the token
-may approve a request by opening Approve with override token.
-A reason is mandatory. The request records the authenticated user
-ID, SSO subject if present, timestamp, skipped roles, and reason.
-The server stores only a salted hash of the override token.
-The token bypasses approval steps and can override a denial.
-It preserves previous decisions for audit. It does not move the
-scheduled time earlier. An already attempted import is not reopened.
-Imports still use the worker's SAP credentials and authorizations.
+REAL SAP
+A real Java/JCo client and SAP Z_TD_API gateway sources are included. Use an
+SAP-supported JDK/JCo/OS/CPU combination; SAP SDKs are customer-supplied.
+See sap/OBJECT-MANIFEST.md and the illustrated guide. TD-SAP-Source.zip is an
+abapGit SOURCE delivery. Genuine CTS exports must be produced inside SAP.
+No direct SIDadm shell execution is used by TD's RFC design.
+Native SAP compilation, interoperability, authorizations and release-specific
+TMS interfaces must be validated by Basis before production use. Offline ABAP
+syntax and Java/JCo contract fixtures do not certify real SAP compatibility.
 
-TWO PROGRAMS ON SEPARATE COMPUTERS
-The initial launcher runs both programs on your Mac. You can also
-run them independently with Node.js:
-  server/server.cjs
-  client/client.cjs
-The client service must have a reachable public HTTPS address.
-Browser clients open that address on the company network.
-The client itself contains no mailbox or SAP secrets.
-For a client service on another host, give it its own TLS cert
-and set TD_SERVER_URL to the server's internal HTTPS origin.
-Provide TD_CA_CERT when the server uses a company or local CA.
-The server must use the same TD_PUBLIC_ORIGIN as the client.
-Set TD_SERVER_ORIGIN on the server to the HTTPS origin used by
-TD_SERVER_URL on the remote client service.
-Only the client service port needs to be available to users.
-The server binds loopback by default. Set TD_SERVER_BIND to its
-private network interface for a remote client service.
-There is no requirement for a client process on each browser
-device. The browser downloads and runs the client interface.
+BACKGROUND / UNINSTALL
+Use Install-Service after foreground setup. Native OS authorization may be
+required. Uninstall-Server retains private audit/configuration/activation by
+ default; erasing server data requires an explicit deletion phrase. Client
+hosting and shared prerequisites remain. Stop simulator hosts separately.
 
-ENVIRONMENT SETTINGS
-  TD_PUBLIC_ORIGIN    https://td.company.example:8765
-  TD_TLS_KEY         TLS private key file for this program
-  TD_TLS_CERT        TLS certificate file for this program
-  TD_CA_CERT         CA certificate trusted for server proxy calls
-  TD_SERVER_URL      https://server.company.example:8766
-  TD_SERVER_ORIGIN   https://server.company.example:8766
-  TD_SERVER_PORT     8766
-  TD_CLIENT_PORT     8765
-  TD_SERVER_BIND     127.0.0.1 by default
-  TD_CLIENT_BIND     0.0.0.0 by default
-  TRANSPORT_DESK_REQUEST_DIR  Private data directory
-  TD_SCHEDULER_MS    10000 by default, minimum 1000
-
-USING IPHONE OR IPAD AS A BROWSER CLIENT
-The default Mac hostname is printed at startup, for example:
-  https://Nunavut-1338.local:8765
-Use that same address from Safari on the same trusted network.
-Allow incoming connections for Node.js through the Mac firewall.
-For company deployment use a certificate trusted by company devices.
-For the local test CA, transfer only tls/root.crt to the iPad.
-Install the certificate profile, then turn on trust at:
-  Settings > General > About > Certificate Trust Settings
-Apple requires this explicit approval for a manually installed CA.
-The setup printout gives the exact certificate location.
-Do not transfer root.key, server.key, the vault, or the runtime data.
-Native iPhone/iPad app packaging is the next stage after this build.
-
-COMPANY SSO
-Set TD_AUTH_MODE=oidc and the following service environment values:
-  TD_OIDC_ISSUER           Your HTTPS OIDC issuer
-  TD_OIDC_CLIENT_ID        Registered client ID
-  TD_OIDC_CLIENT_SECRET    Registered client secret
-  TD_OIDC_ADMIN_SUB        SSO subject of the initial administrator
-Register TD_PUBLIC_ORIGIN/auth/callback as a redirect URI.
-Company mode does not fall back to demo login.
-Enroll additional users under Configure access with their exact
-SSO subjects. User identity in actions and overrides comes from
-the server-validated SSO session.
-Fresh production MFA is configurable in Configure access. When
-enabled, set TD_OIDC_PRD_ACR to the provider's MFA assurance value.
-Email decisions for production need fresh PRD MFA turned off.
-Use a separate data directory for company and demo identities.
-A Microsoft 365 email connection is independent of app SSO.
-
-EMAIL WORKFLOW
-Approvers remain in their usual email client. Approve and Deny
-open a prefilled email addressed to the configured approval inbox.
-They keep the subject unchanged, type after Reason:, and Send.
-Approval reason is optional. Denial reason is mandatory.
-A blank denial leaves the step pending and triggers a reminder.
-Only one valid reply completes each approval step. Replies are
-matched to the assigned sender, pending request, role, and a
-decision-specific signed token with a 48-hour expiry.
-Production systems must apply normal sender validation at the
-company mail boundary. The TD message token and sender comparison
-complement that policy. A displayed From header alone is not proof
-of identity. Approvers should keep approval messages private.
-Mailbox contents are not deleted, moved, or marked read by TD.
-
-EMAIL OPTIONS IN THE ADMIN EMAIL SETUP PAGE
-iCloud Mail is the local test preset. Enter the full iCloud email
-address and reusable app-specific password once. Server settings
-are prefilled. The saved connection is restored when TD restarts.
-Microsoft 365 via Microsoft Graph uses mailbox, tenant ID, client
-ID and secret with IT-authorized mail read and send access.
-Google Workspace uses a delegated service account and Gmail API.
-Custom SMTP plus IMAP uses your approved server settings over TLS.
-SMTP relay plus inbound gateway receives raw MIME by HTTPS at:
-  /api/mail/incoming
-The gateway supplies Content-Type: message/rfc822 and an
-Authorization: Bearer token matching the configured gateway token.
-Restrict that inbound endpoint to the mail gateway at the company
-network boundary.
-Graph and Workspace use app/service credentials in this build.
-The proposed Connect Microsoft 365 account consent flow is not
-part of this version.
-
-SAP LAB SCOPE
-This build exercises a TCP RFC simulator with DEV, QAS and PRD,
-demo login and email, approvals, scheduling, and return-code logs.
-It includes the previous optional JCo/ABAP lab bridge. Production
-TMS import operations and additional landscape administration
-require development and verification on a non-production SAP system.
-The three test transports return 0, 4 and 8 when moved to QA.
-Test with simulated SAP before configuring a real corporate system.
-
-VALIDATION
-Separate HTTPS client and server processes, verified certificate
-trust, secure cookies, permissions, token override with mandatory
-reason, denied-request override, automatic scheduler and RFC
-simulation, client-independent processing, persistence after
-server restart, and duplicate-writer protection are tested on Linux. Live TLS
-SMTP/IMAP reply handling and gateway delivery were tested using
-an actual local mail server. An OIDC fixture verified signed SSO
-tokens and PKCE through the client to the server. Client form and
-navigation tests used a DOM runtime against the actual HTTPS API.
-Mac Keychain trust prompts, Mac login service installation, Windows
-DPAPI, native app packages, real iCloud credentials, and corporate
-tenant permissions require validation on the target systems.
+EVIDENCE / LIMITS
+See docs/ACCEPTANCE.md for executed checks and remaining native validations.
+No corporate SAP system, iCloud mailbox, M365 tenant or Workspace tenant was
+contacted by automated tests. SMTP/IMAP were exercised against a local TLS
+mail server, Graph/Workspace against isolated API fixtures, and browser flows
+against actual Chromium. Native Mac/Windows service execution remains untested.

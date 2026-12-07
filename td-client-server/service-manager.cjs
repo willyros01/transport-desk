@@ -39,6 +39,23 @@ function copyApplication(plan) {
   fs.cpSync(from,to,{recursive:true,filter:src=>!src.startsWith(path.join(__dirname,'server/data'))});
  }
 }
+function registrationMatches(plan, contents) {
+ if(plan.platform==='darwin')return contents.includes('<string>'+escapeXml(plan.root)+'</string>')&&contents.includes('<key>UserName</key><string>'+escapeXml(os.userInfo().username)+'</string>');
+ if(plan.platform==='linux')return contents.includes('--runtime '+quoteUnit(plan.root)+'\n')&&contents.includes('User='+os.userInfo().username+'\n');
+ return false;
+}
+function stopRegistered(plan) {
+ if(plan.platform==='win32') {
+  native('powershell.exe',['-NoProfile','-File',path.join(__dirname,'windows-service.ps1'),'-Action','prepare-upgrade','-Component',plan.component,'-RuntimeRoot',plan.root]);return;
+ }
+ if(!fs.existsSync(plan.file))return;
+ if(!registrationMatches(plan,fs.readFileSync(plan.file,'utf8')))throw new Error('A background registration with this name belongs to another runtime or account. It was not replaced.');
+ if(plan.platform==='linux')native('/usr/bin/systemctl',['stop',plan.label],true);
+ else {
+  const loaded=require('node:child_process').spawnSync('/bin/launchctl',['print','system/'+plan.label],{stdio:'ignore'}).status===0;
+  if(loaded)native('/bin/launchctl',['bootout','system/'+plan.label],true);
+ }
+}
 async function manage(action,options={}) {
  const root=options.root||path.resolve(process.env.TD_RUNTIME_DIR||path.join(os.homedir(),process.platform==='darwin'?'Library/Application Support/TransportDesk-CS':'.transportdesk-cs'));
  const cfg=path.join(root,'runtime.json');
@@ -47,6 +64,7 @@ async function manage(action,options={}) {
  if(options.plan)return plan;
  if(action==='install') {
   if(process.getuid?.()===0)throw new Error('Run the installer as the intended worker user. It will request sudo only for the native service registration.');
+  stopRegistered(plan);
   const stop = require('./uninstall-server.cjs');
   if(plan.component==='server')await stop.stopWorker(root);else await stop.stopClient(root);
   if(plan.component==='server'&&process.platform==='darwin') {
@@ -87,7 +105,7 @@ async function manage(action,options={}) {
  }
  return plan;
 }
-module.exports={buildPlan,manage};
+module.exports={buildPlan,manage,registrationMatches};
 if(require.main===module) {
  (async()=>{
   const action=process.argv[2]||'status',component=process.argv[3]||'server';

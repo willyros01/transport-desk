@@ -1,11 +1,20 @@
 param(
-  [Parameter(Mandatory=$true)][ValidateSet('install','start','stop','status','uninstall')][string]$Action,
+  [Parameter(Mandatory=$true)][ValidateSet('install','start','stop','status','uninstall','prepare-upgrade')][string]$Action,
   [ValidateSet('server','client')][string]$Component='server',
+  [string]$RuntimeRoot,
   [string]$ConfigFile
 )
 $ErrorActionPreference='Stop'
 $taskName='Cuberoot-TD-' + (Get-Culture).TextInfo.ToTitleCase($Component)
-if ($Action -eq 'install') {
+if ($Action -eq 'prepare-upgrade') {
+  $existing=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+  if ($existing) {
+    $currentUser=[Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $expected='--runtime "' + $RuntimeRoot + '"'
+    if ($existing.Principal.UserId -ine $currentUser -or -not ($existing.Actions | Where-Object { $_.Arguments.Contains($expected) })) { throw 'Existing background task belongs to another runtime or account. It was not replaced.' }
+    Stop-ScheduledTask -TaskName $taskName
+  }
+} elseif ($Action -eq 'install') {
   if (-not $ConfigFile) { throw 'A protected service configuration file is required.' }
   $cfg=Get-Content -LiteralPath $ConfigFile -Raw | ConvertFrom-Json
   if (-not (Test-Path -LiteralPath $cfg.node) -or -not (Test-Path -LiteralPath $cfg.runner)) { throw 'The Node.js executable or installed runner is missing.' }

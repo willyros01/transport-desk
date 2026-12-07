@@ -4,6 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const readline = require('node:readline/promises');
+const os=require('node:os');
+const defaultProduct=path.resolve(__dirname,'../td-client-server');
+const defaultStore=path.join(os.homedir(),'.transportdesk-owner');
 
 function createAuthority(store, product, passphrase) {
   if (typeof passphrase !== 'string' || passphrase.length < 16) throw new Error('Use an owner passphrase of at least 16 characters.');
@@ -64,10 +67,15 @@ async function main() {
   const rl = readline.createInterface({input: process.stdin, output: process.stdout});
   try {
     console.log('Transport Desk OWNER key generator. Keep this folder and private key to yourself.');
-    console.log('1. Initialize owner key and prepare a product folder\n2. Issue one-time installation key\n3. Prepare another product folder with the existing public key');
-    const option = await rl.question('Choose 1, 2 or 3: ');
-    const store = path.resolve(await rl.question('Private owner key-store directory (absolute path): '));
-    if (option === '3') { console.log(prepareProduct(store, path.resolve(await rl.question('Product folder (absolute path): ')))); return; }
+    console.log('1. Initialize owner key and prepare a product folder\n2. Issue one-time installation key\n3. Prepare another product folder with the existing public key\n4. Create a customer ZIP using the existing public authority');
+    const option = await rl.question('Choose 1, 2, 3 or 4: ');
+    const store = path.resolve((await rl.question('Private owner key-store directory [ '+defaultStore+' ]: ')).trim()||defaultStore);
+    if (option === '3'||option === '4') {
+      const product=path.resolve((await rl.question('Product folder [ '+defaultProduct+' ]: ')).trim()||defaultProduct);
+      prepareProduct(store,product);
+      if(option==='4'){const destination=path.resolve((await rl.question('Customer ZIP path [ '+path.join(os.homedir(),'TD-Client-Server.zip')+' ]: ')).trim()||path.join(os.homedir(),'TD-Client-Server.zip'));const zip=require('./archive.cjs');console.log(zip.archive(product,destination,{exclude:zip.customerExclude}));}
+      else console.log('Public authority installed in '+product);return;
+    }
     // Password is read in raw mode without echo on interactive terminals.
     rl.close();
     const passphrase = await hidden('Owner passphrase: ');
@@ -75,7 +83,7 @@ async function main() {
     const input = readline.createInterface({input: process.stdin, output: process.stdout});
     try {
       if (option === '1') {
-        const product = path.resolve(await input.question('Product folder (absolute path): '));
+        const product = path.resolve((await input.question('Product folder [ '+defaultProduct+' ]: ')).trim()||defaultProduct);
         console.log('Public verification key installed. Owner authority ' + createAuthority(store, product, passphrase));
         console.log('Distribute only the product folder. Never distribute the owner-tools folder or key store.');
       } else if (option === '2') {

@@ -1,18 +1,21 @@
-# SAP Transport Desk
+# SAP Transport Desk 0.3.0
 
-JavaScript client/server transport management with email approvals, configurable authentication, flat-file persistence, SAP JCo gateway source, and independent DEV/QAS/PRD acceptance hosts.
+Engineering review package: JavaScript client/server transport management with email approvals, configurable authentication, flat-file persistence, a real Java/JCo gateway path, SAP source delivery and independent DEV/QAS/PRD acceptance hosts.
 
-Engineering build 0.3.0: not yet a completed production distribution. Native SAP interoperability and release compatibility remain unverified. Simulator acceptance does not establish native SAP RFC wire compatibility.
+## Start
+
+Use the TD-Owner-Kit ZIP for the owner's first local test. Extract it into your home folder and open START-HERE.html. Initialize your private authority with td-owner-tools/Start-Owner.txt, then launch td-client-server/Start-Desk.txt. On Windows use the matching .ps1 scripts.
+
+Follow [the illustrated guide](td-client-server/docs/TD-Deployment-Guide.html). It has 34 numbered chapters, screenshots and field/process illustrations. No users or private signing authority are pre-created. Customer distributions exclude owner tools and all private/runtime stores.
 
 ## Source layout
 
-- `td-client-server/`: application, configuration, SAP gateway sources, simulators and regression tests.
-- `td-owner-tools/`: installation-key issuer source. Customer distributions must exclude this folder. Private signing keys are never stored in Git.
+- td-client-server/: application, configuration, SAP gateway sources, simulators and regression tests.
+- td-owner-tools/: owner activation issuer and customer archive builder. Private signing keys are never stored here or in Git.
+- tools/: reproducible release/guide builders; JS dependencies are installed locally and bundled only in release archives.
 
-## Development rules
+See [acceptance evidence](td-client-server/docs/ACCEPTANCE.md) and [SAP installation manifest](td-client-server/sap/OBJECT-MANIFEST.md).
 
-Read AGENTS.md and App-Design-Guideline.txt before changing code. Preserve work with commits and verified pushes at every milestone. Exclude credentials, runtime data, dependencies and private signing keys. Record test evidence without claiming unexecuted checks passed.
+The extracted owner ZIP passed the browser/local-user/SSO-fixture/TLS-email/workflow regression. Simulator and Java/JCo contract tests also passed. Native SAP interoperability, release certification and native Mac/Windows service execution remain unverified. This package must not be represented as production-certified for all SAP releases. Browser clients are included; native App Store/APK/desktop wrappers are not.
 
-## Recovery
-
-The current workspace contains source changes newer than the uploaded 314,019-byte engineering checkpoint. Both the checkpoint baseline and these later changes have been inspected; this recovery commit preserves the later available workspace source. See RECOVERY.md for scope and remaining work.
+Read AGENTS.md and App-Design-Guideline.txt before development. Commit and verify remote pushes at every milestone. GitHub is the source of truth.
