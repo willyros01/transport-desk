@@ -25,12 +25,17 @@ function landscape(discovery,mappings,entry,entryClient){
  const routes=[],ids=new Set(),systems=new Set([entry+'/'+entryClient]);
  for(const m of mappings){
   const c=available.get(m.key);
-  if(!c||typeof m.sourceClient!=='string'||typeof m.targetClient!=='string'||!client.test(m.sourceClient)||!client.test(m.targetClient)||c.sourceClient&&m.sourceClient!==c.sourceClient||c.targetClient&&m.targetClient!==c.targetClient||typeof m.isProduction!=='boolean')throw fail('A saved route is no longer valid in the active SAP configuration.');
+  if(!c||typeof m.sourceClient!=='string'||typeof m.targetClient!=='string'||!client.test(m.sourceClient)||!client.test(m.targetClient)||c.sourceClient&&m.sourceClient!==c.sourceClient||c.targetClient&&m.targetClient!==c.targetClient||typeof m.isProduction!=='boolean'||m.allowReturn!==undefined&&typeof m.allowReturn!=='boolean')throw fail('A saved route is no longer valid in the active SAP configuration.');
   const from=c.from+'/'+m.sourceClient,to=c.to+'/'+m.targetClient;
   const id='route-'+createHash('sha256').update(from+'>'+to).digest('hex').slice(0,20);
   if(ids.has(id))throw fail('Duplicate route mapping.');
   ids.add(id);systems.add(from);systems.add(to);
   routes.push({id,from,to,isProduction:m.isProduction,approvers:['Transport Approver'],layers:c.layers});
+  if(m.allowReturn===true){
+   const reverseId='route-'+createHash('sha256').update(to+'>'+from+':force').digest('hex').slice(0,20);
+   if(ids.has(reverseId))throw fail('Duplicate forced return route.');
+   ids.add(reverseId);routes.push({id:reverseId,from:to,to:from,isProduction:true,forceOnly:true,approvers:['Transport Approver'],layers:[]});
+  }
  }
  return {entry,systems:[...systems].sort(),routes:routes.sort((a,b)=>a.id.localeCompare(b.id))};
 }
