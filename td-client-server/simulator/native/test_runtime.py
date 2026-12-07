@@ -1,4 +1,4 @@
-"""Test the exact worker subprocess runtime through independent TCP listener."""
+"""Exact worker subprocess against independent TCP RFC listener."""
 import json
 import os
 import subprocess
@@ -11,22 +11,25 @@ from peer import Peer
 class RuntimeTest(unittest.TestCase):
     def test_worker(self):
         with Peer(0,"DEV","00","100","TDLAB","test-only-secret") as peer:
-            # Use a dynamically allocated listener and direct runtime API so no privileged
-            # or external ports are required. The subprocess has the same runtime source.
             thread=threading.Thread(target=peer.serve_forever,daemon=True);thread.start()
             root=Path(__file__).resolve().parents[2]
-            code="""import importlib.util,sys,json
-spec=importlib.util.spec_from_file_location('runtime',sys.argv[1])
-mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
-cfg=dict(host='127.0.0.1',sid='DEV',sysnr='00',client='100',user='TDLAB',password='test-only-secret',port=int(sys.argv[2]))
-for r in [{'operation':'PING'},{'operation':'LANDSCAPE'},{'operation':'QUEUE','target':'QAS/200'}]:
- print(json.dumps(mod.execute(cfg,r)))
-"""
+            cfg=dict(host="127.0.0.1",sid="DEV",sysnr="00",client="100",user="TDLAB",password="test-only-secret",port=peer.server_address[1])
+            def call(op,**kwargs):
+                env=dict(os.environ,TD_RFC_CONFIG=json.dumps(cfg),TD_RFC_CALL=json.dumps(dict(operation=op,**kwargs)))
+                proc=subprocess.run([sys.executable,str(root/"server/rfc-runtime.py")],env=env,text=True,capture_output=True)
+                self.assertEqual(proc.returncode,0,proc.stderr)
+                return json.loads(proc.stdout.removeprefix("TD_RFC_V1 "))
             try:
-                output=subprocess.check_output([sys.executable,"-c",code,str(root/"server/rfc-runtime.py"),str(peer.server_address[1])],text=True)
-                ping,landscape,queue=map(json.loads,output.splitlines())
-                self.assertTrue(ping["pingVerified"])
-                self.assertEqual([x["SYSNAM"].strip() for x in landscape["rows"]],["DEV","QAS","PRD"])
-                self.assertEqual(queue["rows"][0]["TRKORR"].strip(),"DEVK900101")
+                self.assertTrue(call("PING")["pingVerified"])
+                self.assertEqual(call("QUEUE",target="QAS/200")["rows"][0]["TRKORR"],"DEVK900101")
+                self.assertEqual(call("CATALOG")["requests"][0]["description"],"Pricing report update")
+                info=call("DETAIL",transportId="DEVK900101")["request"]
+                self.assertEqual(info["objects"][0]["name"],"ZPRICING")
+                self.assertEqual(info["tasks"][0]["id"],"DEVK900102")
+                cap=call("CAPABILITIES")
+                self.assertTrue(cap["checks"]["CATALOG"])
+                self.assertTrue(cap["checks"]["LANDSCAPE"])
+                self.assertTrue(cap["checks"]["QUEUE"])
+                self.assertFalse(cap["ready"])
             finally:peer.shutdown();thread.join()
 if __name__=="__main__":unittest.main()
