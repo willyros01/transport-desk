@@ -389,7 +389,7 @@ async function refreshSetup(show = false) {
     $('#sso-callback').textContent = 'Register this redirect URI: ' + location.origin + '/auth/callback';
     showSsoOptions();
     $('#setup-route-options').replaceChildren(...access.routes.map(route => {
-      const fieldset = node('fieldset'), legend = node('legend', route.from + ' → ' + route.to);
+      const fieldset = node('fieldset'), legend = node('legend', route.from + ' → ' + route.to + (route.forceOnly?' (protected forced return)':''));
       const enabled = node('input'); enabled.type = 'checkbox'; enabled.name = 'routes'; enabled.value = route.id;
       enabled.checked = setup.settings.routes?.includes(route.id) || false;
       const enabledLabel = node('label', null, 'check'); enabledLabel.append(enabled, node('span', 'Enable this route'));
@@ -596,6 +596,8 @@ for (const [id, endpoint] of [['#setup-discover', '/api/setup/discover'], ['#set
           }
           const production=node('input');production.type='checkbox';production.name='isProduction';production.checked=true;
           const productionLabel=node('label');productionLabel.append(production,node('span','Production protection required'));group.append(productionLabel);
+          const allowReturn=node('input');allowReturn.type='checkbox';allowReturn.name='allowReturn';
+          const returnLabel=node('label');returnLabel.append(allowReturn,node('span','Allow protected forced return '+c.to+' → '+c.from));group.append(returnLabel);
           mappingEl.append(group);
         }
         $('#save-discovery-mappings').hidden=!result.candidates.length;
@@ -607,7 +609,7 @@ for (const [id, endpoint] of [['#setup-discover', '/api/setup/discover'], ['#set
 $('#save-discovery-mappings').addEventListener('click',async event=>{
   const button=event.currentTarget;button.disabled=true;
   try{
-    const mappings=[...document.querySelectorAll('#discovery-mappings > fieldset')].filter(el=>el.querySelector('[name=selected]').checked).map(el=>({key:el.dataset.key,sourceClient:el.querySelector('[name=sourceClient]').value,targetClient:el.querySelector('[name=targetClient]').value,isProduction:el.querySelector('[name=isProduction]').checked}));
+    const mappings=[...document.querySelectorAll('#discovery-mappings > fieldset')].filter(el=>el.querySelector('[name=selected]').checked).map(el=>({key:el.dataset.key,sourceClient:el.querySelector('[name=sourceClient]').value,targetClient:el.querySelector('[name=targetClient]').value,isProduction:el.querySelector('[name=isProduction]').checked,allowReturn:el.querySelector('[name=allowReturn]').checked}));
     if(!mappings.length||mappings.some(m=>!/^\d{3}$/.test(m.sourceClient)||!/^\d{3}$/.test(m.targetClient)))throw Error('Select routes and enter three-digit SAP clients.');
     const destinations=[];
     for(const el of document.querySelectorAll('#discovery-mappings > fieldset')){
