@@ -21,9 +21,14 @@ function save(input){
  fields.snc=input.snc===true;
  if(fields.connectionType==='registered'&&!fields.snc)throw error(400,'Registered RFC connections require approved SNC identity protection.');
  if(fields.snc&&(!fields.sncPartner||!fields.sncLib))throw error(400,'SNC needs the partner name and SAP cryptographic-library path supplied by Basis.');
+ if(same&&previous.sid===fields.sid&&previous.port===fields.port)fields.routeMappings=previous.routeMappings||[];
  const value=vault.open();value.sapConnection=fields;vault.save(value);return publicSettings();
 }
 async function call(request){
+ if(request.operation==='LANDSCAPE'){
+  const cfg=configuration();
+  return {landscape:require('./route-discovery.cjs').landscape(await call({operation:'DISCOVER'}),cfg.routeMappings,cfg.sid,cfg.client)};
+ }
  require('./sap-contract.cjs').input(request);
  const cfg=configuration();
  if(!cfg.host)throw error(409,'Configure the SAP RFC connection first.');
@@ -41,5 +46,14 @@ async function call(request){
   throw error(502,'SAP RFC operation failed ('+category+'). Check the RFC runtime, credentials, network and SNC settings.');
  }
 }
+async function saveMappings(input){
+ const cfg=configuration(),discovery=await call({operation:'DISCOVER'});
+ if(JSON.stringify(cfg)!==JSON.stringify(configuration()))throw error(409,'Connection changed during discovery.');
+ if(input.some(m=>!m||typeof m.key!=='string'||m.key.length>100))throw error(400,'Invalid route selection.');
+ const mappings=input.map(m=>({key:m.key,sourceClient:m.sourceClient,targetClient:m.targetClient,isProduction:m.isProduction}));
+ const layout=require('./route-discovery.cjs').landscape(discovery,mappings,cfg.sid,cfg.client);
+ const value=vault.open();value.sapConnection={...cfg,routeMappings:mappings};vault.save(value);
+ return layout;
+}
 const ping=()=>call({operation:'PING'});
-module.exports={configuration,publicSettings,save,ping,call};
+module.exports={configuration,publicSettings,save,ping,call,saveMappings};
