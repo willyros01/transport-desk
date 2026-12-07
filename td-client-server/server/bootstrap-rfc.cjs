@@ -4,7 +4,8 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync}=require('node:child_process');
 const {createHash}=require('node:crypto');
 const requirements=path.join(__dirname,'rfc-requirements.txt');
-const digest=createHash('sha256').update(fs.readFileSync(requirements)).digest('hex');
+const wheelLock=path.join(__dirname,'rfc-wheels','requirements.txt');
+const digest=createHash('sha256').update(fs.readFileSync(requirements)).update(fs.existsSync(wheelLock)?fs.readFileSync(wheelLock):'online').digest('hex');
 function root(){return path.resolve(process.env.TD_RUNTIME_DIR||path.join(os.homedir(),process.platform==='darwin'?'Library/Application Support/TransportDesk-CS':'.transportdesk-cs'));}
 function executable(dir){return path.join(dir,process.platform==='win32'?'Scripts/python.exe':'bin/python');}
 function validate(python){
