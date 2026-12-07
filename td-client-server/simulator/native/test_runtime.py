@@ -26,6 +26,11 @@ class RuntimeTest(unittest.TestCase):
                 info=call("DETAIL",transportId="DEVK900101")["request"]
                 self.assertEqual(info["objects"][0]["name"],"ZPRICING")
                 self.assertEqual(info["tasks"][0]["id"],"DEVK900102")
+                discovery=call("DISCOVER")
+                self.assertEqual(discovery["systems"],["DEV","PRD","QAS"])
+                self.assertEqual(discovery["routeInventory"]["version"],"0001")
+                self.assertEqual(len(discovery["routeInventory"]["delivery"]),1)
+                self.assertEqual(discovery["routeInventory"]["consolidation"][0]["CONSYS"],"QAS")
                 cap=call("CAPABILITIES")
                 self.assertTrue(cap["checks"]["CATALOG"])
                 self.assertTrue(cap["checks"]["LANDSCAPE"])
