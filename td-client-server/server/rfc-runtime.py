@@ -32,6 +32,22 @@ def execute(cfg, request):
         reply=dict(protocol="sap-rfc",sid=a.sys_id,client=a.client)
         op=request["operation"]
         if op=="PING": return dict(reply,pingVerified=True)
+        if op=="CAPABILITIES":
+            # Read-only probes establish connectivity, not mutation compatibility.
+            # Do not unlock commissioning until every required mapping is verified.
+            checks = {}
+            for name, params, table in (
+                ("LANDSCAPE", {}, "TT_SYS"),
+                ("QUEUE", {"IV_SYSTEM": cfg["sid"], "IV_COLLECT_DATA": "X"}, "TT_BUFFER"),
+                ("STATUS", {"IV_SYSTEM": cfg["sid"], "IV_READ_TPSTAT": "X"}, "TT_TPSTAT"),
+            ):
+                try:
+                    result = conn.call(STANDARD[name], **params)
+                    checks[name] = isinstance(result.get(table), list)
+                except Exception:
+                    checks[name] = False
+            pending = ["LANDSCAPE_ROUTES", "CATALOG", "DETAIL", "LOG", "RELEASE", "ADD_QUEUE", "IMPORT_INTERFACE"]
+            return dict(reply, operation=op, ready=False, checks=checks, pending=pending)
         if op=="LANDSCAPE":
             result=conn.call(STANDARD[op])
             return dict(reply,operation=op,standardFunction=STANDARD[op],rows=result["TT_SYS"])
