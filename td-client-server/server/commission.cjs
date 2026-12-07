@@ -36,6 +36,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, cert, backend
     const approvalRequired = {};
     for (const route of landscape.routes) {
       const required = input.approvalRequired?.[route.id] ?? true;
+      if (route.forceOnly && !required) throw error(400,'Forced return requires independent approval.');
       if (typeof required !== 'boolean') throw error(400, 'Choose whether approval is required for each route.');
       approvalRequired[route.id] = required;
     }
@@ -127,7 +128,8 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, cert, backend
       if(state.testAttempts.some(p=>p.routeId===route.id&&p.transportId===input.transportId))throw error(409,'Test request already attempted. Do not repeat an uncertain mutation.');
       const id=require('node:crypto').randomUUID();
       state.testAttempts.push({id,routeId:route.id,transportId:input.transportId,actor:actor.id,at:new Date().toISOString(),status:'Dispatching'});write(file,state);
-      const result=await backend.call({operation:'IMPORT',target:route.to,transportId:input.transportId,operationId:id,actorId:actor.id,reason:'Authorized commissioning test',force:false});
+      if(route.forceOnly)await backend.call({operation:'ADD_QUEUE',target:route.to,transportId:input.transportId,force:true,actorId:actor.id,reason:'Authorized commissioning forced return test'});
+      const result=await backend.call({operation:'IMPORT',target:route.to,transportId:input.transportId,operationId:id,actorId:actor.id,reason:'Authorized commissioning test',force:route.forceOnly===true});
       const current=load(),attempt=current.testAttempts.find(p=>p.id===id);
       Object.assign(attempt,{status:'Completed',code:result.code,steps:result.steps});
       if(before!==fingerprint()) {write(file,current);throw error(409,'Configuration changed during test. Review the test log before commissioning.');}
