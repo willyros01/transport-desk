@@ -75,20 +75,18 @@
       <h2>Complete setup before operations</h2>
       <p>The server blocks requests, approvals, imports and automatic processing until every required check passes. Configuration changes lock operations again.</p>
       <form id="setup-settings-form">
-<div data-wizard-step="1"><p>Discover the transport landscape through the configured RFC connection.</p><button id="setup-discover" type="button" class="secondary">Discover transport landscape</button></div><div data-wizard-step="2">        <fieldset><legend>Enable routes</legend><div id="setup-route-options"></div></fieldset>
+<div data-wizard-step="1"><p>Discover the transport landscape through the configured RFC connection.</p><button id="setup-discover" type="button" class="secondary">Discover transport landscape</button><div id="discovery-results" role="status"></div></div><div data-wizard-step="2">        <fieldset><legend>Enable routes</legend><div id="setup-route-options"></div></fieldset>
         <button>Save setup choices</button></div>
       </form>
       <div data-wizard-step="0"><form id="sap-setup-form">
         <h3 class="sub-heading">SAP RFC connection</h3>
-        <p>Uses the SAP JCo SDK installed on the worker. Install the supplied SAP gateway objects and complete SAP-side setup before validating TD operations.</p>
+        <p>Uses the worker’s direct RFC runtime. No custom ABAP gateway or JCo installation is required. Enter the application server details supplied by SAP Basis.</p>
         <label>SAP entry SID<input name="sid" maxlength="3" pattern="[A-Z][A-Z0-9]{2}"></label>
         <label>RFC host<input name="host" autocomplete="off"></label>
-        <label>Connection type<select name="connectionType"><option value="application">SAP application server</option><option value="registered">Registered RFC program</option></select></label><label>Gateway service (registered program)<input name="gatewayService"></label><label>Program ID (registered program)<input name="programId"></label><label>System number (two digits)<input name="sysnr" pattern="[0-9]{2}" maxlength="2"></label>
+        <input type="hidden" name="connectionType" value="application"><label>RFC TCP port (optional; default derives from system number)<input name="port" inputmode="numeric"></label><label>System number (two digits)<input name="sysnr" pattern="[0-9]{2}" maxlength="2"></label>
         <label>Entry client (three digits)<input name="client" pattern="[0-9]{3}" maxlength="3"></label>
         <label>SAP technical RFC user<input name="user" autocomplete="off"></label>
         <label>SAP password<input name="password" type="password" autocomplete="off"></label>
-        <label>Worker path to sapjco3.jar<input name="jar" autocomplete="off"></label>
-        <label>Worker directory containing the matching JCo native library<input name="nativeDir" autocomplete="off"></label>
         <label class="check"><input name="snc" type="checkbox"> Use SAP SNC encryption</label>
         <label>SNC partner name<input name="sncPartner" autocomplete="off"></label>
         <label>Worker SNC name (if required)<input name="sncName" autocomplete="off"></label>
