@@ -19,7 +19,7 @@ from saprfclib.session import Session
 from saprfclib.server import RfcServer
 from saprfclib.types import FieldDesc, FunctionDesc, RFC_IMPORT, RFC_EXPORT, RFC_TABLES, TypeDesc
 from saprfclib.metadata import BOOTSTRAP_GET_FUNCTION_INTERFACE
-from saprfclib.codec import RFCTYPE_CHAR, RFCTYPE_TABLE, RFCTYPE_INT, RFCTYPE_NUM
+from saprfclib.codec import RFCTYPE_CHAR, RFCTYPE_TABLE, RFCTYPE_INT, RFCTYPE_NUM, RFCTYPE_STRUCTURE
 
 MAX_FRAME = 1024 * 1024
 def exact(sock, n):
@@ -88,13 +88,19 @@ STRUCTURES.update({
     "TMW_TRACKLIST":structure("TMW_TRACKLIST",[("OBJ_NAME",128),("CLIENT",3),("A_DATE",8),("A_TIME",6),("OBJ_TYPE",1),("PROJECT",32),("STEP",1),("STATUS",1),("TEXT",60),("A_USER",12)]),
     "RFC_DB_FLD":structure("RFC_DB_FLD",[("FIELDNAME",30),("OFFSET",6),("LENGTH",6),("TYPE",1),("FIELDTEXT",60)]),
     "RFC_DB_OPT":structure("RFC_DB_OPT",[("TEXT",72)]),
-    "TAB512":structure("TAB512",[("WA",512)])
+    "TAB512":structure("TAB512",[("WA",512)]),
+    "BAPIRET2":structure("BAPIRET2",[("TYPE",1),("ID",20),("NUMBER",3),("MESSAGE",220),("LOG_NO",20),("LOG_MSG_NO",6),("MESSAGE_V1",50),("MESSAGE_V2",50),("MESSAGE_V3",50),("MESSAGE_V4",50),("PARAMETER",32),("FIELD",30),("SYSTEM",10)])
 })
 for f in STRUCTURES["RFC_DB_FLD"].fields:
     if f.name in ("OFFSET","LENGTH"):f.rfctype=RFCTYPE_NUM
 def integer(name):
     return FieldDesc(name,RFCTYPE_INT,4,0,4,0,0,direction=RFC_IMPORT)
+def struct_param(name,typename,direction):
+    t=STRUCTURES[typename]
+    return FieldDesc(name,RFCTYPE_STRUCTURE,t.nuc_size,0,t.uc_size,0,0,type_desc=t,direction=direction)
 DESCRIPTORS.update({
+    "BAPI_CTREQUEST_RELEASE":FunctionDesc("BAPI_CTREQUEST_RELEASE",[
+        char("REQUESTID",20,RFC_IMPORT),char("TASKID",20,RFC_IMPORT),char("COMPLETE",1,RFC_IMPORT),char("BATCH_MODE",1,RFC_IMPORT),struct_param("RETURN","BAPIRET2",RFC_EXPORT)]),
     "TMW_CFG_READ_CONFIGURATION":FunctionDesc("TMW_CFG_READ_CONFIGURATION",[
         char("IV_LOCAL_DOMAIN",1,RFC_IMPORT),char("IV_ONLY_ACTIVE",1,RFC_IMPORT),char("IV_ALL_SYSTEMS",1,RFC_IMPORT),table("TT_SYS","TMSCSYS")]),
     "TMW_GET_LOCAL_TP_BUFFER":FunctionDesc("TMW_GET_LOCAL_TP_BUFFER",[char("IV_SYSTEM",10,RFC_IMPORT),table("ET_TPBUFFER","TMW_TRACKLIST")]),
@@ -105,15 +111,18 @@ LAB_TABLES={
     "TCERELE":([("VERSION",4),("TRANSLAYER",4),("INTSYS",10),("CONSYS",10)],[["0001","ZDEV","DEV","QAS"],["0002","ZDEV","DEV","PRD"]]),
     "TCEDELI":([("VERSION",4),("FROMSYSTEM",10),("FROMCLIENT",3),("TOSYSTEM",10),("INACTIVE",1)],[["0001","QAS","200","PRD",""],["0001","DEV","100","PRD","X"]]),
     "E070":([("TRKORR",20),("TRFUNCTION",1),("TRSTATUS",1),("TARSYSTEM",10),("AS4USER",12),("STRKORR",20)],
-            [["DEVK900101","K","R","QAS","ALICE",""],["DEVK900102","S","R","","BOB","DEVK900101"]]),
-    "E07T":([("TRKORR",20),("LANGU",1),("AS4TEXT",60)],[["DEVK900101","E","Pricing report update"]]),
+            [["DEVK900101","K","R","QAS","ALICE",""],["DEVK900102","S","R","","BOB","DEVK900101"],["DEVK900103","K","D","QAS","ALICE",""]]),
+    "E07T":([("TRKORR",20),("LANGU",1),("AS4TEXT",60)],[["DEVK900101","E","Pricing report update"],["DEVK900103","E","Unreleased report"]]),
     "E071":([("TRKORR",20),("PGMID",4),("OBJECT",4),("OBJ_NAME",120)],[["DEVK900101","R3TR","PROG","ZPRICING"]])
 }
-def db_read(req):
+def db_read(req,state):
     import re
     table_name=req["QUERY_TABLE"].strip()
     layout,values=LAB_TABLES[table_name]
     rows=[dict(zip([f for f,_ in layout],row)) for row in values]
+    if table_name=="E070":
+        for row in rows:
+            if row["TRKORR"] in state.get("released",[]):row["TRSTATUS"]="R"
     for option in req.get("OPTIONS",[]):
         for clause in option["TEXT"].strip().split(" AND "):
             match=re.fullmatch(r"(TRKORR|STRKORR|LANGU|ACTIVE|VERSION) = '([A-Z0-9 ]*)'",clause)
@@ -155,9 +164,24 @@ def dispatch(tlv, state, cfg):
             return records([(0x0500,b""),(0x0420,b"\0"*4),
                 (0x0301,wide("FIELDS")),(0x0330,struct.pack(">I",1)),
                 (0x0302,struct.pack(">II",138,len(rows))),*[(0x0304,r) for r in rows]])
+    if name=="BAPI_CTREQUEST_RELEASE":
+        req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name])
+        transport=req["REQUESTID"].strip()
+        if req.get("TASKID","").strip() or req.get("COMPLETE","").strip() or transport!="DEVK900103":
+            result={"TYPE":"E","MESSAGE":"Request not eligible for release"}
+        else:
+            with cfg.lock:
+                state=cfg.read_state()
+                released=state.setdefault("released",[])
+                if transport not in released:
+                    released.append(transport)
+                    state["queues"].setdefault("QAS",[]).append(dict(TRKORR=transport,TARCLI="200",AS4TEXT="Unreleased report"))
+                    cfg.write_state(state)
+            result={"TYPE":"S","MESSAGE":"Released"}
+        return RfcServer({})._build_response(DESCRIPTORS[name],{"RETURN":result})
     if name=="RFC_READ_TABLE":
         req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name])
-        return RfcServer({})._build_response(DESCRIPTORS[name],db_read(req))
+        return RfcServer({})._build_response(DESCRIPTORS[name],db_read(req,state))
     if name=="TMW_CFG_READ_CONFIGURATION":
         return RfcServer({})._build_response(DESCRIPTORS[name],{"TT_SYS":[{"SYSNAM":sid} for sid in state["systems"]]})
     if name=="TMW_GET_LOCAL_TP_BUFFER":
