@@ -12,7 +12,8 @@ function save(input){
  const fields=Object.fromEntries(['sid','host','sysnr','client','user','port','jar','nativeDir','sncPartner','sncName','sncLib','gatewayService','programId'].map(k=>[k,clean(k)]));
  fields.sid=fields.sid.toUpperCase();
  if(fields.port&&(!/^\d{1,5}$/.test(fields.port)||Number(fields.port)<1||Number(fields.port)>65535))throw error(400,'Invalid RFC TCP port.');
- fields.connectionType=input.connectionType==='registered'?'registered':'application';
+ if(input.connectionType&&input.connectionType!=='application')throw error(400,'Only direct application-server RFC is supported.');
+ fields.connectionType='application';
  if(!/^[A-Z][A-Z0-9]{2}$/.test(fields.sid)||!/^[a-z0-9.-]+$/i.test(fields.host)||!/^\d{3}$/.test(fields.client)||(fields.connectionType==='application'&&(!/^\d{2}$/.test(fields.sysnr)||!fields.user||fields.user.length>40))||(fields.connectionType==='registered'&&(!/^[a-zA-Z0-9_]{1,32}$/.test(fields.gatewayService)||!/^[A-Za-z0-9_.-]{1,64}$/.test(fields.programId)))||Object.values(fields).some(v=>/[\x00-\x1f]/.test(v)))throw error(400,'Enter the actual SAP SID, host, two-digit system number, three-digit client and technical user.');
  const previous=configuration(),same=previous.host===fields.host&&previous.sysnr===fields.sysnr&&previous.client===fields.client&&previous.user===fields.user;
  fields.password=typeof input.password==='string'&&input.password?input.password:same?previous.password:'';
