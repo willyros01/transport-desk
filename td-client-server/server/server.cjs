@@ -100,7 +100,7 @@ async function start() {
 
   function backendIdentity() {
     const cfg=require('./sap-connection.cjs').configuration();
-    return require('node:crypto').createHash('sha256').update(JSON.stringify({sid:cfg.sid,host:cfg.host,sysnr:cfg.sysnr,client:cfg.client,programId:cfg.programId,gatewayService:cfg.gatewayService})).digest('hex');
+    return require('node:crypto').createHash('sha256').update(JSON.stringify({sid:cfg.sid,host:cfg.host,sysnr:cfg.sysnr,client:cfg.client,port:cfg.port,user:cfg.user,snc:cfg.snc,sncPartner:cfg.sncPartner})).digest('hex');
   }
   async function asynchronousImport(id, trigger) {
     let operation = model.operationFor(id);
@@ -259,7 +259,7 @@ async function start() {
         if (method === 'POST' && route === '/api/setup/validate') return json(response, 200, await commission.validate(user));
         if (method === 'POST' && route === '/api/setup/complete') return json(response, 200, commission.complete(user));
         if (method === 'POST' && route === '/api/setup/mail-test') return json(response, 200, await mail.verifyRoundTrip(user));
-        if (method === 'POST' && route === '/api/setup/discover') { await refreshBackend(); return json(response, 200, {...commission.status(), landscape: model.landscape}); }
+        if (method === 'POST' && route === '/api/setup/discover') { return json(response, 200, {...commission.status(), discovery: await callDev('DISCOVER')}); }
         throw model.error(404, 'Setup endpoint not found.');
       }
       if (!route.startsWith('/api/admin')) commission.assertOperational();
