@@ -31,7 +31,7 @@ async function call(request){
  }
  require('./sap-contract.cjs').input(request);
  let cfg=configuration();
- if(request.target&&['IMPORT','LOG','QUEUE','CAPABILITIES'].includes(request.operation)&&request.target!==cfg.sid+'/'+cfg.client){
+ if(request.target&&['IMPORT','LOG','QUEUE','CAPABILITIES','ADD_QUEUE'].includes(request.operation)&&request.target!==cfg.sid+'/'+cfg.client){
   const dest=cfg.destinations?.[request.target];
   if(!dest)throw error(409,'Confirm the RFC destination for '+request.target+' in the setup wizard.');
   cfg={...cfg,...dest};
