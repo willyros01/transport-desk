@@ -120,7 +120,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, cert, backend
         delete state.settings.mode;
       } else if (step === 1) {
         const result=await backend.call({operation:'CAPABILITIES'});
-        if(!result.ready||!landscape.routes.length)throw error(409,'Discover a working SAP landscape before continuing.');
+        if(!result.checks?.LANDSCAPE||!result.checks?.CATALOG||!result.checks?.QUEUE||!landscape.routes.length)throw error(409,'Discover a working SAP landscape before continuing.');
       } else if (step === 2) {
         if (!state.settings.routes?.length) throw error(409,'Save at least one enabled transport route.');
       } else if (step === 3) {
