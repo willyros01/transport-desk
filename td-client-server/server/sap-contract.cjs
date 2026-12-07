@@ -7,7 +7,7 @@ function bad(code,message){return Object.assign(new Error(message),{code,status:
 function input(value){
  if(!value||!operations.has(value.operation))throw bad('SAP_INVALID_OPERATION','Unsupported SAP gateway operation.');
  if(['QUEUE','IMPORT','STATUS','LOG','ADD_QUEUE'].includes(value.operation)&&!target.test(value.target||''))throw bad('SAP_INVALID_TARGET','Choose a SID and three-digit target client.');
- if(['IMPORT','RELEASE','ADD_QUEUE','DETAIL'].includes(value.operation)&&!request.test(value.transportId||''))throw bad('SAP_INVALID_REQUEST','Choose a valid transport request.');
+ if(['IMPORT','RELEASE','ADD_QUEUE','DETAIL','LOG'].includes(value.operation)&&!request.test(value.transportId||''))throw bad('SAP_INVALID_REQUEST','Choose a valid transport request.');
  if(['IMPORT','STATUS','LOG'].includes(value.operation)&&!uuid.test(value.operationId||''))throw bad('SAP_INVALID_OPERATION_ID','A persistent import operation identifier is required.');
  if(value.force===true&&(!String(value.reason||'').trim()||!String(value.actorId||'').trim()))throw bad('SAP_FORCE_REASON_REQUIRED','A force operation requires the named actor and a reason.');
  if(String(value.reason||'').length>500||String(value.actorId||'').length>100)throw bad('SAP_INVALID_INPUT','The SAP operation reason or actor is too long.');
@@ -59,8 +59,13 @@ function decode(envelope,call,configuration){
   return {queue,target:call.target};
  }
  if(call.operation==='IMPORT'){
-  if(typeof envelope.tpKey!=='string'||!envelope.tpKey.trim())throw bad('SAP_IMPORT_UNCERTAIN','Import outcome unknown; never redispatch automatically.');
-  return {tpKey:envelope.tpKey};
+  const r=envelope.result;
+  if(!r||!Number.isInteger(r.code)||r.code<0||r.code>9999||!Array.isArray(r.steps)||!r.steps.length||r.steps.some(x=>x.TRKORR!==call.transportId||x.TRCLI!==configuration.client||!/^\d{1,4}$/.test(x.RETCODE)))throw bad('SAP_IMPORT_UNCERTAIN','Import evidence missing; never redispatch automatically.');
+  return r;
+ }
+ if(call.operation==='LOG'){
+  if(!Array.isArray(envelope.rows)||envelope.rows.some(x=>x.TRKORR!==call.transportId||x.TRCLI!==configuration.client))throw bad('SAP_INVALID_RESPONSE','Invalid import log.');
+  return {rows:envelope.rows};
  }
  if(call.operation==='STATUS'){
   if(!Array.isArray(envelope.rows))throw bad('SAP_INVALID_RESPONSE','Missing tp status rows.');
