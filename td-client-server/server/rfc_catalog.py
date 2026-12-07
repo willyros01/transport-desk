@@ -3,6 +3,8 @@ import re
 
 HEADER = ("TRKORR", "TRFUNCTION", "TRSTATUS", "TARSYSTEM", "AS4USER", "STRKORR")
 FIELDS = {"E070":HEADER, "E07T":("TRKORR","LANGU","AS4TEXT"), "E071":("TRKORR","PGMID","OBJECT","OBJ_NAME")}
+FIELDS.update({"TCEVERS":("VERSION","ACTIVE"),"TCERELE":("VERSION","TRANSLAYER","INTSYS","CONSYS"),
+               "TCEDELI":("VERSION","FROMSYSTEM","FROMCLIENT","TOSYSTEM","INACTIVE")})
 ID = re.compile(r"[A-Z][A-Z0-9]{2}K[A-Z0-9]{6}")
 STATUS = {"D":"Modifiable","L":"Protected","N":"Released (protected)","O":"Release started","R":"Released"}
 TYPE = {"K":"Workbench","W":"Customizing","T":"Transport of copies"}
@@ -54,3 +56,16 @@ def detail(conn,request):
                   objects=[dict(programId=r["PGMID"],objectType=r["OBJECT"],name=r["OBJ_NAME"]) for r in objects if r["TRKORR"]==request],
                   dependencies=[],dependenciesVerified=False)
     return result
+
+
+def route_inventory(conn):
+    versions=read(conn,"TCEVERS","ACTIVE = 'A'")
+    if len(versions)!=1 or not re.fullmatch(r"[0-9]{4}",versions[0]["VERSION"]) or versions[0]["ACTIVE"]!="A":
+        raise ValueError("RFC_ROUTE_VERSION_AMBIGUOUS")
+    version=versions[0]["VERSION"]
+    where="VERSION = '"+version+"'"
+    consolidation=read(conn,"TCERELE",where)
+    delivery=read(conn,"TCEDELI",where)
+    if any(r["VERSION"]!=version for r in consolidation+delivery):
+        raise ValueError("RFC_ROUTE_VERSION_MISMATCH")
+    return dict(version=version,consolidation=consolidation,delivery=[r for r in delivery if not r["INACTIVE"]])
