@@ -100,6 +100,7 @@ def struct_param(name,typename,direction):
     t=STRUCTURES[typename]
     return FieldDesc(name,RFCTYPE_STRUCTURE,t.nuc_size,0,t.uc_size,0,0,type_desc=t,direction=direction)
 DESCRIPTORS.update({
+    "/SDF/TMW_MAINTAIN_TR_QUEUE":FunctionDesc("/SDF/TMW_MAINTAIN_TR_QUEUE",[char("IV_COMMAND",20,RFC_IMPORT),char("IV_SYSTEM",10,RFC_IMPORT),char("IV_REQUEST",20,RFC_IMPORT),char("IV_TARCLI",3,RFC_IMPORT),char("IV_MONITOR",1,RFC_IMPORT),char("EV_TP_RET_CODE",4,RFC_EXPORT)]),
     "CTS_API_IMPORT_CHANGE_REQUEST":FunctionDesc("CTS_API_IMPORT_CHANGE_REQUEST",[char("SYSTEM",3,RFC_IMPORT),char("CLIENT",3,RFC_IMPORT),char("RETCODE",3,RFC_EXPORT),char("MESSAGE",80,RFC_EXPORT),table("REQUESTS","CTS_REQ")]),
     "BAPI_CTREQUEST_RELEASE":FunctionDesc("BAPI_CTREQUEST_RELEASE",[
         char("REQUESTID",20,RFC_IMPORT),char("TASKID",20,RFC_IMPORT),char("COMPLETE",1,RFC_IMPORT),char("BATCH_MODE",1,RFC_IMPORT),struct_param("RETURN","BAPIRET2",RFC_EXPORT)]),
@@ -169,6 +170,18 @@ def dispatch(tlv, state, cfg):
             return records([(0x0500,b""),(0x0420,b"\0"*4),
                 (0x0301,wide("FIELDS")),(0x0330,struct.pack(">I",1)),
                 (0x0302,struct.pack(">II",138,len(rows))),*[(0x0304,r) for r in rows]])
+    if name=="/SDF/TMW_MAINTAIN_TR_QUEUE":
+        req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name]);rid=req["IV_REQUEST"].strip()
+        code="0012"
+        if req["IV_COMMAND"].strip()=="ADDTOBUFFER" and req["IV_SYSTEM"].strip()==cfg.sid and req["IV_TARCLI"].strip()==cfg.client:
+            with cfg.lock:
+                state=cfg.read_state()
+                if rid in ["DEVK900101"]+state.get("released",[]):
+                    queue=state["queues"].setdefault(cfg.sid,[])
+                    if not any(r["TRKORR"]==rid and r["TARCLI"]==cfg.client for r in queue):
+                        queue.append(dict(TRKORR=rid,TARCLI=cfg.client,AS4TEXT="Transport request"))
+                    cfg.write_state(state);code="0000"
+        return RfcServer({})._build_response(DESCRIPTORS[name],dict(EV_TP_RET_CODE=code))
     if name=="CTS_API_IMPORT_CHANGE_REQUEST":
         req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name]); items=req["REQUESTS"]
         code="008";message="Not eligible for import"
