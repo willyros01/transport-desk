@@ -6,6 +6,7 @@ import saprfclib
 from rfc_catalog import catalog, detail, route_inventory, release
 
 from rfc_catalog import ID
+from rfc_import import import_request, logs
 
 def discover_systems(conn):
     result=conn.call("TMW_CFG_READ_CONFIGURATION",IV_LOCAL_DOMAIN="X",IV_ONLY_ACTIVE="X",IV_ALL_SYSTEMS="X")
@@ -24,7 +25,7 @@ def read_queue(conn,target):
 
 def execute(cfg, request):
     options = dict(ashost=cfg["host"], sysnr=cfg["sysnr"], client=cfg["client"],
-                   user=cfg["user"], passwd=cfg["password"], strict_params=True, max_retries=0, read_timeout=15)
+                   user=cfg["user"], passwd=cfg["password"], strict_params=True, max_retries=0, read_timeout=3600 if request["operation"]=="IMPORT" else 15)
     if cfg.get("port"): options["port"]=int(cfg["port"])
     if cfg.get("snc"):
         options.update(snc_partnername=cfg["sncPartner"],snc_lib=cfg["sncLib"])
@@ -48,6 +49,13 @@ def execute(cfg, request):
             return dict(reply,operation=op,request=detail(conn,request["transportId"]))
         if op=="RELEASE":
             return dict(reply,operation=op,request=release(conn,request["transportId"],cfg["sid"]))
+        if op=="IMPORT":
+            if request["target"]!=cfg["sid"]+"/"+cfg["client"] or request.get("force"):
+                raise ValueError("RFC_IMPORT_TARGET_NOT_LOCAL")
+            return dict(reply,operation=op,result=import_request(conn,request["transportId"],cfg["sid"],cfg["client"],read_queue(conn,request["target"])))
+        if op=="LOG":
+            if request["target"]!=cfg["sid"]+"/"+cfg["client"]:raise ValueError("RFC_IMPORT_TARGET_NOT_LOCAL")
+            return dict(reply,operation=op,rows=logs(conn,request["transportId"],cfg["sid"],cfg["client"]))
         if op=="CAPABILITIES":
             try:
                 catalog(conn)
@@ -79,6 +87,6 @@ if __name__=="__main__":
         request=json.loads(os.environ.pop("TD_RFC_CALL"))
         print("TD_RFC_V1 "+json.dumps(execute(cfg,request),default=str))
     except Exception as exc:
-        code=str(exc) if isinstance(exc,ValueError) and str(exc) in {"RFC_WRONG_SYSTEM","STANDARD_RFC_OPERATION_NOT_VALIDATED"} else "RFC_RUNTIME_FAILURE"
+        code=str(exc) if isinstance(exc,ValueError) and str(exc) in {"RFC_WRONG_SYSTEM","STANDARD_RFC_OPERATION_NOT_VALIDATED","RFC_IMPORT_TARGET_NOT_LOCAL","RFC_IMPORT_NOT_IN_QUEUE","RFC_IMPORT_EXISTING_HISTORY","RFC_IMPORT_UNCERTAIN"} else "RFC_RUNTIME_FAILURE"
         print("RFC_ERROR "+code,file=sys.stderr)
         sys.exit(2)
