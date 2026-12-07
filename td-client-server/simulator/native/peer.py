@@ -4,6 +4,9 @@ Not a native JCo interoperability claim.
 """
 import argparse
 import hmac
+import json
+from pathlib import Path
+import threading
 import os
 import secrets
 import socketserver
@@ -12,9 +15,9 @@ from saprfclib.connection import _ab_scramble, _password_bytes
 from saprfclib.invoke import tlv_record
 from saprfclib.session import Session
 from saprfclib.server import RfcServer
-from saprfclib.types import FieldDesc, FunctionDesc, RFC_IMPORT, RFC_EXPORT
+from saprfclib.types import FieldDesc, FunctionDesc, RFC_IMPORT, RFC_EXPORT, RFC_TABLES, TypeDesc
 from saprfclib.metadata import BOOTSTRAP_GET_FUNCTION_INTERFACE
-from saprfclib.codec import RFCTYPE_CHAR
+from saprfclib.codec import RFCTYPE_CHAR, RFCTYPE_TABLE
 
 MAX_FRAME = 1024 * 1024
 def exact(sock, n):
@@ -61,14 +64,35 @@ ECHO = FunctionDesc("STFC_CONNECTION",[
     char("RESPTEXT",255,RFC_EXPORT)])
 DESCRIPTORS={"STFC_CONNECTION":ECHO,"RFCPING":FunctionDesc("RFCPING",[])}
 
+def structure(name, fields):
+    offset=0; result=[]
+    for field,width in fields:
+        f=char(field,width,RFC_EXPORT)
+        f.nuc_offset=offset; f.uc_offset=offset*2
+        offset+=width; result.append(f)
+    return TypeDesc(name,result,offset,offset*2)
+
+STRUCTURES={
+    "TMSCSYS":structure("TMSCSYS",[("SYSNAM",10)]),
+    "TMSBUFFER":structure("TMSBUFFER",[("TRKORR",20),("TARCLI",3),("AS4TEXT",60)])
+}
+def table(name, typename):
+    t=STRUCTURES[typename]
+    return FieldDesc(name,RFCTYPE_TABLE,t.nuc_size,0,t.uc_size,0,0,
+                     type_desc=t,direction=RFC_TABLES)
+DESCRIPTORS.update({
+    "TMS_CFG_READ_CONFIGURATION":FunctionDesc("TMS_CFG_READ_CONFIGURATION",[table("TT_SYS","TMSCSYS")]),
+    "TMS_MGR_READ_TRANSPORT_QUEUE":FunctionDesc("TMS_MGR_READ_TRANSPORT_QUEUE",[char("IV_SYSTEM",10,RFC_IMPORT),char("IV_COLLECT_DATA",1,RFC_IMPORT),table("TT_BUFFER","TMSBUFFER")])
+})
+
 def gfi_row(field, pos):
     def fixed(s,n): return wide(s.ljust(n))
-    return (fixed("I" if field.direction==RFC_IMPORT else "E",1)
-            +fixed(field.name,30)+fixed("",30)+fixed("",30)+fixed("C",1)
+    return (fixed({RFC_IMPORT:"I",RFC_EXPORT:"E",RFC_TABLES:"T"}[field.direction],1)
+            +fixed(field.name,30)+fixed(field.type_desc.name if field.type_desc else "",30)+fixed("",30)+fixed("u" if field.type_desc else "C",1)
             +struct.pack("<IIII",pos,0,field.uc_length,0)
             +fixed("",21)+fixed("",79)+fixed("",1))
 
-def dispatch(tlv):
+def dispatch(tlv, state):
     name=RfcServer._read_func_name(tlv)
     if name=="RFCPING":
         return records([(0x0500,b""),(0x0420,b"\0"*4)])
@@ -81,6 +105,23 @@ def dispatch(tlv):
                 (0x0301,wide("PARAMS")),(0x0330,struct.pack(">I",1)),
                 (0x0302,struct.pack(">II",402,len(rows))),
                 *[(0x0304,r) for r in rows]])
+    if name=="RFC_GET_STRUCTURE_DEFINITION":
+        req=RfcServer._deserialize_request(tlv,FunctionDesc(name,[char("TABNAME",30,RFC_IMPORT)]))
+        desc=STRUCTURES.get(req.get("TABNAME","").strip())
+        if desc:
+            rows=[wide(desc.name.ljust(30))+wide(f.name.ljust(30))+
+                  struct.pack("<HHHHHHHH",i+1,0,f.uc_offset,0,f.uc_length,0,0,0)+wide("C")
+                  for i,f in enumerate(desc.fields)]
+            return records([(0x0500,b""),(0x0420,b"\0"*4),
+                (0x0301,wide("FIELDS")),(0x0330,struct.pack(">I",1)),
+                (0x0302,struct.pack(">II",138,len(rows))),*[(0x0304,r) for r in rows]])
+    if name=="TMS_CFG_READ_CONFIGURATION":
+        return RfcServer({})._build_response(DESCRIPTORS[name],{"TT_SYS":[{"SYSNAM":sid} for sid in state["systems"]]})
+    if name=="TMS_MGR_READ_TRANSPORT_QUEUE":
+        req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name])
+        if req.get("IV_SYSTEM","").strip() not in ("DEV","QAS","PRD"):
+            return records([(0x0402,wide("Unknown SAP system"))])
+        return RfcServer({})._build_response(DESCRIPTORS[name],{"TT_BUFFER":state["queues"].get(req["IV_SYSTEM"].strip(),[])})
     if name=="STFC_CONNECTION":
         req=RfcServer._deserialize_request(tlv,ECHO)
         return RfcServer({})._build_response(ECHO,{"ECHOTEXT":req["REQUTEXT"],"RESPTEXT":"RFC lab"})
@@ -135,7 +176,7 @@ class Handler(socketserver.BaseRequestHandler):
                 request = receive(s, b"\x06\xcb")
                 if request[40:48] != handle:
                     raise ValueError("conversation mismatch")
-                reply = dispatch(request[80:])
+                reply = dispatch(request[80:], cfg.read_state())
                 send(s, header(0x06cb, handle, index=2, reply=True) + reply)
         except (EOFError, OSError, ValueError):
             return
@@ -143,9 +184,18 @@ class Handler(socketserver.BaseRequestHandler):
 class Peer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
-    def __init__(self, port, sid, sysnr, client, user, password):
+    def __init__(self, port, sid, sysnr, client, user, password, state_file=None):
         self.sid,self.sysnr,self.client,self.user,self.password = sid,sysnr,client,user.upper(),password
+        self.state_file=Path(state_file) if state_file else None
+        self.lock=threading.RLock()
+        self.state={"systems":["DEV","QAS","PRD"],"queues":{"QAS":[{"TRKORR":"DEVK900101","TARCLI":"200","AS4TEXT":"Pricing report update"}]}}
+        if self.state_file and not self.state_file.exists():
+            self.state_file.parent.mkdir(parents=True,exist_ok=True)
+            with self.state_file.open("x") as f: json.dump(self.state,f)
         super().__init__(("127.0.0.1",port),Handler)
+    def read_state(self):
+        with self.lock:
+            return json.loads(self.state_file.read_text()) if self.state_file else self.state
 
 if __name__ == "__main__":
     p=argparse.ArgumentParser()
@@ -153,6 +203,7 @@ if __name__ == "__main__":
     p.add_argument("--sysnr",required=True)
     p.add_argument("--client",required=True)
     p.add_argument("--port",type=int,required=True)
+    p.add_argument("--state-file",required=True)
     a=p.parse_args()
-    with Peer(a.port,a.sid,a.sysnr,a.client,os.environ["TD_LAB_RFC_USER"],os.environ["TD_LAB_RFC_PASSWORD"]) as peer:
+    with Peer(a.port,a.sid,a.sysnr,a.client,os.environ["TD_LAB_RFC_USER"],os.environ["TD_LAB_RFC_PASSWORD"],a.state_file) as peer:
         peer.serve_forever()
