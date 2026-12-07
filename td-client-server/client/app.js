@@ -346,7 +346,7 @@ function showAccountMethod() {
 }
 let wizardState;
 const wizardLabels = ['Operating mode','Connect to backend','Routes and approval rules','Company sign-in','Users and approvers','Email configuration and verification','Final validation'];
-const wizardInstructions = ['1. Select Simulation or Real SAP. 2. Press Next step.','1. Start simulation hosts OR save and test the real SAP connection. 2. Discover landscape. 3. Press Next step.','1. Enable the required routes. 2. Set approval requirements. 3. Save setup choices. 4. Press Next step.','1. Select local login or company SSO. 2. Verify and save. 3. Press Next step to confirm.','1. Open Create users and approvers. 2. Save named accounts and route permissions. 3. Return to wizard. 4. Press Next step.','1. Configure and save service mailbox. 2. Return to wizard. 3. Send setup test email. 4. Check for test email until verified. 5. Press Next step.','1. Run setup checks. 2. Resolve every failed check using Back. 3. Complete setup and enable operations.'];
+const wizardInstructions = ['1. Select Simulation or Real SAP. 2. Press Next step.','1. Start simulation hosts and deploy gateway transports OR save and test the real SAP connection. 2. Discover landscape. 3. Press Next step.','1. Enable the required routes. 2. Set approval requirements. 3. Save setup choices. 4. Press Next step.','1. Select local login or company SSO. 2. Verify and save. 3. Press Next step to confirm.','1. Open Create users and approvers. 2. Save named accounts and route permissions. 3. Return to wizard. 4. Press Next step.','1. Configure and save service mailbox. 2. Return to wizard. 3. Send setup test email. 4. Check for test email until verified. 5. Press Next step.','1. Run setup checks. 2. Resolve every failed check using Back. 3. Complete setup and enable operations.'];
 function paintWizard(setup, show) {
   wizardState=setup;
   const active=!setup.operational && session.user.admin;
@@ -582,7 +582,7 @@ $('#setup-settings-form').addEventListener('submit', async event => {
 for (const [id, endpoint] of [['#setup-start-hosts', '/api/setup/start-hosts'], ['#setup-discover', '/api/setup/discover'], ['#setup-mail-test', '/api/setup/mail-test'], ['#setup-mail-check', '/api/admin/check-inbox'], ['#setup-validate', '/api/setup/validate'], ['#setup-complete', '/api/setup/complete']]) {
   $(id).addEventListener('click', async event => {
     const button = event.currentTarget; button.disabled = true;
-    try { await api(endpoint, {}); await refreshSetup(true); if (endpoint.endsWith('/complete')) await refresh(); }
+    try { const result=await api(endpoint, {}); await refreshSetup(true); if(result.deployment){const d=result.deployment;$('#gateway-deployment-status').textContent='Gateway Workbench transport '+d.transports.code+'; configuration transport '+d.transports.configuration+'. Verified on '+d.systems.map(s=>s.sid).join(', ')+'. SIMULATION ONLY.';} if (endpoint.endsWith('/complete')) await refresh(); }
     catch (failure) { notice(failure.message, true); }
     finally { if (id !== '#setup-complete') button.disabled = false; }
   });

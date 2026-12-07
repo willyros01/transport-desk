@@ -10,7 +10,7 @@
 <body>
   <main>
     <header>
-      <p>Transport Desk Client · 0.3.1</p>
+      <p>Transport Desk Client · 0.3.2</p>
       <h1>Transport management</h1>
       <p>Worker entry point <strong id="entry-system">Not yet discovered</strong></p>
       <p id="scheduler-status" role="status"></p>
@@ -77,7 +77,7 @@
       <form id="setup-settings-form">
 <div data-wizard-step="0">        <label>Operating mode<select name="mode" required><option value="">Choose an operating mode</option><option value="simulation">Simulated SAP operations (TCP/JSON; not SAP RFC)</option><option value="sap">SAP RFC through the installed TD gateway</option></select></label>
 </div><div data-wizard-step="1">        <p>For the pseudo-SAP host, start the required instances, then discover their landscape before assigning route permissions.</p>
-        <button id="setup-start-hosts" type="button" class="secondary">Start DEV, QAS and PRD test hosts</button>
+        <button id="setup-start-hosts" type="button" class="secondary">Start test hosts and deploy gateway transports</button><p id="gateway-deployment-status" role="status"></p>
         <button id="setup-discover" type="button" class="secondary">Discover transport landscape</button>
 </div><div data-wizard-step="2">        <fieldset><legend>Enable routes</legend><div id="setup-route-options"></div></fieldset>
         <button>Save setup choices</button></div>

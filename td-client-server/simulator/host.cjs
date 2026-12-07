@@ -45,6 +45,8 @@ async function handle(message){
  if(supplied.length!==expected.length||!timingSafeEqual(supplied,expected))throw failure('RFC_LOGON_FAILURE','The pseudo-SAP connection credential is invalid.');
  const operation=message.operation;state.queue=transportArea.readBuffer(sid);
  if(operation==='PING')return {protocol:'td-pseudo-sap-tls-json',genuineSapRfc:false,sid,role:system.role,instance:system.instance,client:state.client,transportDirectory:transportArea.area()};
+ if(operation==='PREPARE_GATEWAY_TRANSPORTS'){if(system.role!=='DEV')throw failure('RFC_NOT_AUTHORIZED','Prepare deployment transports in DEV only.');const result=require('./gateway-deployment.cjs').releaseInDev(state);save();return result;}
+ if(operation==='GATEWAY_STATUS'){const target=message.target?String(message.target).split('/')[0]:sid;if(target!==sid)return rpc(target,operation);return require('./gateway-deployment.cjs').gatewayStatus(state);}
  if(operation==='OBJECTS')return {sid,client:state.client,objects:Object.values(state.repository||{})};
  if(operation==='LANDSCAPE')return {landscape:layout()};
  if(operation==='SET_LANDSCAPE'){transportArea.saveLandscape(message.landscape);return {landscape:layout()};}

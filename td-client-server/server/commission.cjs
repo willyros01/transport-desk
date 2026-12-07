@@ -100,6 +100,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, cert, backend
     check('connection', 'Backend connection', pingOk, backend.mode === 'sap' ? 'Genuine SAP RFC ping is separate from TMS import validation.' : 'Network simulation only. This is not genuine SAP RFC.');
     let adapterReady = state.settings.mode === 'simulation' && ['mock','pseudo'].includes(backend.mode);
     let adapterDetail = 'The selected standalone simulated backend is implemented.';
+    if(state.settings.mode==='simulation'&&backend.mode==='pseudo'){try{const systems=require('../simulator/transport-area.cjs').readLandscape().systems;for(const target of systems){const result=await backend.call({operation:'GATEWAY_STATUS',target});if(!result.ready)throw new Error('Gateway code and policy transports are not installed on '+target);}adapterDetail='Simulated ABAP gateway and route-policy transports verified on every host (not ABAP execution).';}catch(e){adapterReady=false;adapterDetail=e.message;}}
     if (state.settings.mode === 'sap') {
       try { const capabilities = await backend.call({operation:'CAPABILITIES'}); adapterReady = capabilities.ready === true; for(const target of new Set(routes.map(route=>route.to))){const targetCapabilities=await backend.call({operation:'CAPABILITIES',target});adapterReady=adapterReady&&targetCapabilities.ready===true;} adapterDetail = 'SAP gateway ' + capabilities.gatewayVersion + ', SAP_BASIS ' + capabilities.sapBasis + ': required interfaces passed the SAP-side checks. This check is not a production import acceptance test.'; }
       catch (failure) { adapterReady = false; adapterDetail = failure.message; }
@@ -129,6 +130,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, cert, backend
         if (state.settings.mode !== input.mode) state.settings = {mode:input.mode, routes:[]};
       } else if (step === 1) {
         await backend.call({operation:'PING'});
+        if(backend.mode==='pseudo')for(const target of require('../simulator/transport-area.cjs').readLandscape().systems){const result=await backend.call({operation:'GATEWAY_STATUS',target});if(!result.ready)throw error(409,'Deploy gateway code and configuration transports to '+target+' first.');}
       } else if (step === 2) {
         if (!state.settings.routes?.length) throw error(409,'Save at least one enabled transport route.');
       } else if (step === 3) {

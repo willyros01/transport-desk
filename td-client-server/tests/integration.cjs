@@ -81,7 +81,7 @@ function client(ca) {
   await admin('/api/setup/wizard',{step:5},409);
   await admin('/api/setup/complete',{},409);
   await step(0,{mode:'simulation'});
-  if(pseudo)await admin('/api/setup/start-hosts',{});
+  if(pseudo){const result=await admin('/api/setup/start-hosts',{});assert.equal(result.deployment.systems.length,3);assert(result.deployment.systems.every(s=>s.ready));assert(result.deployment.transports.code);assert(result.deployment.transports.configuration);console.log('PASS gateway Workbench and dependent configuration transports imported into all simulated instances');}
   if(sapPath){
     await admin('/api/admin/sap-setup',{sid:'DEV',host:'localhost',sysnr:'00',client:'100',user:'Z_TD_RFC',password:'fixture only',jar:classes,nativeDir:classes});
     await step(1,{back:true});await step(0,{mode:'sap'});

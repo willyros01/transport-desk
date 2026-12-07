@@ -194,7 +194,7 @@ async function start() {
         return;
       }
       if (method === 'GET' && route === '/api/health') {
-        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.3.1', simulator: ['mock','pseudo'].includes(rfc.mode), operational: commission.operational()});
+        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.3.2', simulator: ['mock','pseudo'].includes(rfc.mode), operational: commission.operational()});
       }
       if (method === 'GET' && route === '/auth/silent') {
         try { await auth.begin(response, returnTo, {silent: true}); }
@@ -267,18 +267,20 @@ async function start() {
           if (rfc.mode !== 'pseudo') throw model.error(409, 'This configuration belongs to the standalone simulated SAP landscape.');
           if (method === 'POST') {
             const {landscape} = await callDev('SET_LANDSCAPE', {landscape: data});
+            await require('../simulator/gateway-deployment.cjs').deploy();
             await refreshBackend();
             return json(response, 200, {landscape});
           }
           if (method === 'GET') return json(response, 200, await callDev('LANDSCAPE'));
         }
-        if (method === 'POST' && route === '/api/setup/discover') { await refreshBackend(); return json(response, 200, {...commission.status(), landscape: model.landscape}); }
+        if (method === 'POST' && route === '/api/setup/discover') { if(rfc.mode==='pseudo')await require('../simulator/gateway-deployment.cjs').deploy(); await refreshBackend(); return json(response, 200, {...commission.status(), landscape: model.landscape}); }
         if (method === 'POST' && route === '/api/setup/start-hosts') {
           if (rfc.mode !== 'pseudo') throw model.error(409, 'This action requires the standalone pseudo-SAP backend.');
           const control = require('../simulator/control.cjs');
           let systems = []; try { systems = Object.values(require('../simulator/common.cjs').domain().systems); } catch {}
           for (const role of ['DEV', 'QAS', 'PRD']) await control.start(systems.find(system => system.role === role)?.sid || role, role);
-          await refreshBackend(); return json(response, 200, commission.status());
+          const deployment=await require('../simulator/gateway-deployment.cjs').deploy();
+          await refreshBackend(); return json(response, 200, {...commission.status(),deployment});
         }
         throw model.error(404, 'Setup endpoint not found.');
       }
@@ -413,7 +415,7 @@ async function start() {
   web.requestTimeout = 30_000;
   web.headersTimeout = 15_000;
   web.listen(port, process.env.TD_SERVER_BIND || '127.0.0.1', () => {
-    console.log('TD server 0.3.1 listening at ' + serverOrigin);
+    console.log('TD server 0.3.2 listening at ' + serverOrigin);
     commission.startup().catch(e => console.error('Startup check:',e.message));
     console.log('Automatic scheduler runs every ' + interval / 1000 + ' seconds.');
   });
