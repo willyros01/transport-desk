@@ -572,12 +572,34 @@ for (const [id, endpoint] of [['#setup-discover', '/api/setup/discover'], ['#set
         el.replaceChildren(node('h3','Discovered SAP systems'),node('p',d.systems.join(', ')),node('h3','Active route configuration '+inv.version));
         for(const r of inv.consolidation)el.append(node('p',r.INTSYS+' → '+r.CONSYS+' · '+r.TRANSLAYER));
         for(const r of inv.delivery)el.append(node('p',r.FROMSYSTEM+(r.FROMCLIENT?'/'+r.FROMCLIENT:'')+' → '+r.TOSYSTEM));
-        el.append(node('p','Client mapping and import interfaces still require validation before use.'));
+        el.append(node('p','Confirm the clients for the discovered routes. Production classification defaults to protected.'));
+        const mappingEl=$('#discovery-mappings');mappingEl.replaceChildren();
+        for(const c of result.candidates){
+          const group=node('fieldset');group.dataset.key=c.key;
+          const selected=node('input');selected.type='checkbox';selected.checked=true;selected.name='selected';
+          const selection=node('label');selection.append(selected,node('span','Use '+c.from+' → '+c.to));
+          group.append(node('legend',c.from+' → '+c.to),selection);
+          for(const [name,label,value] of [['sourceClient','Source client',c.sourceClient],['targetClient','Target client',c.targetClient]]){
+            const l=node('label',label), input=node('input');input.name=name;input.inputMode='numeric';input.maxLength=3;input.pattern='[0-9]{3}';input.value=value||'';input.readOnly=Boolean(value);l.append(input);group.append(l);
+          }
+          const production=node('input');production.type='checkbox';production.name='isProduction';production.checked=true;
+          const productionLabel=node('label');productionLabel.append(production,node('span','Production protection required'));group.append(productionLabel);
+          mappingEl.append(group);
+        }
+        $('#save-discovery-mappings').hidden=!result.candidates.length;
       } if (endpoint.endsWith('/complete')) await refresh(); }
     catch (failure) { notice(failure.message, true); }
     finally { if (id !== '#setup-complete') button.disabled = false; }
   });
 }
+$('#save-discovery-mappings').addEventListener('click',async event=>{
+  const button=event.currentTarget;button.disabled=true;
+  try{
+    const mappings=[...document.querySelectorAll('#discovery-mappings fieldset')].filter(el=>el.querySelector('[name=selected]').checked).map(el=>({key:el.dataset.key,sourceClient:el.querySelector('[name=sourceClient]').value,targetClient:el.querySelector('[name=targetClient]').value,isProduction:el.querySelector('[name=isProduction]').checked}));
+    if(!mappings.length||mappings.some(m=>!/^\d{3}$/.test(m.sourceClient)||!/^\d{3}$/.test(m.targetClient)))throw Error('Select routes and enter three-digit SAP clients.');
+    await api('/api/setup/route-mappings',{mappings});await refreshSetup(true);notice('Route clients confirmed. Remaining RFC interface checks must pass before operations.');
+  }catch(e){notice(e.message,true);}finally{button.disabled=false;}
+});
 $('#check-directory').addEventListener('click', async event => {
   const button = event.currentTarget; button.disabled = true;
   try {
