@@ -38,6 +38,6 @@ class RuntimeTest(unittest.TestCase):
                 self.assertTrue(cap["checks"]["CATALOG"])
                 self.assertTrue(cap["checks"]["LANDSCAPE"])
                 self.assertTrue(cap["checks"]["QUEUE"])
-                self.assertFalse(cap["ready"])
+                self.assertTrue(cap["ready"])
             finally:peer.shutdown();thread.join()
 if __name__=="__main__":unittest.main()
