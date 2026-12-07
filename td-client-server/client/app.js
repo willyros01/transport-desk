@@ -607,7 +607,7 @@ async function displayTransportMetadata() {
   details.append(node('h3', record.type + ' · ' + record.status), node('p', record.description), node('p', record.createdAt ? 'Created ' + new Date(record.createdAt).toLocaleString() : 'Source system: '+record.sourceSid));
   const objects = node('ul'); objects.append(...record.objects.map(item => node('li', item.programId + ' ' + item.objectType + ' ' + item.name)));
   const tasks = node('ul'); tasks.append(...record.tasks.map(item => node('li', item.id + ' · ' + item.status)));
-  details.append(node('h3', 'Object list'), objects, node('h3', 'Tasks'), tasks, node('p', 'Dependencies: ' + (record.dependencies.join(', ') || 'None')));
+  details.append(node('h3', 'Object list'), objects, node('h3', 'Tasks'), tasks, node('p', 'Dependencies: ' + (record.dependenciesVerified===false ? 'Not yet verified' : record.dependencies.join(', ') || 'None')));
   $('#transport-metadata').replaceChildren(details);
 }
 $('#show-transports').addEventListener('click', () => showSimulatorTransports().catch(error => notice(error.message, true)));
