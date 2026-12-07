@@ -32,6 +32,7 @@ const shared = {...savedEnvironment, ...process.env, TD_PUBLIC_ORIGIN: configura
   TD_SERVER_PORT:process.env.TD_SERVER_PORT||configuration.serverPort||8766,TD_CLIENT_PORT:process.env.TD_CLIENT_PORT||configuration.clientPort||8765,
   TD_SERVER_BIND:process.env.TD_SERVER_BIND||configuration.serverBind||'127.0.0.1',TD_CLIENT_BIND:process.env.TD_CLIENT_BIND||configuration.clientBind||'0.0.0.0',
   TD_AUTH_MODE: process.env.TD_AUTH_MODE || configuration.authMode, TRANSPORT_DESK_REQUEST_DIR: path.join(root, 'data')};
+if(component!=='client')shared.TD_PYTHON=require('./server/bootstrap-rfc.cjs').ensure();
 const children = [];
 let stopping = false;
 function stop(code = 0) {
