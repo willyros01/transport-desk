@@ -12,7 +12,7 @@ async function main(){
  let input={...old};
  if(options.includes('--wizard')&&process.stdin.isTTY){
   const readline=require('node:readline/promises'),rl=readline.createInterface({input:process.stdin,output:process.stdout});
-  try{console.log('Transport Desk installation — complete these network questions before account/mail/workflow setup.\nRuntime directory: '+root);input={...old,...await collect({ask:prompt=>rl.question(prompt),previous:old,fixedComponent})};}finally{rl.close();}
+  try{console.log('\nTRANSPORT DESK  |  INSTALLATION ASSISTANT  |  0.4.2\n'+ '─'.repeat(62)+'\nPackage: '+(fixedComponent||'combined')+'\nRuntime directory: '+root+'\nAnswer each question, or press Enter to accept its default.\n');input={...old,...await collect({ask:prompt=>rl.question(prompt),previous:old,fixedComponent})};}finally{rl.close();}
  }
  let hostname=option('--host')||input.hostname;
  if(!hostname){if(process.platform==='darwin'){try{hostname=execFileSync('/usr/sbin/scutil',['--get','LocalHostName'],{encoding:'utf8'}).trim()+'.local';}catch{hostname='localhost';}}else hostname='localhost';}

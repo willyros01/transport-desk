@@ -184,7 +184,7 @@ async function start() {
         return;
       }
       if (method === 'GET' && route === '/api/health') {
-        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.4.1', operational: commission.operational()});
+        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.4.2', operational: commission.operational()});
       }
       if (method === 'GET' && route === '/auth/silent') {
         try { await auth.begin(response, returnTo, {silent: true}); }
@@ -349,6 +349,8 @@ async function start() {
       if (method === 'POST' && route === '/api/admin/test-sap') return json(response, 200, await require('./sap-connection.cjs').ping());
       if (method === 'POST' && route === '/api/admin/directory-check') return json(response, 200, await require('./directory.cjs').verify(data.login));
       if (method === 'POST' && route === '/api/admin/override-token') return json(response, 200, override.configure(data, user));
+      if (method === 'POST' && route === '/api/admin/microsoft-start') return json(response,200,await require('./microsoft-quick.cjs').begin(user.id,data));
+      if (method === 'POST' && route === '/api/admin/microsoft-finish') return json(response,200,await require('./microsoft-quick.cjs').finish(user.id,input=>mail.saveSettings(input,true)));
       if (method === 'POST' && route === '/api/admin/mail-setup') return json(response, 200, mail.saveSettings(data));
       if (method === 'POST' && route === '/api/admin/check-inbox') return json(response, 200, await mail.checkInbox());
       if (method === 'POST' && route === '/api/admin/approval-policy') {
@@ -380,7 +382,7 @@ async function start() {
   web.requestTimeout = 30_000;
   web.headersTimeout = 15_000;
   web.listen(port, process.env.TD_SERVER_BIND || '127.0.0.1', () => {
-    console.log('TD server 0.4.1 listening at ' + serverOrigin);
+    console.log('TD server 0.4.2 listening at ' + serverOrigin);
     (async()=>{if(require('./sap-connection.cjs').configuration().host)await refreshBackend();await commission.startup();})().catch(e=>console.error('Startup check:',e.message));
     console.log('Automatic scheduler runs every ' + interval / 1000 + ' seconds.');
   });

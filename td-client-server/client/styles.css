@@ -44,3 +44,74 @@ legend { font-weight: 670; }
 #override-token-form { margin-top: 1rem; }
 
 .host-log { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; padding: .65rem; background: #edf3fc; border-radius: .35rem; }
+
+/* Enterprise workspace — accessible, high contrast, large controls. */
+:root{font:137.5%/1.55 system-ui,-apple-system,BlinkMacSystemFont,sans-serif;background:#edf2f6;color:#172e40;--ink:#17364a;--accent:#086e72;--line:#c8d5df;--muted:#455e70}
+body{background:linear-gradient(135deg,#e8f0f4,#f6f8fa 58%);min-height:100vh}
+main{max-width:76rem;padding:clamp(.65rem,3vw,1.6rem)}
+header{background:linear-gradient(115deg,#102b40,#184d60 72%,#0c676b);border-radius:.65rem;padding:1.25rem 1.5rem;box-shadow:0 8px 24px #102b4024;border-bottom:5px solid #2baaa2}
+.brand{display:flex;align-items:center;gap:.55rem;font-size:.8rem;letter-spacing:.12em;font-weight:750}
+.brand-mark{display:inline-grid;place-items:center;background:#e0f5f2;color:#0b4f57;border-radius:.3rem;width:2.1rem;height:2.1rem;letter-spacing:-.06em;font-size:1rem}
+.version{margin-left:auto;border:1px solid #ffffff75;border-radius:2rem;padding:.12rem .55rem;letter-spacing:0}
+h1{font-size:clamp(1.65rem,4vw,2.4rem);letter-spacing:-.035em;margin:.7rem 0 .15rem}
+.tagline{color:#dcf0ee;margin-bottom:.85rem}
+header #connection,header #scheduler-status,header>p:nth-of-type(3){font-size:.88rem;color:#e2edf1}
+.card{border:1px solid var(--line);border-radius:.55rem;box-shadow:0 3px 10px #24445d0d;padding:clamp(.85rem,2.5vw,1.5rem);margin-top:1rem}
+h2{color:var(--ink);font-size:1.4rem;letter-spacing:-.02em}
+h3{color:#205366;margin-bottom:.4rem}
+.card>p,.form-intro{color:var(--muted);margin:0 0 .9rem;max-width:65ch}
+nav{background:#fff;padding:.65rem;border:1px solid var(--line);border-radius:.55rem;gap:.4rem;box-shadow:0 2px 6px #17364a0c}
+nav button{font-size:.88rem}
+button{background:#08676b;border-color:#08676b;border-radius:.35rem;padding:.56rem .85rem;min-height:2.2rem}
+button.secondary{background:#edf5f5;color:#174d55;border-color:#aacacc}
+button:not(:disabled):hover{filter:brightness(.94)}
+input,select,textarea{border-color:#9fb4c2;padding:.55rem .65rem;border-radius:.35rem;min-height:2.2rem;background:#fff}
+label{font-size:.94rem;color:#203d50;margin-bottom:.85rem}
+fieldset{padding:.8rem 1rem;border-color:#c3d4db;background:#fbfdfe}
+legend{padding:0 .3rem;color:#205366}
+#wizard-header{border-left:6px solid #15978e;background:#fff}
+#wizard-title{color:#145a60}
+#setup-view{border-top:3px solid #168a83}
+#setup-view form,#sso-setup-form,#mail-setup-form,#bootstrap-form{max-width:40rem}
+#activation,#bootstrap,#sign-in{max-width:48rem;margin:1.1rem auto}
+.queue{background:#eef6f5;border:1px solid #c3dbd9;border-top:4px solid #218881;padding:.75rem}
+.record{padding:.85rem 0}
+summary{color:#125b64}
+#work-view .workspace{align-items:start}
+@media(max-width:46rem){:root{font-size:120%}main{padding:.6rem}.grid,.workspace{grid-template-columns:1fr}header{padding:1rem}.card{padding:1rem}nav button{flex:1 1 auto}}
+.overview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.85rem;margin-top:1rem}
+.metric{background:#fff;border:1px solid var(--line);border-radius:.8rem;padding:1.1rem;min-width:0;box-shadow:0 3px 10px #24445d0d}
+.metric h2{display:flex;gap:.6rem;align-items:center;font-size:1.22rem;margin-bottom:.9rem}
+.metric-icon{display:inline-grid;place-items:center;width:1.65rem;height:1.65rem;border-radius:.45rem;background:#d9e8ff;color:#155cae;flex:none;font-weight:800}
+.metric-icon.amber{background:#fff1ce;color:#8b5200}.metric-icon.green{background:#d4f3df;color:#187044}.metric-icon.purple{background:#eee1fa;color:#7241a8}
+.metric-value{font-size:1.95rem;line-height:1.15;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.04em;display:block}
+.metric p,.metric #metric-request-status{color:var(--muted);font-size:.88rem;margin:.2rem 0 .7rem}
+.metric-pair{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
+.metric-line{display:flex;justify-content:space-between;gap:.5rem;font-size:.88rem;margin-top:.5rem}
+.progress-track{height:.43rem;background:#dbe4eb;border-radius:1rem;overflow:hidden;margin:.25rem 0 .45rem}
+.progress-track span{display:block;background:#388bd4;height:100%;width:0;border-radius:1rem}
+#metric-import-bar span{background:#31a879}
+.status-list{list-style:none;padding:0;margin:.4rem 0;font-size:.9rem}.status-list li{display:flex;gap:.45rem;margin:.4rem 0}
+.status-good{color:#27bd74}.status-bad{color:#e56565}.status-unknown{color:#8ca0b3}
+.wizard-progress{display:flex;gap:.45rem;margin:.8rem 0}.wizard-progress span{display:grid;place-items:center;flex:1;background:#e2e8ed;border-radius:.3rem;height:1.65rem;font-weight:750;color:#536674}
+.wizard-progress .done{background:#d2efe2;color:#176343}.wizard-progress .current{background:#08676b;color:#fff}
+.appearance{font-size:.75rem;padding:.22rem .5rem;min-height:1.7rem;background:#ffffff1a;border-color:#ffffff66;letter-spacing:0}
+:root[data-text=extra]{font-size:162.5%}
+:root[data-theme=dark]{color-scheme:dark;background:#0c121c;color:#f3f6fc;--ink:#f1f6fc;--muted:#a7b7c9;--line:#334357;--accent:#75c8ff}
+:root[data-theme=dark] body{background:linear-gradient(125deg,#101b2a,#0b1019 60%)}
+:root[data-theme=dark] header{background:linear-gradient(115deg,#132337,#142c45 70%,#143f4a);border-bottom-color:#369bce}
+:root[data-theme=dark] :is(.card,.metric,nav,fieldset,#wizard-header){background:#182434;border-color:#35465a;box-shadow:none}
+:root[data-theme=dark] :is(h3,legend,summary,#wizard-title){color:#a9ddff}
+:root[data-theme=dark] :is(label,.check){color:#f0f4fb}
+:root[data-theme=dark] :is(input,select,textarea){background:#111b29;border-color:#546b84;color:#f0f4fb}
+:root[data-theme=dark] button{background:#2379b7;border-color:#4b9ed4}
+:root[data-theme=dark] button.secondary{background:#23384c;color:#d3eaff;border-color:#47647d}
+:root[data-theme=dark] .queue{background:#152b40;border-color:#345872;border-top-color:#429cde}
+:root[data-theme=dark] .record{border-color:#33465b}
+:root[data-theme=dark] .progress-track{background:#39485a}
+:root[data-theme=dark] .wizard-progress span{background:#304156;color:#adbbc9}
+:root[data-theme=dark] .wizard-progress .done{background:#174f45;color:#a9edc7}
+:root[data-theme=dark] .wizard-progress .current{background:#167bbf;color:white}
+:root[data-theme=dark] .host-log{background:#111b29}
+:root[data-theme=dark] .session button,:root[data-theme=dark] .button{background:#243b52;color:#dcefff}
+@media(max-width:46rem){.overview{grid-template-columns:1fr}.brand{flex-wrap:wrap}.version{margin-left:0}.metric-pair{gap:.5rem}}

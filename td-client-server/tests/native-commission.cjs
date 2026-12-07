@@ -46,7 +46,7 @@ function client(ca) {
 (async()=>{
  try {
   const packaged=process.env.TD_TEST_PACKAGE_ROOT;
-  if(split){for(const name of ['Server','Client','Simulator','Owner'])execFileSync('unzip',['-q',path.join(split,'TD-'+name+'-0.4.1.zip'),'-d',root]);}
+  if(split){for(const name of ['Server','Client','Simulator','Owner'])execFileSync('unzip',['-q',path.join(split,'TD-'+name+'-0.4.2.zip'),'-d',root]);}
   fs.cpSync(split?path.join(root,'TD-Server'):packaged||source, product, {recursive:true,filter:src=>!src.split(path.sep).includes('tests')&&(packaged||split||!src.split(path.sep).includes('node_modules'))});
   if(!packaged&&!split){fs.symlinkSync(path.join(source,'server/node_modules'),path.join(product,'server/node_modules'),'dir');
   fs.symlinkSync(path.join(source,'shared/node_modules'),path.join(product,'shared/node_modules'),'dir');}

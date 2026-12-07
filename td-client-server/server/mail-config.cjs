@@ -12,6 +12,16 @@ const hostOk = value => /^[a-z0-9.-]+$/i.test(value);
 function settings(input) {
   const provider = input.provider;
   if (provider === 'disabled') return {provider};
+  if (provider === 'microsoft') {
+    const address=text(input.address),clientId=text(input.clientId);
+    if(!addressOk(address)||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(clientId)) throw error(400,'Invalid Microsoft mailbox identity.');
+    return {provider,address,clientId};
+  }
+  if (provider === 'gmail') {
+    const address = text(input.address);
+    if (!addressOk(address)) throw error(400, 'Enter the Gmail or Google Workspace mailbox address.');
+    return {provider, address};
+  }
   if (provider === 'icloud') {
     const address = text(input.address);
     if (!addressOk(address) || !/@(?:icloud\.com|me\.com|mac\.com)$/i.test(address)) {
@@ -66,6 +76,16 @@ function connect(config, secrets) {
     } catch { throw error(400, 'Enter the RSA private key from the Google Workspace service account.'); }
     return {from: config.workspaceMailbox, replyTo: config.workspaceMailbox, workspace: {...config, privateKey}};
   }
+  if (config.provider === 'microsoft') {
+    if(!secrets.refreshToken)throw error(400,'Complete Microsoft sign-in first.');
+    return {from:config.address,replyTo:config.address,graph:{graphMailbox:config.address,tenantId:'common',clientId:config.clientId,delegated:true,refreshToken:secrets.refreshToken}};
+  }
+  if (config.provider === 'gmail') {
+    if (!imapPassword) throw error(400, 'Enter a Google app password (not your ordinary Google password).');
+    const address=config.address, pass=imapPassword.replace(/\s/g, '');
+    if (!/^[a-zA-Z0-9]{16}$/.test(pass)) throw error(400, 'Enter the 16-character Google app password.');
+    return {from: address, replyTo: address, smtp: {host: 'smtp.gmail.com', port: 587, secure: false, auth: {user: address, pass}}, imap: {host: 'imap.gmail.com', port: 993, user: address, password: pass, mailbox: 'INBOX'}};
+  }
   if (config.provider === 'icloud') {
     if (!imapPassword) throw error(400, 'Enter your iCloud app-specific password.');
     const address = config.address;
@@ -114,10 +134,11 @@ function createMailConfig() {
   return {
     publicSettings: () => ({...config, connected: Boolean(active), managed, savedCredentials: Boolean(storedMail)}),
     connection: () => active,
-    save(input) {
+    save(input,verifiedMicrosoft=false) {
+      if(input.provider==='microsoft'&&!verifiedMicrosoft)throw error(400,'Use Microsoft sign-in to connect this mailbox.');
       if (managed) throw error(409, 'Email settings for this installation are managed by the server.');
       const next = settings(input);
-      const provided = Object.fromEntries(['smtpPassword', 'imapPassword', 'gatewayToken', 'clientSecret', 'privateKey']
+      const provided = Object.fromEntries(['smtpPassword', 'imapPassword', 'gatewayToken', 'clientSecret', 'privateKey', 'refreshToken']
         .map(name => [name, typeof input[name] === 'string' ? input[name] : '']));
       const previous = vault.open().mail;
       const same = previous && JSON.stringify(previous.config) === JSON.stringify(next);

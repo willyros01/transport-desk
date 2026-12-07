@@ -10,8 +10,9 @@
 <body>
   <main>
     <header>
-      <p>Transport Desk Client · 0.4.1</p>
+      <p class="brand"><span class="brand-mark" aria-hidden="true">TD</span> TRANSPORT DESK <span class="version">0.4.2</span><span id="theme-toggle" class="appearance" aria-live="polite">Auto</span><button type="button" id="text-toggle" class="appearance" aria-label="Change text size">A+</button></p>
       <h1>Transport management</h1>
+      <p class="tagline">SAP landscape · Change control · Approval workflow</p>
       <p>Worker entry point <strong id="entry-system">Not yet discovered</strong></p>
       <p id="scheduler-status" role="status"></p>
       <p id="connection">Sign in to check the DEV connection.</p>
@@ -70,7 +71,7 @@
       </form>
     </section>
     <p id="setup-lock-status" role="status"></p>
-    <section id="wizard-header" class="card" hidden><h2 id="wizard-title"></h2><p id="wizard-instructions"></p><p id="wizard-mode"></p><div class="actions"><button id="wizard-back" class="secondary">Back</button><button id="wizard-next">Next step</button><button id="wizard-return" class="secondary" hidden>Return to wizard</button></div></section>
+    <section id="wizard-header" class="card" hidden><h2 id="wizard-title"></h2><p id="wizard-instructions"></p><p id="wizard-mode"></p><div id="wizard-progress" class="wizard-progress" aria-label="Configuration progress"></div><div class="actions"><button id="wizard-back" class="secondary">Back</button><button id="wizard-next">Next step</button><button id="wizard-return" class="secondary" hidden>Return to wizard</button></div></section>
     <section id="setup-view" class="card" hidden>
       <h2>Complete setup before operations</h2>
       <p>The server blocks requests, approvals, imports and automatic processing until every required check passes. Configuration changes lock operations again.</p>
@@ -156,6 +157,12 @@
       </form>
     </section>
     <div id="work-view">
+      <div id="overview" class="overview" aria-label="Operational overview">
+        <section class="metric"><h2><span class="metric-icon blue">↔</span> Transport landscape</h2><strong id="metric-systems" class="metric-value">—</strong><p>Queue entries across discovered systems</p><div id="metric-queues"></div></section>
+        <section class="metric"><h2><span class="metric-icon amber">◷</span> Change requests</h2><div class="metric-pair"><div><strong id="metric-requests" class="metric-value">—</strong><p>Visible requests</p></div><div><strong id="metric-approvals" class="metric-value">—</strong><p>Your approvals</p></div></div><div id="metric-request-status"></div></section>
+        <section class="metric"><h2><span class="metric-icon green">✓</span> Import performance</h2><div class="metric-pair"><div><strong id="metric-success" class="metric-value">—</strong><p>RC 0 or 4</p></div><div><strong id="metric-failure" class="metric-value">—</strong><p>Other return codes</p></div></div><div id="metric-import-bar" class="progress-track" aria-label="Successful imports"><span></span></div><p id="metric-import-summary"></p></section>
+        <section class="metric"><h2><span class="metric-icon purple">●</span> Worker health</h2><strong id="metric-health" class="metric-value">—</strong><p id="metric-scheduler"></p><ul id="metric-system-status" class="status-list"></ul></section>
+      </div>
     <section class="card" aria-labelledby="queues-heading">
       <h2 id="queues-heading">Transport queues</h2>
       <div id="queues" class="grid"></div>
@@ -223,19 +230,27 @@
       <h2>Email setup</h2>
       <form id="mail-setup-form">
         <fieldset id="mail-fields">
-          <legend>Send and receive approval mail</legend>
+          <legend>Connect your approval mailbox</legend>
+          <p class="form-intro">Choose your email provider. Quick setup automatically configures the mail servers; advanced setup remains available.</p>
           <label>Email option<select name="provider">
+            <optgroup label="Quick setup">
+            <option value="gmail">Google Gmail / Workspace — app password</option>
+            <option value="icloud">Apple iCloud Mail — app password</option>
+            <option value="microsoft">Microsoft 365 / Outlook — company sign-in</option>
+            </optgroup>
+            <optgroup label="Advanced setup">
             <option value="disabled">Disabled</option>
             <option value="custom">Custom SMTP and IMAP</option>
             <option value="gateway">SMTP relay + inbound gateway</option>
             <option value="graph">Microsoft 365 via Microsoft Graph</option>
             <option value="workspace">Google Workspace via Gmail API</option>
-            <option value="icloud">iCloud Mail (test preset)</option>
+            </optgroup>
           </select></label>
-          <div id="icloud-fields" hidden>
-            <label>iCloud Mail address<input name="address" type="email" autocomplete="email"></label>
-            <label>App-specific password<input name="icloudPassword" type="password" autocomplete="off"></label>
-            <label>IMAP username override (optional)<input id="icloud-imap-user" autocomplete="off"></label>
+          <div id="quick-mail-fields" hidden>
+            <p id="quick-mail-help" class="form-intro"></p>
+            <label>Email address<input name="address" type="email" autocomplete="email"></label>
+            <label>App password<input name="icloudPassword" type="password" autocomplete="off"></label>
+            <details id="icloud-fields" hidden><summary>Advanced iCloud options</summary><label>IMAP username override (optional)<input id="icloud-imap-user" autocomplete="off"></label></details>
           </div>
           <div id="custom-fields" hidden>
             <h3>Sending with SMTP</h3>
@@ -260,6 +275,7 @@
               <label>Gateway bearer token<input name="gatewayToken" type="password" autocomplete="off"></label>
             </div>
           </div>
+          <div id="microsoft-fields" hidden><p class="form-intro">Sign in securely with your Microsoft account. An administrator must first register the Transport Desk public application with Microsoft, if not supplied by your TD server.</p><label>Microsoft mailbox address<input id="microsoft-address" type="email" autocomplete="email"></label><label>Application ID (leave blank if provided by IT)<input id="microsoft-app-id" autocomplete="off"></label><button type="button" id="microsoft-begin">Start Microsoft sign-in</button><div id="microsoft-code" hidden role="status"></div><button type="button" id="microsoft-finish" hidden>Check sign-in</button><details><summary>Advanced Microsoft setup</summary><button type="button" class="secondary" id="open-graph">Open Microsoft Graph configuration</button></details></div>
           <div id="graph-fields" hidden>
             <label>Microsoft 365 mailbox<input name="graphMailbox" type="email"></label>
             <label>Microsoft Entra tenant ID<input name="tenantId" autocomplete="off"></label>
@@ -271,7 +287,7 @@
             <label>Service account email<input name="serviceAccount" type="email" autocomplete="off"></label>
             <label>Service account private key (PEM)<textarea name="privateKey" rows="3" autocomplete="off" spellcheck="false"></textarea></label>
           </div>
-          <button>Save and connect</button>
+          <button id="mail-connect">Save and connect</button>
         </fieldset>
       </form>
       <p id="mail-setup-status" role="status"></p>

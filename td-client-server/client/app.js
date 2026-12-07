@@ -154,10 +154,53 @@ function requestCard(record, review = false) {
   return card;
 }
 
+function renderOverview(state) {
+  const queues=Object.entries(state.queues||{}), total=queues.reduce((n,[,items])=>n+items.length,0);
+  $('#metric-systems').textContent=total;
+  const max=Math.max(1,...queues.map(([,items])=>items.length));
+  $('#metric-queues').replaceChildren(...queues.map(([system,items])=>{
+    const row=node('div',null,'queue-meter'), line=node('div',null,'metric-line');
+    line.append(node('span',system),node('strong',String(items.length)));
+    const bar=node('div',null,'progress-track'), fill=node('span');fill.style.width=(100*items.length/max)+'%';bar.append(fill);row.append(line,bar);return row;
+  }));
+  $('#metric-requests').textContent=state.requests.length;
+  $('#metric-approvals').textContent=state.requests.filter(r=>r.canReview).length;
+  const completed=new Set(state.attempts.map(a=>a.requestId));
+  const open=state.requests.filter(r=>!completed.has(r.id)&&!r.cancellation&&(!r.rejection||r.override)).length;
+  $('#metric-request-status').textContent=open+' open · '+state.requests.filter(r=>r.rejection).length+' denied · '+state.requests.filter(r=>r.cancellation).length+' withdrawn';
+  const good=state.attempts.filter(a=>[0,4].includes(a.code)).length,bad=state.attempts.length-good;
+  $('#metric-success').textContent=good;$('#metric-failure').textContent=bad;
+  $('#metric-import-bar span').style.width=(state.attempts.length?100*good/state.attempts.length:0)+'%';
+  $('#metric-import-summary').textContent=state.attempts.length?good+' of '+state.attempts.length+' visible attempts returned RC 0 or 4':'No import attempts yet';
+  $('#metric-health').textContent=state.connectionMode==='sap'&&!state.scheduler.lastError&&!Object.values(state.systemStatus||{}).some(s=>s.online===false)?'Connected':'Attention';
+  $('#metric-scheduler').textContent=state.scheduler.lastError|| (state.scheduler.lastRun?'Last worker cycle: '+new Date(state.scheduler.lastRun).toLocaleString():'Worker starting');
+  $('#metric-system-status').replaceChildren(...queues.map(([system])=>{
+    const online=state.systemStatus?.[system]?.online;
+    const li=node('li'),dot=node('span',online===true?'●':online===false?'●':'○',online===true?'status-good':online===false?'status-bad':'status-unknown');
+    li.append(dot,node('span',system+' — '+(online===true?'Online':online===false?'Unavailable':'Not reported')));return li;
+  }));
+}
+function loadAppearance(){
+  const root=document.documentElement;let size='large';
+  try{size=localStorage.getItem('td-text')||size;}catch{}
+  function apply(){
+    const hour=new Date().getHours(),theme=hour>=6&&hour<18?'light':'dark';
+    root.dataset.theme=theme;root.dataset.text=size;
+    $('#theme-toggle').textContent=theme==='light'?'Day · Auto':'Night · Auto';
+    $('#text-toggle').textContent=size==='large'?'A++':'A+';
+    try{localStorage.setItem('td-text',size);}catch{}
+  }
+  $('#text-toggle').addEventListener('click',()=>{size=size==='large'?'extra':'large';apply()});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)apply()});
+  window.addEventListener('focus',apply);setInterval(apply,30000);apply();
+}
+loadAppearance();
+
 async function refresh() {
   const setup = await refreshSetup(false);
   if (!setup.operational) { await refreshSetup(true); return; }
   state = await api('/api/dev');
+  renderOverview(state);
   $('#entry-system').textContent = state.landscape.entry;
   $('#scheduler-status').textContent = state.scheduler.lastError ||
     (state.scheduler.lastRun ? 'Worker last ran at ' + new Date(state.scheduler.lastRun).toLocaleTimeString() :
@@ -244,12 +287,17 @@ function displayAccount() {
 
 function showMailFields() {
   const provider = $('#mail-setup-form').elements.provider.value;
+  $('#quick-mail-fields').hidden = !['gmail','icloud'].includes(provider);
   $('#icloud-fields').hidden = provider !== 'icloud';
+  $('#quick-mail-help').textContent = provider === 'gmail' ? 'Use your Google email address and a 16-character app password created with 2-Step Verification. No server names or ports are needed.' : 'Use your iCloud email address and an app-specific password from your Apple Account. No server names or ports are needed.';
+  $('#microsoft-fields').hidden = provider !== 'microsoft';
+  $('#mail-connect').hidden = provider === 'microsoft';
   $('#custom-fields').hidden = !['custom', 'gateway'].includes(provider);
   $('#imap-fields').hidden = provider !== 'custom';
   $('#gateway-fields').hidden = provider !== 'gateway';
   $('#graph-fields').hidden = provider !== 'graph';
   $('#workspace-fields').hidden = provider !== 'workspace';
+  for (const field of $('#mail-setup-form').querySelectorAll('input,textarea')) field.disabled=Boolean(field.closest('[hidden]'));
 }
 
 function fillMailSettings(settings) {
@@ -261,6 +309,8 @@ function fillMailSettings(settings) {
   for (const name of ['icloudPassword', 'smtpPassword', 'imapPassword', 'gatewayToken', 'clientSecret', 'privateKey']) fields[name].value = '';
   fields.smtpSecure.checked = Boolean(settings.smtpSecure);
   $('#icloud-imap-user').value = settings.provider === 'icloud' ? settings.imapUser || '' : '';
+  $('#microsoft-address').value=settings.provider==='microsoft'?settings.address||'':'';
+  $('#microsoft-app-id').value=settings.provider==='microsoft'?settings.clientId||'':'';
   $('#mail-fields').disabled = settings.managed;
   $('#mail-setup-status').textContent = settings.managed ? 'Email settings are managed by the server.' :
     'Mailbox credentials are encrypted on the TD server and restored after restart. Leave password fields blank to keep the saved connection.';
@@ -352,6 +402,7 @@ function paintWizard(setup, show) {
   for(const id of ['show-work','show-admin','show-email','show-transports','worker']) $('#'+id).hidden=!setup.operational || (id!=='show-work'&&!session.user.admin);
   if(!active)return;
   const step=setup.wizardStep;
+  $('#wizard-progress').replaceChildren(...wizardLabels.map((label,i)=>{const item=node('span',String(i+1),i<step?'done':i===step?'current':'');item.title=label;item.setAttribute('aria-label',label);return item;}));
   $('#wizard-title').textContent='Configuration wizard — Step '+(step+1)+' of 7: '+wizardLabels[step];
   $('#wizard-instructions').textContent=wizardInstructions[step];
   $('#wizard-mode').textContent='Connection protocol: Direct SAP RFC';
@@ -451,13 +502,24 @@ $('#show-work').addEventListener('click', () => {
 $('#show-admin').addEventListener('click', () => showAdmin(undefined, 'access').catch(error => notice(error.message, true)));
 $('#show-email').addEventListener('click', () => showAdmin(undefined, 'email').catch(error => notice(error.message, true)));
 $('#mail-setup-form').elements.provider.addEventListener('change', showMailFields);
+$('#open-graph').addEventListener('click',()=>{ $('#mail-setup-form').elements.provider.value='graph'; showMailFields(); });
+$('#microsoft-begin').addEventListener('click',async()=>{try{
+ const r=await api('/api/admin/microsoft-start',{address:$('#microsoft-address').value,clientId:$('#microsoft-app-id').value});
+ const link=node('a','Open Microsoft sign-in','button');link.href=r.url;link.target='_blank';link.rel='noopener noreferrer';
+ $('#microsoft-code').replaceChildren(node('p','Enter this one-time code on the Microsoft page: '+r.code),link);$('#microsoft-code').hidden=false;$('#microsoft-finish').hidden=false;
+}catch(e){notice(e.message,true)}});
+$('#microsoft-finish').addEventListener('click',async()=>{try{
+ const r=await api('/api/admin/microsoft-finish',{});if(r.pending){notice('Waiting for Microsoft sign-in. Complete it and try Check sign-in again.');return;}
+ $('#microsoft-code').hidden=true;$('#microsoft-finish').hidden=true;await showAdmin();notice('Microsoft mailbox connected. Run the signed mail round-trip test.');
+}catch(e){notice(e.message,true)}});
+
 $('#mail-setup-form').addEventListener('submit', async event => {
   event.preventDefault();
   const fields = event.currentTarget.elements;
   const data = Object.fromEntries(new FormData(event.currentTarget));
   data.smtpSecure = fields.smtpSecure.checked;
-  if (data.provider === 'icloud') {
-    data.imapUser = $('#icloud-imap-user').value;
+  if (['icloud','gmail'].includes(data.provider)) {
+    if (data.provider === 'icloud') data.imapUser = $('#icloud-imap-user').value;
     data.imapPassword = data.icloudPassword;
   }
   delete data.icloudPassword;

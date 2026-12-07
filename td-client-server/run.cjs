@@ -47,7 +47,7 @@ try {
 for (const part of components) {
   const childEnv = {...shared};
   if (part === 'client') for (const key of Object.keys(childEnv)) {
-    if (/^TD_(?:SIM_|RFC_|JCO_|OIDC_|DIRECTORY_|SMTP_|IMAP_|ICLOUD_|GRAPH_|WORKSPACE_|MAIL_GATEWAY|VAULT_|WORKER_TOKEN)/.test(key)) delete childEnv[key];
+    if (/^TD_(?:SIM_|RFC_|JCO_|OIDC_|DIRECTORY_|SMTP_|IMAP_|ICLOUD_|GRAPH_|MICROSOFT_|WORKSPACE_|MAIL_GATEWAY|VAULT_|WORKER_TOKEN)/.test(key)) delete childEnv[key];
   }
   const child = spawn(process.execPath, [path.join(__dirname, part, part + '.cjs')], {env: childEnv, stdio: ['inherit','pipe','pipe']});
   child.stdout.on('data',chunk=>process.stdout.write(chunk));

@@ -2,9 +2,9 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {archive,customerExclude}=require('../td-owner-tools/archive.cjs');
 const source=path.resolve(__dirname,'../td-client-server'),out=path.resolve(process.argv[2]||'deliverables');
-const guide=path.join(out,'TD-Installation-Guide-0.4.1.pdf');
+const guide=path.join(out,'TD-Installation-Guide-0.4.2.pdf');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'td-direct-release-'));
-const version='0.4.1';
+const version='0.4.2';
 const excludes=f=>customerExclude(f)||f.split('/').some(part=>['__pycache__','.venv','keycloak'].includes(part))||f.endsWith('.java');
 function copy(from,to,base=from){fs.cpSync(from,to,{recursive:true,filter:f=>!excludes(path.relative(base,f).split(path.sep).join('/'))});}
 try{

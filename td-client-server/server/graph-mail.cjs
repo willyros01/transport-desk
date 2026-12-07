@@ -9,7 +9,8 @@ const {parseReply, replySubject, maxReplyBytes} = require('./inbox.cjs');
 const graphBase = 'https://graph.microsoft.com';
 function createGraphMail(config, processReply) {
   const {graphMailbox, tenantId, clientId, clientSecret} = config;
-  const userPath = '/v1.0/users/' + encodeURIComponent(graphMailbox);
+  const userPath = config.delegated ? '/v1.0/me' : '/v1.0/users/' + encodeURIComponent(graphMailbox);
+  let refreshToken=config.refreshToken;
   const deltaPath = userPath + '/mailFolders/inbox/messages/delta';
   const file = path.join(storeRoot, 'approval-mail', 'graph-' +
     createHash('sha256').update(JSON.stringify([tenantId, clientId, graphMailbox])).digest('hex') + '.json');
@@ -23,12 +24,16 @@ function createGraphMail(config, processReply) {
     if (tokenExpires > Date.now()) return accessToken;
     const response = await fetch('https://login.microsoftonline.com/' + tenantId + '/oauth2/v2.0/token', {
       method: 'POST', signal: AbortSignal.timeout(10_000), redirect: 'error',
-      body: new URLSearchParams({client_id: clientId, client_secret: clientSecret,
-        grant_type: 'client_credentials', scope: graphBase + '/.default'})
+      body: new URLSearchParams(config.delegated?{client_id:clientId,refresh_token:refreshToken,grant_type:'refresh_token',scope:require('./microsoft-quick.cjs').scope}:{client_id: clientId, client_secret: clientSecret,grant_type: 'client_credentials', scope: graphBase + '/.default'})
     });
     if (!response.ok) throw new Error('Microsoft Graph authorization failed.');
     const data = await response.json();
     if (!data.access_token) throw new Error('Microsoft Graph did not return a token.');
+    if(config.delegated&&data.refresh_token&&data.refresh_token!==refreshToken){
+      const vault=require('./vault.cjs'),current=vault.open();
+      if(current.mail?.config.provider==='microsoft'&&current.mail.config.address===graphMailbox&&current.mail.config.clientId===clientId&&current.mail.secrets.refreshToken===refreshToken){current.mail.secrets.refreshToken=data.refresh_token;vault.save(current);}
+      refreshToken=data.refresh_token;
+    }
     accessToken = data.access_token;
     tokenExpires = Date.now() + Math.max(0, Number(data.expires_in) - 60) * 1000;
     return accessToken;

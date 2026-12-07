@@ -322,8 +322,8 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
     checkInbox: () => mailService?.inbox?.poll() || null,
     acceptsGateway, receiveGateway,
     settings: config.publicSettings,
-    saveSettings(input) {
-      config.save(input);
+    saveSettings(input, verifiedMicrosoft=false) {
+      config.save(input, verifiedMicrosoft);
       fs.rmSync(verificationFile, {force: true});
       connectMailbox();
       tick();
