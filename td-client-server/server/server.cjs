@@ -100,7 +100,7 @@ async function start() {
 
   function backendIdentity() {
     const cfg=require('./sap-connection.cjs').configuration();
-    return require('node:crypto').createHash('sha256').update(JSON.stringify({sid:cfg.sid,host:cfg.host,sysnr:cfg.sysnr,client:cfg.client,port:cfg.port,user:cfg.user,snc:cfg.snc,sncPartner:cfg.sncPartner})).digest('hex');
+    return require('node:crypto').createHash('sha256').update(JSON.stringify({sid:cfg.sid,host:cfg.host,sysnr:cfg.sysnr,client:cfg.client,port:cfg.port,destinations:cfg.destinations,user:cfg.user,snc:cfg.snc,sncPartner:cfg.sncPartner})).digest('hex');
   }
   async function asynchronousImport(id, trigger) {
     let operation = model.operationFor(id);
@@ -113,18 +113,12 @@ async function start() {
         model.updateOperation(operation.operationId,{status:'Dispatching'});
         const {record}=model.getRequest(id);
         const result=await callDev('IMPORT',{target:operation.target,transportId:operation.transportId,operationId:operation.operationId,actorId:record.override?.actorId||record.approvals.at(-1)?.actorId||record.requesterId,reason:record.override?.reason||record.force?.reason||record.reason,force:record.force?.enabled===true});
-        operation=model.updateOperation(operation.operationId,{status:'Running',tpKey:result.tpKey});
+        operation=model.updateOperation(operation.operationId,{status:'EvidenceReceived',evidence:result});
       }
-      if(!operation.tpKey)throw model.error(409,'Import dispatch outcome is uncertain. Reconcile in SAP; automatic redispatch is prohibited.');
-      const {rows}=await callDev('STATUS',{target:operation.target,operationId:operation.operationId});
-      const matches=rows.filter(r=>String(r.TIMESTAMP||'').trim()===operation.tpKey&&String(r.TRKORR||'').trim()===operation.transportId);
-      if(matches.length!==1)throw model.error(502,'No unique matching SAP import status; do not redispatch.');
-      const row=matches[0],final=String(row.STATUS||'').trim()==='F',code=String(row.RETCODE??'').trim();
-      if(final&&!/^\d{1,4}$/.test(code))throw model.error(502,'Invalid SAP final return code.');
-      job={operationId:operation.operationId,transportId:operation.transportId,target:operation.target,jobId:operation.tpKey,status:final?'Completed':'Running',code:final?Number(code):null,finishedAt:final?new Date().toISOString():null,steps:[{message:'Matched SAP tp status key '+operation.tpKey,code:final?Number(code):null}]};
-      model.updateOperation(operation.operationId, {status: job.status, jobId: job.jobId, steps: job.steps, lastError: null});
-      if (job.status === 'Completed') return model.finishOperation(id, job, trigger, rfc.mode);
-      return {transportId: operation.transportId, result: 'Import running', code: null, operationId: operation.operationId};
+      if(operation.status!=='EvidenceReceived'||!operation.evidence)throw model.error(409,'Import dispatch outcome is uncertain. Reconcile in SAP; automatic redispatch is prohibited.');
+      const evidence=operation.evidence;
+      job={operationId:operation.operationId,transportId:operation.transportId,target:operation.target,jobId:operation.operationId,status:'Completed',code:evidence.code,finishedAt:new Date().toISOString(),steps:evidence.steps.map(row=>({message:row.TRSTEP+' '+row.TRTIME+' '+row.TARSYSTEM,code:Number(row.RETCODE)}))};
+      return model.finishOperation(id,job,trigger,rfc.mode);
     } catch (failure) {
       model.updateOperation(operation.operationId, {status: 'Unknown', lastError: failure.message});
       throw failure;
@@ -263,7 +257,7 @@ async function start() {
         if (method==='POST'&&route==='/api/setup/route-mappings'){
           if(commission.status().wizardStep!==1)throw model.error(409,'Complete connection setup first.');
           if(!Array.isArray(data.mappings)||data.mappings.length>1000)throw model.error(400,'Choose valid route mappings.');
-          const landscape=await require('./sap-connection.cjs').saveMappings(data.mappings);
+          const landscape=await require('./sap-connection.cjs').saveMappings(data.mappings,Array.isArray(data.destinations)?data.destinations:[]);
           await refreshBackend();
           return json(response,200,{landscape});
         }
@@ -293,7 +287,7 @@ async function start() {
         if (!access.canSee(user, record)) throw model.error(403, 'You cannot view this transport request.');
         const operation = model.operationFor(id);
         if (!operation) throw model.error(404, 'This request has no backend import operation yet.');
-        return json(response, 200, await callDev('LOG', {target: operation.target, operationId: operation.operationId}));
+        return json(response, 200, await callDev('LOG', {target: operation.target, operationId: operation.operationId,transportId:operation.transportId}));
       }
       if (method === 'POST' && route === '/api/requests') {
         await refreshBackend();
