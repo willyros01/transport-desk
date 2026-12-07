@@ -34,3 +34,17 @@ PASS distinct server/client runtimes and TLS authorities, upstream trust failure
 PASS native service manifest checks; actual worker stop and server removal; audit retention; client process survives independently. Native Windows/macOS registration is not executed in this Linux test.
 
 ```
+
+## Additional Java/JCo full-path suite
+
+```text
+PASS activation signature, one-time redemption, owner issuance ledger and first-admin creation
+PASS real local users, password hashing, role protection, missing-SSO rejection and server-side setup gates
+PASS client forms against actual HTTPS API: local login, wizard, named user creation, login choices and blocked commissioning
+PASS live TLS SMTP/IMAP setup verification and commissioning
+PASS real mail one-of-many approval/replay/denial reason; named token override; audited forced PRD-to-DEV return; withdrawal; approval-disabled route; failed-import reporting.
+PASS email-only approval, scheduler/TCP execution, import deduplication and fail-closed real-SAP mode
+PASS complete SAP-adapter application path through Java/JCo API fixture to live simulated DEV/QAS/PRD. This is a contract test, not SAP RFC wire validation.
+ALL INTEGRATION CHECKS PASSED. No corporate SAP or real mailbox was contacted.
+
+```
