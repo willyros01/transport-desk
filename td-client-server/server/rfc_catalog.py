@@ -5,6 +5,7 @@ HEADER = ("TRKORR", "TRFUNCTION", "TRSTATUS", "TARSYSTEM", "AS4USER", "STRKORR")
 FIELDS = {"E070":HEADER, "E07T":("TRKORR","LANGU","AS4TEXT"), "E071":("TRKORR","PGMID","OBJECT","OBJ_NAME")}
 FIELDS.update({"TCEVERS":("VERSION","ACTIVE"),"TCERELE":("VERSION","TRANSLAYER","INTSYS","CONSYS"),
                "TCEDELI":("VERSION","FROMSYSTEM","FROMCLIENT","TOSYSTEM","INACTIVE"),"TCETARG":("VERSION","TARG_GROUP","TARSYSTEM","TARCLIENT")})
+FIELDS["TPALOG"]=("TRKORR","TRCLI","TRSTEP","RETCODE","TRTIME","TARSYSTEM")
 ID = re.compile(r"[A-Z][A-Z0-9]{2}K[A-Z0-9]{6}")
 STATUS = {"D":"Modifiable","L":"Protected","N":"Released (protected)","O":"Release started","R":"Released"}
 TYPE = {"K":"Workbench","W":"Customizing","T":"Transport of copies"}
