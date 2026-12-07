@@ -63,6 +63,9 @@ function decode(envelope,call,configuration){
   if(!r||!Number.isInteger(r.code)||r.code<0||r.code>9999||!Array.isArray(r.steps)||!r.steps.length||r.steps.some(x=>x.TRKORR!==call.transportId||x.TRCLI!==configuration.client||!/^\d{1,4}$/.test(x.RETCODE)))throw bad('SAP_IMPORT_UNCERTAIN','Import evidence missing; never redispatch automatically.');
   return r;
  }
+ if(call.operation==='ADD_QUEUE'){
+  const r=envelope.result;if(!r||r.transportId!==call.transportId||r.target!==call.target||typeof r.alreadyQueued!=='boolean')throw bad('SAP_INVALID_RESPONSE','Queue addition was not verified.');return r;
+ }
  if(call.operation==='LOG'){
   if(!Array.isArray(envelope.rows)||envelope.rows.some(x=>x.TRKORR!==call.transportId||x.TRCLI!==configuration.client))throw bad('SAP_INVALID_RESPONSE','Invalid import log.');
   return {rows:envelope.rows};
