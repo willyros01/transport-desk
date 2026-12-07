@@ -85,6 +85,7 @@ def table(name, typename):
                      type_desc=t,direction=RFC_TABLES)
 # Standard RFC names and minimum read-side lab schema; no claim of full DDIC fidelity.
 STRUCTURES.update({
+    "CTS_REQ":structure("CTS_REQ",[("REQUEST",20),("RETCODE",3)]),
     "TMW_TRACKLIST":structure("TMW_TRACKLIST",[("OBJ_NAME",128),("CLIENT",3),("A_DATE",8),("A_TIME",6),("OBJ_TYPE",1),("PROJECT",32),("STEP",1),("STATUS",1),("TEXT",60),("A_USER",12)]),
     "RFC_DB_FLD":structure("RFC_DB_FLD",[("FIELDNAME",30),("OFFSET",6),("LENGTH",6),("TYPE",1),("FIELDTEXT",60)]),
     "RFC_DB_OPT":structure("RFC_DB_OPT",[("TEXT",72)]),
@@ -99,6 +100,7 @@ def struct_param(name,typename,direction):
     t=STRUCTURES[typename]
     return FieldDesc(name,RFCTYPE_STRUCTURE,t.nuc_size,0,t.uc_size,0,0,type_desc=t,direction=direction)
 DESCRIPTORS.update({
+    "CTS_API_IMPORT_CHANGE_REQUEST":FunctionDesc("CTS_API_IMPORT_CHANGE_REQUEST",[char("SYSTEM",3,RFC_IMPORT),char("CLIENT",3,RFC_IMPORT),char("RETCODE",3,RFC_EXPORT),char("MESSAGE",80,RFC_EXPORT),table("REQUESTS","CTS_REQ")]),
     "BAPI_CTREQUEST_RELEASE":FunctionDesc("BAPI_CTREQUEST_RELEASE",[
         char("REQUESTID",20,RFC_IMPORT),char("TASKID",20,RFC_IMPORT),char("COMPLETE",1,RFC_IMPORT),char("BATCH_MODE",1,RFC_IMPORT),struct_param("RETURN","BAPIRET2",RFC_EXPORT)]),
     "TMW_CFG_READ_CONFIGURATION":FunctionDesc("TMW_CFG_READ_CONFIGURATION",[
@@ -107,6 +109,7 @@ DESCRIPTORS.update({
     "RFC_READ_TABLE":FunctionDesc("RFC_READ_TABLE",[char("QUERY_TABLE",30,RFC_IMPORT),char("DELIMITER",1,RFC_IMPORT),integer("ROWCOUNT"),table("FIELDS","RFC_DB_FLD"),table("OPTIONS","RFC_DB_OPT"),table("DATA","TAB512")])
 })
 LAB_TABLES={
+    "TPALOG":([("TRKORR",20),("TRCLI",3),("TRSTEP",1),("RETCODE",4),("TRTIME",14),("TARSYSTEM",10)],[]),
     "TCETARG":([("VERSION",4),("TARG_GROUP",10),("TARSYSTEM",10),("TARCLIENT",3)],[["0001","/QA","QAS","200"]]),
     "TCEVERS":([("VERSION",4),("ACTIVE",1)],[["0001","A"],["0002","M"]]),
     "TCERELE":([("VERSION",4),("TRANSLAYER",4),("INTSYS",10),("CONSYS",10)],[["0001","ZDEV","DEV","QAS"],["0002","ZDEV","DEV","PRD"]]),
@@ -121,6 +124,7 @@ def db_read(req,state):
     table_name=req["QUERY_TABLE"].strip()
     layout,values=LAB_TABLES[table_name]
     rows=[dict(zip([f for f,_ in layout],row)) for row in values]
+    if table_name=="TPALOG":rows=state.get("logs",[])
     if table_name=="E070":
         for row in rows:
             if row["TRKORR"] in state.get("released",[]):row["TRSTATUS"]="R"
@@ -165,6 +169,18 @@ def dispatch(tlv, state, cfg):
             return records([(0x0500,b""),(0x0420,b"\0"*4),
                 (0x0301,wide("FIELDS")),(0x0330,struct.pack(">I",1)),
                 (0x0302,struct.pack(">II",138,len(rows))),*[(0x0304,r) for r in rows]])
+    if name=="CTS_API_IMPORT_CHANGE_REQUEST":
+        req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name]); items=req["REQUESTS"]
+        code="008";message="Not eligible for import"
+        with cfg.lock:
+            state=cfg.read_state();queue=state["queues"].get(cfg.sid,[])
+            if req["SYSTEM"].strip()==cfg.sid and req["CLIENT"].strip()==cfg.client and len(items)==1:
+                rid=items[0]["REQUEST"].strip();matched=[r for r in queue if r["TRKORR"]==rid and r["TARCLI"]==cfg.client]
+                if len(matched)==1:
+                    queue.remove(matched[0]); state.setdefault("logs",[]).append(dict(TRKORR=rid,TRCLI=cfg.client,TRSTEP="I",RETCODE="0000",TRTIME=datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"),TARSYSTEM=cfg.sid))
+                    if cfg.sid=="QAS":state["queues"].setdefault("PRD",[]).append(dict(matched[0],TARCLI="300"))
+                    cfg.write_state(state);code="000";message="Imported"
+        return RfcServer({})._build_response(DESCRIPTORS[name],dict(RETCODE=code,MESSAGE=message,REQUESTS=[dict(REQUEST=x["REQUEST"],RETCODE=code) for x in items]))
     if name=="BAPI_CTREQUEST_RELEASE":
         req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name])
         transport=req["REQUESTID"].strip()
