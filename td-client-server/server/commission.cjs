@@ -94,7 +94,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, cert, backend
     } catch {}
     check('connection', 'Backend connection', pingOk, 'RFC connectivity and target queue checks.');
     let adapterReady=false,adapterDetail='';
-    try {const capabilities=await backend.call({operation:'CAPABILITIES'});adapterReady=capabilities.ready===true;for(const target of new Set(routes.flatMap(r=>[r.from,r.to])))adapterReady=adapterReady&&(await backend.call({operation:'CAPABILITIES',target})).ready===true;adapterDetail='Standard SAP RFC interfaces verified.';}catch(e){adapterReady=false;adapterDetail=e.message;}
+    try {const capabilities=await backend.call({operation:'CAPABILITIES'});adapterReady=capabilities.ready===true;for(const target of new Set(routes.flatMap(r=>[r.from,r.to])))adapterReady=adapterReady&&(await backend.call({operation:'CAPABILITIES',target})).ready===true;adapterDetail=adapterReady?'Standard SAP RFC interfaces verified.':'Unverified standard RFC interfaces: '+capabilities.pending.join(', ');}catch(e){adapterReady=false;adapterDetail=e.message;}
     check('adapter', 'Selected backend interfaces verified', adapterReady, adapterDetail);
     if (fingerprint() !== initialFingerprint) throw error(409, 'Configuration changed during validation. Run validation again.');
     state.checks = checks; state.validatedAt = new Date().toISOString(); state.validatedFingerprint = fingerprint(); state.commissioned = null;
