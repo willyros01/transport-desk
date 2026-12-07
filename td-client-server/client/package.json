@@ -1,0 +1,11 @@
+{
+  "name": "transport-desk-client",
+  "version": "0.3.0",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node client.cjs"
+  }
+}

@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Transport Desk Client</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p>Transport Desk Client · 0.3.0</p>
+      <h1>Transport management</h1>
+      <p>Worker entry point <strong id="entry-system">Not yet discovered</strong></p>
+      <p id="scheduler-status" role="status"></p>
+      <p id="connection">Sign in to check the DEV connection.</p>
+      <div id="session" class="session"></div>
+    </header>
+    <p id="message" role="status" hidden></p>
+    <section id="activation" class="card" hidden>
+      <h2>1. Activate this installation</h2>
+      <p>This installation needs a one-time key issued by the Transport Desk owner. Send the request code below to the owner. The key is bound to this installation.</p>
+      <label>Installation request code<textarea id="installation-request" readonly rows="4"></textarea></label>
+      <button id="copy-installation-request" type="button" class="secondary">Copy request code</button>
+      <form id="activation-form"><label>Owner-issued installation key<textarea name="key" required rows="4" maxlength="8000" autocomplete="off"></textarea></label><button>Activate installation</button></form>
+      <p id="activation-owner-status" role="status"></p>
+    </section>
+    <section id="bootstrap" class="card" hidden>
+      <h2>2. Create your first administrator</h2>
+      <p>No users are pre-created. Enter the one-use setup key printed in the server terminal, then choose your own administrator identity.</p>
+      <form id="bootstrap-form">
+        <label>One-use administrator setup key<input name="setupKey" type="password" required autocomplete="off"></label>
+        <label>User ID<input name="id" required maxlength="40" pattern="[a-zA-Z0-9_-]+" autocomplete="username"></label>
+        <label>Full name<input name="name" required maxlength="80" autocomplete="name"></label>
+        <label>Email address<input name="email" type="email" required autocomplete="email"></label>
+        <label>Password (at least 12 characters)<input name="password" type="password" minlength="12" maxlength="256" required autocomplete="new-password"></label>
+        <label>Confirm password<input name="confirmPassword" type="password" minlength="12" required autocomplete="new-password"></label>
+        <button>Create administrator</button>
+      </form>
+    </section>
+    <section id="sign-in" class="card" hidden>
+      <h2>Sign in</h2>
+      <p id="company-interaction" hidden>Your company sign-in needs your attention.</p>
+      <a id="company-sign-in" class="button" href="/auth/login" hidden>Sign in with company account</a>
+      <form id="demo-sign-in" hidden>
+        <p>Use your named local account. Company SSO accounts use the company sign-in button.</p>
+        <label>User ID<input name="user" autocomplete="username" required></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+        <button>Sign in</button>
+      </form>
+    </section>
+    <div id="workspace" hidden>
+    <nav aria-label="Transport Desk">
+      <button id="show-work" type="button">Transport requests</button>
+      <button id="show-setup" class="secondary" type="button" hidden>Installation setup</button>
+      <button id="show-admin" class="secondary" type="button" hidden>Configure access</button>
+      <button id="show-email" class="secondary" type="button" hidden>Email setup</button>
+      <button id="show-transports" class="secondary" type="button" hidden>Transport management</button>
+      <button id="show-override" class="secondary" type="button" hidden>Approve with override token</button>
+    </nav>
+    <section id="override-view" class="card" hidden>
+      <h2>Approve with override token</h2>
+      <p>Your signed-in identity and mandatory reason will be recorded. Enter the request reference supplied by its requester.</p>
+      <form id="global-override-form">
+        <label>Request reference<input name="id" required pattern="[0-9a-fA-F-]{36}" maxlength="36"></label>
+        <label>Override token<input name="token" type="password" autocomplete="off" required></label>
+        <label>Mandatory reason<textarea name="reason" maxlength="500" required></textarea></label>
+        <button>Approve this request</button>
+      </form>
+    </section>
+    <p id="setup-lock-status" role="status"></p>
+    <section id="setup-view" class="card" hidden>
+      <h2>Complete setup before operations</h2>
+      <p>The server blocks requests, approvals, imports and automatic processing until every required check passes. Configuration changes lock operations again.</p>
+      <form id="setup-settings-form">
+        <h3>1. Choose the SAP back end and routes</h3>
+        <p>For the pseudo-SAP host, start the required instances, then discover their landscape before assigning route permissions.</p>
+        <button id="setup-start-hosts" type="button" class="secondary">Start DEV, QAS and PRD test hosts</button>
+        <button id="setup-discover" type="button" class="secondary">Discover transport landscape</button>
+        <label>Operating mode<select name="mode" required><option value="">Choose an operating mode</option><option value="simulation">Simulated SAP operations (TCP/JSON; not SAP RFC)</option><option value="sap">SAP RFC through the installed TD gateway</option></select></label>
+        <fieldset><legend>Enable routes</legend><div id="setup-route-options"></div></fieldset>
+        <button>Save setup choices</button>
+      </form>
+      <form id="simulator-landscape-form" hidden>
+        <h3>Shared simulated SAP landscape</h3>
+        <p id="simulator-transport-directory"></p>
+        <p>Changes update the shared domain configuration and transport profile used by DEV, QAS and PRD. Existing transports and import history are retained.</p>
+        <div id="simulator-route-editor"></div>
+        <button id="simulator-add-route" type="button" class="secondary">Add transport route</button>
+        <button>Save landscape routes</button>
+      </form>
+      <form id="sap-setup-form" hidden>
+        <h3 class="sub-heading">Real SAP connection</h3>
+        <p>Uses the SAP JCo SDK installed on the worker. Install the supplied SAP gateway objects and complete SAP-side setup before validating TD operations.</p>
+        <label>SAP entry SID<input name="sid" maxlength="3" pattern="[A-Z][A-Z0-9]{2}"></label>
+        <label>SAP application-server host<input name="host" autocomplete="off"></label>
+        <label>System number (two digits)<input name="sysnr" pattern="[0-9]{2}" maxlength="2"></label>
+        <label>Entry client (three digits)<input name="client" pattern="[0-9]{3}" maxlength="3"></label>
+        <label>SAP technical RFC user<input name="user" autocomplete="off"></label>
+        <label>SAP password<input name="password" type="password" autocomplete="off"></label>
+        <label>Worker path to sapjco3.jar<input name="jar" autocomplete="off"></label>
+        <label>Worker directory containing the matching JCo native library<input name="nativeDir" autocomplete="off"></label>
+        <label class="check"><input name="snc" type="checkbox"> Use SAP SNC encryption</label>
+        <label>SNC partner name<input name="sncPartner" autocomplete="off"></label>
+        <label>Worker SNC name (if required)<input name="sncName" autocomplete="off"></label>
+        <label>Worker path to the SAP cryptographic library<input name="sncLib" autocomplete="off"></label>
+        <button>Save protected SAP connection</button>
+        <button id="test-sap-connection" type="button" class="secondary">Test genuine SAP RFC connection</button>
+        <p id="sap-connection-status" role="status"></p>
+      </form>
+      <h3 class="sub-heading">2. Create named users and assign permissions</h3>
+      <p>Choose Local login for testing without SSO, Company SSO when configured, or Email-only approver for managers who do not sign in.</p>
+      <form id="sso-setup-form">
+        <fieldset id="sso-setup-fields"><legend>Optional company sign-in</legend>
+          <label>Company SSO option<select name="type"><option value="none">No company SSO — use local accounts</option><option value="oidc">OpenID Connect provider</option><option value="entra">Microsoft Entra ID</option></select></label>
+          <div id="sso-provider-fields" hidden>
+          <label class="sso-generic-only">OpenID Connect issuer URL<input name="issuer" type="url" autocomplete="off"></label>
+          <label class="sso-entra-only">Microsoft Entra tenant ID<input name="tenant" autocomplete="off"></label>
+          <label>Application client ID<input name="clientId" autocomplete="off"></label>
+          <label>Application client secret<input name="clientSecret" type="password" autocomplete="off"></label>
+          <label class="sso-entra-only">Directory lookup client ID (optional)<input name="directoryClientId" autocomplete="off"></label>
+          <label class="sso-entra-only">Directory lookup client secret (optional)<input name="directoryClientSecret" type="password" autocomplete="off"></label>
+          <label>PRD MFA assurance value (optional, supplied by IT)<input name="prdAcr" autocomplete="off"></label>
+          <p id="sso-callback"></p>
+          </div>
+          <p>Leave SSO off for local testing. When directory lookup is unavailable, enrolled SSO users remain pending until a matching verified company sign-in.</p>
+          <button>Verify and save company sign-in</button>
+        </fieldset>
+      </form>
+      <button id="setup-users" type="button" class="secondary">Create users and approvers</button>
+      <h3 class="sub-heading">3. Configure sending and receiving email</h3>
+      <button id="setup-mail" type="button" class="secondary">Configure service mailbox</button>
+      <h3 class="sub-heading">4. Prove the mail round trip</h3>
+      <p>The worker sends a signed test message to its approval inbox. No approval is granted and no transport is started by this test.</p>
+      <button id="setup-mail-test" type="button">Send setup test email</button>
+      <button id="setup-mail-check" type="button" class="secondary">Check for test email</button>
+      <p id="setup-mail-status" role="status"></p>
+      <h3 class="sub-heading">5. Validate and enable operations</h3>
+      <button id="setup-validate" type="button">Run setup checks</button>
+      <ol id="setup-checks"></ol>
+      <button id="setup-complete" type="button" disabled>Complete setup and enable operations</button>
+    </section>
+    <section id="transports-view" class="card" hidden>
+      <h2 id="transports-heading">Transport management</h2>
+      <p id="transports-description">These test records are generated by startsap. Assign creators and requesters from the named users you have created. They are not SAP-exported transport files.</p>
+      <form id="transport-assignment-form">
+        <label>Transport<select name="transportId" required></select></label>
+        <label id="transport-creator-label">Creator<select name="creatorId" required></select></label>
+        <label id="transport-requester-label">Requester<select name="requesterId" required></select></label>
+        <button id="save-transport-assignment">Save creator and requester</button>
+      </form>
+      <button id="release-simulated-transport" type="button" class="secondary">Release selected transport</button>
+      <div id="transport-metadata"></div>
+      <form id="add-queue-form">
+        <h3>Manually add a released transport to a queue</h3>
+        <label>Transport number<input name="transportId" pattern="[A-Z][A-Z0-9]{2}K[A-Z0-9]{6}" maxlength="10" required></label>
+        <label>Configured route<select name="routeId" required></select></label>
+        <label class="check"><input name="force" type="checkbox"><span>Force this addition (requires a force-only route).</span></label>
+        <label>Reason<textarea name="reason" maxlength="500" required></textarea></label>
+        <button>Add to target queue</button>
+      </form>
+    </section>
+    <div id="work-view">
+    <section class="card" aria-labelledby="queues-heading">
+      <h2 id="queues-heading">Transport queues</h2>
+      <div id="queues" class="grid"></div>
+    </section>
+    <div class="grid workspace">
+      <section id="new-request" class="card" aria-labelledby="new-heading">
+        <h2 id="new-heading">Request a move</h2>
+        <form id="request">
+          <label>Route<select name="routeId" required></select></label>
+          <label>Released transport<select name="transportId" required></select></label>
+          <label id="request-force-label" class="check" hidden><input name="force" type="checkbox"><span>I explicitly request a forced transport on this return route.</span></label>
+          <label>Reason<textarea name="reason" rows="2" maxlength="500" required></textarea></label>
+          <label>Run at (optional)<input name="runAt" type="datetime-local"></label>
+          <button>Submit request</button>
+        </form>
+      </section>
+      <section class="card" aria-labelledby="review-heading">
+        <h2 id="review-heading">My Approvals</h2>
+        <div id="inbox"></div>
+        <h2 class="sub-heading">Transport requests</h2>
+        <div id="requests"></div>
+        <button id="worker" class="secondary" type="button" hidden>Run one scheduler cycle</button>
+      </section>
+    </div>
+    <section class="card" aria-labelledby="history-heading">
+      <h2 id="history-heading">Import history</h2>
+      <div id="history"></div>
+    </section>
+    </div>
+    <section id="admin-view" class="card" hidden>
+      <h2>Requester and approver configuration</h2>
+      <form id="approval-policy-form">
+        <h3>Production approvals</h3>
+        <label class="check"><input name="requirePrdMfa" type="checkbox"> Require fresh MFA for PRD approvals</label>
+        <p>When on, production approval uses the company sign-in and fresh MFA. Turn it off to allow production decisions by email.</p>
+        <button>Save approval settings</button>
+      </form>
+      <form id="override-token-form">
+        <h3>Workflow override token</h3>
+        <p id="override-token-status"></p>
+        <label>Set or replace token<input name="token" type="password" autocomplete="new-password" minlength="16" maxlength="256" required></label>
+        <button>Save override token</button>
+      </form>
+      <h3 class="sub-heading">Accounts</h3>
+      <label>Account<select id="account"></select></label>
+      <form id="access-form">
+        <label>User ID<input name="id" required maxlength="40"></label>
+        <label>Display name<input name="name" required maxlength="80"></label>
+        <label>Email address for notifications and approval replies<input name="email" type="email" maxlength="250" required></label>
+        <label>Account login method<select name="authType" required><option value="local">Local login — no SSO required</option><option value="sso">Company SSO — verify company identity</option><option value="email">Email-only approver — no app login</option></select></label>
+        <div id="local-password-fields">
+          <label>Password (required for new local accounts)<input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password"></label>
+          <label>Confirm password<input name="confirmPassword" type="password" minlength="12" maxlength="256" autocomplete="new-password"></label>
+          <p>Leave both password fields blank to retain an existing account’s password. Setting a new password revokes existing sessions.</p>
+        </div>
+        <div id="sso-account-fields" hidden><label>Company sign-in user ID<input name="login" type="email" autocomplete="off"></label><button id="check-directory" type="button" class="secondary">Check company user ID</button><p id="directory-status" role="status"></p></div>
+        <label class="check"><input name="admin" type="checkbox"> Administrator</label>
+        <p id="email-only-info" hidden>Email-only approvers reply through email and do not need an application password. Fresh PRD MFA must be off for email-only production decisions.</p>
+        <label class="check"><input name="enabled" type="checkbox"> Enabled</label>
+        <div id="permissions"></div>
+        <button>Save account and permissions</button>
+      </form>
+    </section>
+    <section id="email-view" class="card" hidden>
+      <h2>Email setup</h2>
+      <form id="mail-setup-form">
+        <fieldset id="mail-fields">
+          <legend>Send and receive approval mail</legend>
+          <label>Email option<select name="provider">
+            <option value="disabled">Disabled</option>
+            <option value="custom">Custom SMTP and IMAP</option>
+            <option value="gateway">SMTP relay + inbound gateway</option>
+            <option value="graph">Microsoft 365 via Microsoft Graph</option>
+            <option value="workspace">Google Workspace via Gmail API</option>
+            <option value="icloud">iCloud Mail (test preset)</option>
+          </select></label>
+          <div id="icloud-fields" hidden>
+            <label>iCloud Mail address<input name="address" type="email" autocomplete="email"></label>
+            <label>App-specific password<input name="icloudPassword" type="password" autocomplete="off"></label>
+            <label>IMAP username override (optional)<input id="icloud-imap-user" autocomplete="off"></label>
+          </div>
+          <div id="custom-fields" hidden>
+            <h3>Sending with SMTP</h3>
+            <label>SMTP server<input name="smtpHost" autocomplete="off"></label>
+            <label>SMTP port<input name="smtpPort" type="number" min="1" max="65535" value="587"></label>
+            <label class="check"><input name="smtpSecure" type="checkbox"> Use implicit TLS for SMTP</label>
+            <label>Sender email<input name="smtpFrom" type="email"></label>
+            <label>SMTP username (if required)<input name="smtpUser" autocomplete="off"></label>
+            <label>SMTP password (if required)<input name="smtpPassword" type="password" autocomplete="off"></label>
+            <label>Reply email (if different from sender)<input name="imapAddress" type="email"></label>
+            <div id="imap-fields">
+              <h3>Receiving with IMAP over TLS</h3>
+              <label>IMAP server<input name="imapHost" autocomplete="off"></label>
+              <label>IMAP port<input name="imapPort" type="number" min="1" max="65535" value="993"></label>
+              <label>IMAP username<input name="imapUser" autocomplete="off"></label>
+              <label>IMAP password<input name="imapPassword" type="password" autocomplete="off"></label>
+              <label>Inbox folder<input name="imapMailbox" placeholder="INBOX"></label>
+            </div>
+            <div id="gateway-fields" hidden>
+              <h3>Receiving through a mail gateway</h3>
+              <p>IT forwards raw messages to <code>/api/mail/incoming</code> over HTTPS.</p>
+              <label>Gateway bearer token<input name="gatewayToken" type="password" autocomplete="off"></label>
+            </div>
+          </div>
+          <div id="graph-fields" hidden>
+            <label>Microsoft 365 mailbox<input name="graphMailbox" type="email"></label>
+            <label>Microsoft Entra tenant ID<input name="tenantId" autocomplete="off"></label>
+            <label>Application client ID<input name="clientId" autocomplete="off"></label>
+            <label>Application client secret<input name="clientSecret" type="password" autocomplete="off"></label>
+          </div>
+          <div id="workspace-fields" hidden>
+            <label>Google Workspace mailbox<input name="workspaceMailbox" type="email"></label>
+            <label>Service account email<input name="serviceAccount" type="email" autocomplete="off"></label>
+            <label>Service account private key (PEM)<textarea name="privateKey" rows="3" autocomplete="off" spellcheck="false"></textarea></label>
+          </div>
+          <button>Save and connect</button>
+        </fieldset>
+      </form>
+      <p id="mail-setup-status" role="status"></p>
+      <h2 class="sub-heading">Email delivery outbox</h2>
+      <form id="email-settings-form">
+        <h3>Email settings</h3>
+        <label>Sender display name<input name="senderName" maxlength="80" required></label>
+        <label>Subject prefix<input name="subjectPrefix" maxlength="80" required></label>
+        <button>Save email settings</button>
+      </form>
+      <p id="inbox-status" role="status"></p>
+      <button id="check-inbox" class="secondary" type="button" hidden>Check inbox now</button>
+      <div id="outbox"></div>
+      <button id="refresh-outbox" class="secondary" type="button">Refresh email outbox</button>
+    </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,87 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {randomUUID}=require('node:crypto');
+const root=fs.mkdtempSync(path.join(os.tmpdir(),'td-sap-hosts-'));process.env.TD_SIM_ROOT=root;
+const {start,stop,status}=require('../simulator/control.cjs');const {rpc}=require('../simulator/common.cjs');const area=require('../simulator/transport-area.cjs');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(fn){for(let i=0;i<100;i++){try{const v=await fn();if(v)return v;}catch{}await sleep(100);}throw new Error('Timed out waiting for simulator state.');}
+(async()=>{
+ try{
+  await start('dev');await start('qas');await start('prd');
+  assert((await status('DEV')).running);assert((await status('QAS')).running);assert((await status('PRD')).running);
+  const catalog=(await rpc('DEV','CATALOG')).requests;assert(catalog.length>=8&&catalog.length<=15);
+  assert(catalog.every(r=>/DEVK9\d{5}/.test(r.id)&&r.objects.length&&r.tasks.length&&r.description&&r.createdAt));
+  const shared=area.area();assert.equal(shared,path.join(root,'usr','sap','trans'));
+  for(const name of ['bin','buffer','cofiles','data','log','tmp'])assert(fs.statSync(path.join(shared,name)).isDirectory());
+  const files=area.requestFiles(catalog[0].id);assert(fs.existsSync(files.cofile));assert(fs.existsSync(files.data));
+  assert.equal(JSON.parse(fs.readFileSync(files.data)).transportId,catalog[0].id);
+  const profile=path.join(shared,'bin','TP_DOMAIN_TD_SIMULATION.PFL');assert(fs.readFileSync(profile,'utf8').includes('ROUTE=qa-prd QAS/200 -> PRD/300'));
+  assert(catalog.some(r=>r.status==='Released'));assert.equal(catalog[0].creatorId,null);
+  await rpc('DEV','SET_USERS',{users:[{id:'engineer',name:'Named Engineer',enabled:true,authType:'local'},{id:'requestor',name:'Named Requestor',enabled:true,authType:'local'}]});
+  const modifiable=catalog.find(r=>r.status==='Modifiable');assert(modifiable);
+  const unreleasedFiles=area.requestFiles(modifiable.id);assert(!fs.existsSync(unreleasedFiles.data));assert(!fs.existsSync(unreleasedFiles.cofile));
+  await rpc('DEV','ASSIGN',{transportId:modifiable.id,creatorId:'engineer',requesterId:'requestor'});await rpc('DEV','RELEASE',{transportId:modifiable.id});
+  assert(fs.existsSync(unreleasedFiles.data));assert(fs.existsSync(unreleasedFiles.cofile));assert.equal(area.loadRequest(modifiable.id).status,'Released');
+  await rpc('DEV','ASSIGN',{transportId:catalog[0].id,creatorId:'engineer',requesterId:'requestor'});
+  await assert.rejects(rpc('DEV','ASSIGN',{transportId:catalog[1].id,creatorId:'imaginary',requesterId:'requestor'}),/named user/);
+  await until(async()=>(await rpc('DEV','QUEUE',{target:'QAS/200'})).queue.find(r=>r.id===catalog[0].id&&r.creatorId==='engineer'));
+  const originalData=fs.readFileSync(files.data);fs.renameSync(files.data,files.data+'.missing');
+  await assert.rejects(rpc('DEV','IMPORT',{target:'QAS/200',transportId:catalog[0].id,operationId:randomUUID()}),/missing a cofile or data file/);
+  fs.renameSync(files.data+'.missing',files.data);fs.writeFileSync(files.data,'{}');
+  await assert.rejects(rpc('DEV','IMPORT',{target:'QAS/200',transportId:catalog[0].id,operationId:randomUUID()}),/integrity check/);fs.writeFileSync(files.data,originalData);
+  fs.renameSync(files.cofile,files.cofile+'.missing');
+  await assert.rejects(rpc('DEV','IMPORT',{target:'QAS/200',transportId:catalog[0].id,operationId:randomUUID()}),/missing a cofile or data file/);fs.renameSync(files.cofile+'.missing',files.cofile);
+  const originalProfile=fs.readFileSync(profile,'utf8');fs.writeFileSync(profile,originalProfile.replace('SIM_IMPORT_DELAY_MS=2200','SIM_IMPORT_DELAY_MS=invalid'));
+  await assert.rejects(rpc('DEV','IMPORT',{target:'QAS/200',transportId:catalog[0].id,operationId:randomUUID()}),/profile has invalid/);
+  fs.writeFileSync(profile,originalProfile.replace('SIM_IMPORT_DELAY_MS=2200','SIM_IMPORT_DELAY_MS=350'));
+  const operationId=randomUUID();const first=await rpc('DEV','IMPORT',{target:'QAS/200',transportId:catalog[0].id,operationId});assert.equal(first.job.status,'Running');assert.equal(first.job.importDelayMs,350);
+  fs.writeFileSync(profile,originalProfile);
+  const duplicate=await rpc('DEV','IMPORT',{target:'QAS/200',transportId:catalog[0].id,operationId});assert.equal(duplicate.job.jobId,first.job.jobId);
+  const completed=await until(async()=>{const {job}=await rpc('DEV','STATUS',{target:'QAS/200',operationId});return job.status==='Completed'&&job;});assert.equal(completed.code,0);assert(completed.steps.length>=3);
+  const cofile=JSON.parse(fs.readFileSync(files.cofile));assert(cofile.imports.some(row=>row.sid==='QAS'&&row.status==='Completed'&&row.code===0));
+  assert(fs.readFileSync(path.join(shared,'log',catalog[0].id+'.QAS.'+operationId+'.log'),'utf8').includes('Import completed successfully'));
+  assert(!area.readBuffer('QAS').some(r=>r.id===catalog[0].id));
+  await until(async()=>(await rpc('DEV','QUEUE',{target:'PRD/300'})).queue.some(r=>r.id===catalog[0].id));await sleep(1300);
+  assert(!(await rpc('DEV','QUEUE',{target:'QAS/200'})).queue.some(r=>r.id===catalog[0].id));
+  const prodOperation=randomUUID();await rpc('DEV','IMPORT',{target:'PRD/300',transportId:catalog[0].id,operationId:prodOperation});
+  const prod=await until(async()=>{const {job}=await rpc('DEV','STATUS',{target:'PRD/300',operationId:prodOperation});return job.status==='Completed'&&job;});assert.equal(prod.code,0);
+  const installedQa=await rpc('QAS','OBJECTS'),installedPrd=await rpc('PRD','OBJECTS');
+  for(const repository of [installedQa,installedPrd])assert(repository.objects.some(o=>o.transportId===catalog[0].id&&o.simulatedPayload?.simulationOnly));
+  const sharedLog=await rpc('DEV','LOG',{target:'PRD/300',operationId:prodOperation});assert(sharedLog.log.path.startsWith(shared));assert(sharedLog.log.text.includes('Applied'));
+  const forceLandscape=(await rpc('DEV','LANDSCAPE')).landscape;
+  const forceRoute={id:'return-prd-dev',from:'PRD/300',to:'DEV/100',forceOnly:true,isProduction:false,approvers:['Transport Approver']};
+  await rpc('DEV','SET_LANDSCAPE',{landscape:{systems:forceLandscape.systems,routes:[...forceLandscape.routes,forceRoute]}});
+  await assert.rejects(rpc('DEV','ADD_QUEUE',{target:'DEV/100',transportId:catalog[0].id,from:'PRD/300'}),/No configured transport route/);
+  await assert.rejects(rpc('DEV','ADD_QUEUE',{target:'DEV/100',transportId:catalog[0].id,from:'PRD/300',force:true}),/actor and a reason/);
+  await rpc('DEV','ADD_QUEUE',{target:'DEV/100',transportId:catalog[0].id,from:'PRD/300',force:true,actorId:'engineer',reason:'Restore the tested original to development'});
+  const returnOperation=randomUUID();await assert.rejects(rpc('DEV','IMPORT',{target:'DEV/100',transportId:catalog[0].id,operationId:returnOperation}),/explicitly approved forced import/);
+  await rpc('DEV','IMPORT',{target:'DEV/100',transportId:catalog[0].id,operationId:returnOperation,force:true,actorId:'engineer',reason:'Approved return to development'});
+  const returned=await until(async()=>{const {job}=await rpc('DEV','STATUS',{target:'DEV/100',operationId:returnOperation});return job.status==='Completed'&&job;});assert.equal(returned.code,0);assert.equal(returned.actorId,'engineer');assert(returned.reason.includes('return to development'));
+  await rpc('DEV','SET_LANDSCAPE',{landscape:{systems:forceLandscape.systems,routes:forceLandscape.routes}});
+  const sharedHistory=JSON.parse(fs.readFileSync(files.cofile)).imports;assert(sharedHistory.some(row=>row.sid==='QAS'&&row.status==='Completed'));assert(sharedHistory.some(row=>row.sid==='PRD'&&row.status==='Completed'));
+  assert(!area.readBuffer('PRD').some(r=>r.id===catalog[0].id));assert(fs.existsSync(path.join(shared,'log',catalog[0].id+'.PRD.'+prodOperation+'.log')));
+
+  for(const [index,expectedCode] of [[1,4],[2,8]]){
+    const request=catalog[index];await until(async()=>area.readBuffer('QAS').some(r=>r.id===request.id));
+    const operationId=randomUUID();await rpc('DEV','IMPORT',{target:'QAS/200',transportId:request.id,operationId});
+    const finished=await until(async()=>{const {job}=await rpc('DEV','STATUS',{target:'QAS/200',operationId});return job.status==='Completed'&&job;});assert.equal(finished.code,expectedCode);
+    assert.equal(area.readBuffer('QAS').some(r=>r.id===request.id),expectedCode===8);
+    const objects=(await rpc('QAS','OBJECTS')).objects;assert.equal(objects.some(o=>o.transportId===request.id),expectedCode<8);
+    await sleep(1200);assert.equal(area.readBuffer('PRD').some(r=>r.id===request.id),expectedCode<8);
+  }
+  await stop('qas');assert(!(await status('QAS')).running);assert((await status('DEV')).running);assert((await status('PRD')).running);
+  await assert.rejects(rpc('DEV','QUEUE',{target:'QAS/200'}));await start('QAS');
+  assert.equal((await rpc('DEV','STATUS',{target:'QAS/200',operationId})).job.jobId,first.job.jobId);
+  const landscape=(await rpc('DEV','LANDSCAPE')).landscape;
+  await rpc('DEV','SET_LANDSCAPE',{landscape:{systems:landscape.systems,routes:landscape.routes.filter(r=>r.id!=='dev-qa')}});
+  assert(!fs.readFileSync(profile,'utf8').includes('ROUTE=dev-qa'));
+  await assert.rejects(rpc('QAS','ADD_QUEUE',{request:area.loadRequest(catalog[0].id),from:'DEV/100'}),/No configured transport route/);
+  await assert.rejects(rpc('DEV','SET_LANDSCAPE',{landscape:{systems:landscape.systems,routes:[...landscape.routes,{id:'loop',from:'PRD/300',to:'DEV/100',approvers:['Transport Approver']}]}}),/cycle/);
+  await stop('DEV');await start('DEV');assert(!(await rpc('DEV','LANDSCAPE')).landscape.routes.some(r=>r.id==='dev-qa'));
+  await rpc('DEV','SET_LANDSCAPE',{landscape:{systems:landscape.systems,routes:landscape.routes}});
+const newer=(await rpc('DEV','CATALOG')).requests;assert(newer.length>catalog.length);assert(newer.some(r=>r.id===catalog[0].id));
+  assert(newer.slice(catalog.length).every(r=>['engineer','requestor'].includes(r.creatorId)));
+  assert.equal(new Set(newer.flatMap(r=>[r.id,...r.tasks.map(t=>t.id)])).size,newer.flatMap(r=>[r.id,...r.tasks.map(t=>t.id)]).length);
+  console.log('PASS shared transport directory, cofiles/data integrity, live route configuration and buffers/logs, standalone DEV/QAS/PRD lifecycle, realistic generation, named-user assignments, target outage, persistent asynchronous imports, deduplication and promotion.');
+ }finally{for(const sid of ['DEV','QAS','PRD'])try{await stop(sid)}catch{}fs.rmSync(root,{recursive:true,force:true});}
+})().catch(e=>{console.error(e.stack);process.exitCode=1});

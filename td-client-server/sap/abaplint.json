@@ -1,0 +1,5 @@
+{
+  "global": { "files": "/src/**/*.*", "skipIncludesWithoutMain": false },
+  "syntax": { "version": "v702", "errorNamespace": "^(Z|Y)", "globalConstants": [] },
+  "rules": { "parser_error": true, "check_syntax": false, "unknown_types": false }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "transport-desk-server",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.cjs"
+  },
+  "optionalDependencies": {
+    "nodemailer": "10.6.1",
+    "openid-client": "^6.8.1"
+  },
+  "dependencies": {
+    "google-auth-library": "11.3.4",
+    "imapflow": "2.12.2",
+    "mailparser": "3.15.0"
+  },
+  "version": "0.3.0"
+}
