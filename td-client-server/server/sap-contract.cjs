@@ -1,5 +1,5 @@
 'use strict';
-const operations=new Set(['PING','CAPABILITIES','DETAIL','LANDSCAPE','CATALOG','QUEUE','IMPORT','STATUS','LOG','RELEASE','ADD_QUEUE']);
+const operations=new Set(['PING','CAPABILITIES','DETAIL','DISCOVER','LANDSCAPE','CATALOG','QUEUE','IMPORT','STATUS','LOG','RELEASE','ADD_QUEUE']);
 const target=/^[A-Z][A-Z0-9]{2}\/\d{3}$/;
 const request=/^[A-Z][A-Z0-9]{2}K[A-Z0-9]{6}$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -34,6 +34,11 @@ function decode(envelope,call,configuration){
   return {...envelope,tmsValidated:false};
  }
  if(envelope.operation!==call.operation)throw bad('SAP_INVALID_RESPONSE','RFC operation mismatch.');
+ if(call.operation==='DISCOVER'){
+  const inv=envelope.routeInventory;
+  if(!Array.isArray(envelope.systems)||envelope.systems.some(s=>!/^([A-Z][A-Z0-9]{2})$/.test(s))||!inv||!/^\d{4}$/.test(inv.version)||!Array.isArray(inv.consolidation)||!Array.isArray(inv.delivery))throw bad('SAP_INVALID_RESPONSE','Invalid SAP route inventory.');
+  return {systems:envelope.systems,routeInventory:inv};
+ }
  if(call.operation==='CATALOG'){
   if(!Array.isArray(envelope.requests)||envelope.requests.some(r=>!request.test(r.id)))throw bad('SAP_INVALID_RESPONSE','Invalid transport catalog.');
   return {requests:envelope.requests};
