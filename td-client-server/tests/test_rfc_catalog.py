@@ -2,7 +2,7 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"server"))
-from rfc_catalog import catalog, detail, read
+from rfc_catalog import catalog, detail, read, release
 
 class Fixture:
     def call(self,name,**params):
@@ -41,4 +41,8 @@ class Test(unittest.TestCase):
             def call(self,*a,**kw):
                 r=super().call(*a,**kw);r["FIELDS"][0]["OFFSET"]=-1;return r
         with self.assertRaises(ValueError):catalog(Bad())
+    def test_release_existing_is_idempotent(self):
+        self.assertEqual(release(Fixture(),"DEVK900101","DEV")["status"],"Released")
+    def test_release_wrong_sid(self):
+        with self.assertRaises(ValueError):release(Fixture(),"DEVK900101","QAS")
 if __name__=="__main__":unittest.main()
