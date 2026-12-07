@@ -1,5 +1,5 @@
-TRANSPORT DESK 0.4.0 - ENGINEERING / LAB ACCEPTANCE
-Read TD-Installation-Guide-0.4.0.pdf for all numbered setup steps.
+TRANSPORT DESK 0.4.1 - ENGINEERING / LAB ACCEPTANCE
+Read TD-Installation-Guide-0.4.1.pdf for all numbered setup steps.
 Server, client, independent RFC simulator and owner tool are distributed separately.
 The server uses the same standard RFC calls against configured destinations.
 Never use production credentials with the lab simulator.
