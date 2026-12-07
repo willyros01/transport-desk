@@ -27,5 +27,19 @@ const fixture='11111111-1111-1111-1111-111111111111';
  actual='person@outlook.com';await quick.begin('owner',{address:actual,clientId:fixture});t+=6000;
  assert.deepEqual(await quick.finish('owner',x=>c.save(x,true)),{connected:true});assert.equal(c.connection().graph.delegated,true);assert(!JSON.stringify(c.publicSettings()).includes('fixture-refresh'));assert.equal(createMailConfig().connection().graph.refreshToken,'fixture-refresh');
  Date.now=oldDate;
+ const raw=Buffer.from('From: manager@company.test\r\nTo: person@outlook.com\r\nSubject: TD-REPLY APPROVE '+ 'a'.repeat(64)+'.'+'b'.repeat(64)+'\r\n\r\nReason: lab');
+ let sent=false,read=false,seen=[];
+ global.fetch=async(url,opts)=>{
+ url=String(url);
+ if(url.endsWith('/token')){assert.equal(opts.body.get('grant_type'),'refresh_token');assert.equal(opts.body.get('refresh_token'),'fixture-refresh');return json({access_token:'delegated-token',refresh_token:'rotated-refresh',expires_in:3600});}
+ assert.equal(opts.headers.Authorization,'Bearer delegated-token');assert(url.includes('/v1.0/me/'));
+ if(url.endsWith('/sendMail')){sent=true;return new Response(null,{status:202});}
+ if(url.endsWith('/$value')){read=true;return new Response(raw);}
+ return json({value:[{id:'m1',subject:'TD-REPLY APPROVE '+ 'a'.repeat(64)+'.'+'b'.repeat(64)}],'@odata.deltaLink':'https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?done=1'});
+ };
+ const graph=require('../server/graph-mail.cjs').createGraphMail(c.connection().graph,async r=>seen.push(r));
+ await graph.sendMail({to:'manager@company.test',replyTo:'person@outlook.com',subject:'Lab',html:'Review'});await graph.poll();
+ assert(sent&&read);assert.equal(seen.length,1);assert.equal(createMailConfig().connection().graph.refreshToken,'rotated-refresh');assert(!JSON.stringify(c.publicSettings()).includes('rotated-refresh'));
+
  console.log('PASS Gmail and iCloud quick presets, encrypted persistence, Microsoft device-flow fixture, account mismatch rejection, token secrecy.');
  }finally{fs.rmSync(root,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1;});
