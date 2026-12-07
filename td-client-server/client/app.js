@@ -354,7 +354,7 @@ function paintWizard(setup, show) {
   const step=setup.wizardStep;
   $('#wizard-title').textContent='Configuration wizard — Step '+(step+1)+' of 7: '+wizardLabels[step];
   $('#wizard-instructions').textContent=wizardInstructions[step];
-  $('#wizard-mode').textContent='Connection protocol: SAP RFC / JCo';
+  $('#wizard-mode').textContent='Connection protocol: Direct SAP RFC';
   $('#wizard-back').disabled=step===0||setup.startupRunning;
   $('#wizard-next').hidden=step===6;
   $('#wizard-next').disabled=setup.startupRunning || (!show && (!$('#admin-view').hidden || !$('#email-view').hidden));
@@ -380,7 +380,7 @@ async function refreshSetup(show = false) {
     const access = await api('/api/admin');
     const sap = await api('/api/admin/sap-setup');
     const sapFields = $('#sap-setup-form').elements;
-    for (const key of ['sid','host','sysnr','client','user','jar','nativeDir','sncPartner','sncName','sncLib','connectionType','gatewayService','programId']) sapFields[key].value = sap[key] || (key==='connectionType'?'application':'');
+    for (const key of ['sid','host','sysnr','client','user','port','sncPartner','sncName','sncLib','connectionType']) sapFields[key].value = sap[key] || (key==='connectionType'?'application':'');
     sapFields.snc.checked = Boolean(sap.snc); sapFields.password.value = '';
     const ssoFields = $('#sso-setup-form').elements;
     for (const key of ['type', 'issuer', 'tenant', 'clientId', 'directoryClientId', 'prdAcr']) ssoFields[key].value = access.ssoSetup[key] || (key === 'type' ? 'none' : '');
@@ -565,7 +565,15 @@ $('#setup-settings-form').addEventListener('submit', async event => {
 for (const [id, endpoint] of [['#setup-discover', '/api/setup/discover'], ['#setup-mail-test', '/api/setup/mail-test'], ['#setup-mail-check', '/api/admin/check-inbox'], ['#setup-validate', '/api/setup/validate'], ['#setup-complete', '/api/setup/complete']]) {
   $(id).addEventListener('click', async event => {
     const button = event.currentTarget; button.disabled = true;
-    try { const result=await api(endpoint, {}); await refreshSetup(true); if (endpoint.endsWith('/complete')) await refresh(); }
+    try { const result=await api(endpoint, {}); await refreshSetup(true);
+      if(result.discovery){
+        const d=result.discovery, inv=d.routeInventory;
+        const el=$('#discovery-results');
+        el.replaceChildren(node('h3','Discovered SAP systems'),node('p',d.systems.join(', ')),node('h3','Active route configuration '+inv.version));
+        for(const r of inv.consolidation)el.append(node('p',r.INTSYS+' → '+r.CONSYS+' · '+r.TRANSLAYER));
+        for(const r of inv.delivery)el.append(node('p',r.FROMSYSTEM+(r.FROMCLIENT?'/'+r.FROMCLIENT:'')+' → '+r.TOSYSTEM));
+        el.append(node('p','Client mapping and import interfaces still require validation before use.'));
+      } if (endpoint.endsWith('/complete')) await refresh(); }
     catch (failure) { notice(failure.message, true); }
     finally { if (id !== '#setup-complete') button.disabled = false; }
   });
@@ -585,7 +593,7 @@ let transportCatalog;
 async function showSimulatorTransports() {
   transportCatalog = await api('/api/admin/transports');
   $('#transports-heading').textContent='SAP transport management';
-  $('#transports-description').textContent='SAP transport metadata is read through the configured RFC gateway. SAP controls object ownership, release and export.';
+  $('#transports-description').textContent='SAP transport metadata is read through the configured RFC connection. SAP controls object ownership, release and export.';
   $('#add-queue-form').elements.routeId.replaceChildren(...(transportCatalog.routes||[]).map(route=>new Option(route.from+' → '+route.to+(route.forceOnly?' · Force only':''),route.id)));
   const form = $('#transport-assignment-form').elements;
   const selected = form.transportId.value;
@@ -631,7 +639,7 @@ $('#sso-setup-form').addEventListener('submit', async event => {
 $('#sap-setup-form').addEventListener('submit', async event => {
   event.preventDefault(); const form = event.currentTarget;
   const data = Object.fromEntries(new FormData(form)); data.snc = form.elements.snc.checked;
-  try { await api('/api/admin/sap-setup', data); form.elements.password.value = ''; await refreshSetup(true); notice('SAP connection stored encrypted on the server. Discover the landscape and validate the installed SAP gateway before enabling operations.'); }
+  try { await api('/api/admin/sap-setup', data); form.elements.password.value = ''; await refreshSetup(true); notice('SAP connection stored encrypted on the server. Discover the landscape and validate the standard RFC interfaces before enabling operations.'); }
   catch (failure) { form.elements.password.value = ''; notice(failure.message, true); }
 });
 $('#test-sap-connection').addEventListener('click', async event => {
