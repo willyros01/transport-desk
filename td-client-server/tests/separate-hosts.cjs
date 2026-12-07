@@ -5,8 +5,9 @@ const root=fs.mkdtempSync(path.join(os.tmpdir(),'td-separate-')),source=path.res
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const serverRoot=path.join(root,'server'),clientRoot=path.join(root,'client');
 const common={...process.env,TD_PUBLIC_ORIGIN:'https://localhost:21765',TD_CLIENT_PORT:'21765',TD_SERVER_PORT:'21766',TD_SERVER_URL:'https://127.0.0.1:21766',TD_RFC_MODE:'mock'};
-function setup(runtime,args,extra={}){return execFileSync(process.execPath,[path.join(source,'setup.cjs'),'--host','localhost',...args],{env:{...common,TD_RUNTIME_DIR:runtime,...extra},stdio:'pipe'});}
-function start(runtime,component){const p=spawn(process.execPath,[path.join(source,'run.cjs'),'--runtime',runtime,'--component',component],{env:common,stdio:'pipe'});jobs.push(p);p.stdout.resume();p.stderr.resume();return p;}
+const serverProduct=process.env.TD_TEST_SERVER_ROOT||source,clientProduct=process.env.TD_TEST_CLIENT_ROOT||source;
+function setup(runtime,args,extra={}){return execFileSync(process.execPath,[path.join(runtime===serverRoot?serverProduct:clientProduct,'setup.cjs'),'--host','localhost',...args],{env:{...common,TD_RUNTIME_DIR:runtime,...extra},stdio:'pipe'});}
+function start(runtime,component){const p=spawn(process.execPath,[path.join(component==='server'?serverProduct:clientProduct,'run.cjs'),'--runtime',runtime,'--component',component],{env:common,stdio:'pipe'});jobs.push(p);p.stdout.resume();p.stderr.resume();return p;}
 function get(url,ca){return new Promise((resolve,reject)=>{https.get(url,{ca,timeout:1000},res=>{const parts=[];res.on('data',b=>parts.push(b));res.on('end',()=>resolve({status:res.statusCode,text:Buffer.concat(parts).toString()}));}).on('error',reject).on('timeout',function(){this.destroy();});});}
 async function until(check){for(let n=0;n<100;n++){try{if(await check())return;}catch{}await sleep(100);}throw new Error('Separate component did not become ready.');}
 (async()=>{try{

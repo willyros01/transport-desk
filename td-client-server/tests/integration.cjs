@@ -77,7 +77,18 @@ function client(ca) {
   await admin('/auth/bootstrap',{setupKey:bootstrap,id:'operator',name:'Installation Owner',email:'owner@company.test',password:'A long secret phrase 42!',confirmPassword:'A long secret phrase 42!'},201);
   await anonymous('/auth/bootstrap',{setupKey:bootstrap},409);
   console.log('PASS activation signature, one-time redemption, owner issuance ledger and first-admin creation');
+  const step=async(n,extra={})=>admin('/api/setup/wizard',{step:n,...extra});
+  await admin('/api/setup/wizard',{step:5},409);
+  await admin('/api/setup/complete',{},409);
+  await step(0,{mode:'simulation'});
   if(pseudo)await admin('/api/setup/start-hosts',{});
+  if(sapPath){
+    await admin('/api/admin/sap-setup',{sid:'DEV',host:'localhost',sysnr:'00',client:'100',user:'Z_TD_RFC',password:'fixture only',jar:classes,nativeDir:classes});
+    await step(1,{back:true});await step(0,{mode:'sap'});
+  }
+  await step(1);
+  await admin('/api/setup/settings',{mode:sapPath?'sap':'simulation',routes:['dev-qa']});
+  await step(2);await step(3,{confirm:true});
   const reviewerRole=pseudo?'Transport Approver':'QA Lead';
   const account=(id,authType,permissions={})=>({id,name:id==='alice'?'Alice Requester':'QA Manager',email:id==='alice'?'requester@company.test':'manager@company.test',authType,admin:false,enabled:true,permissions});
   const alice={...account('alice','local',{'dev-qa':['request']}),password:'A separate requester phrase 42!',confirmPassword:'A separate requester phrase 42!'};
@@ -93,22 +104,31 @@ function client(ca) {
   await requester('/api/requests',{routeId:'dev-qa',transportId:'DEVK900101',reason:'Before setup'},423);
   await admin('/api/run-worker',{},423);await admin('/api/override',{id:'x',token:'x',reason:'x'},423);
   console.log('PASS real local users, password hashing, role protection, missing-SSO rejection and server-side setup gates');
-  await admin('/api/setup/settings',{mode:'simulation',routes:['dev-qa']});
-  let checks=await admin('/api/setup/validate',{});assert(checks.checks.find(c=>c.id==='people').passed);assert(!checks.checks.find(c=>c.id==='mail').passed);
-  await admin('/api/setup/complete',{},409);
+  await admin('/api/setup/validate',{},409);
   await require('./ui-smoke.cjs')(ca);
   if(process.env.TD_TEST_BROWSER==='1')await require('./browser-smoke.cjs')({runtime,pseudo});
+  await step(4);
+  if(process.env.TD_TEST_BROWSER==='1')await require('./browser-smoke.cjs')({runtime,pseudo,onlyStep:6});
+  await admin('/api/setup/wizard',{step:5},409);
+  let checks;
   await until(()=>output.includes('Starting GreenMail') || output.includes('GreenMailStandaloneRunner'),'mail startup');
   await admin('/api/admin/mail-setup',{provider:'custom',smtpHost:'localhost',smtpPort:19465,smtpSecure:true,smtpFrom:'td@company.test',smtpUser:'td',smtpPassword:'mail-password',imapHost:'localhost',imapPort:19993,imapUser:'td',imapPassword:'mail-password',imapAddress:'td@company.test',imapMailbox:'INBOX'});
   await admin('/api/setup/mail-test',{});
   await until(async()=>{await admin('/api/admin/check-inbox',{});return (await admin('/api/setup')).mailVerification.verified},'signed SMTP/IMAP round trip');
-  if(sapPath){
-    await admin('/api/admin/sap-setup',{sid:'DEV',host:'localhost',sysnr:'00',client:'100',user:'Z_TD_RFC',password:'fixture only',jar:classes,nativeDir:classes});
-    await admin('/api/setup/settings',{mode:'sap',routes:['dev-qa']});await admin('/api/setup/discover',{});
-  }
+  await step(5);
+  if(process.env.TD_TEST_BROWSER==='1')await require('./browser-smoke.cjs')({runtime,pseudo,onlyStep:7});
   checks=await admin('/api/setup/validate',{});assert(checks.checks.every(c=>c.passed),JSON.stringify(checks.checks));assert(checks.validationCurrent);
   await admin('/api/setup/complete',{});assert((await admin('/api/setup')).operational);
   console.log('PASS live TLS SMTP/IMAP setup verification and commissioning');
+  const serverProcess=JSON.parse(fs.readFileSync(path.join(runtime,'processes/server.json')));
+  process.kill(serverProcess.pid,'SIGTERM');
+  await until(async()=>{try{await admin('/api/health');return false;}catch{return true;}},'server stopped');
+  child(process.execPath,[path.join(product,'run.cjs'),'--component','server'],{env:{...env,NODE_EXTRA_CA_CERTS:path.join(runtime,'tls/root.crt')}});
+  await until(async()=>{const health=await admin('/api/health');return health.operational;},'startup checks passed');
+  await admin('/auth/local',{user:'operator',password:'A long secret phrase 42!'});
+  await requester('/auth/local',{user:'alice',password:alice.password});
+  assert((await admin('/api/setup')).startupPassed);
+  console.log('PASS restart automatically validates backend and fresh email round trip before operational status');
   let transportId='DEVK900101';
   if(pseudo){
     const available=await admin('/api/admin/transports');transportId=available.catalog[0].id;
@@ -146,9 +166,8 @@ function client(ca) {
   await until(async()=>(await admin('/api/admin')).messages.filter(m=>m.role==='Requester notification'&&m.status==='Sent').length>=3,'requester received, approved and result notifications');
   if(process.env.TD_TEST_WORKFLOW==='1')await require('./workflow.cjs')({admin,requester,client,ca,root,runtime,source,sapPath,until,transportId});
   if(process.env.TD_TEST_SSO==='1')await require('./sso.cjs')({admin,ca,runtime});
-  if(sapPath)await admin('/api/admin/sap-setup',{sid:'DEV',host:'localhost',sysnr:'00',client:'100',user:'Z_TD_RFC',jar:path.join(root,'missing-sdk.jar'),nativeDir:classes});
-  await admin('/api/setup/settings',{mode:'sap',routes:['dev-qa']});checks=await admin('/api/setup/validate',{});
-  assert(!checks.checks.find(c=>c.id==='adapter').passed);await admin('/api/setup/complete',{},409);await requester('/api/dev',undefined,423);
+  await step(6,{back:true});await requester('/api/dev',undefined,423);
+  await admin('/api/setup/complete',{},409);
   console.log('PASS email-only approval, scheduler/TCP execution, import deduplication and fail-closed real-SAP mode');
   if(sapPath)console.log('PASS complete SAP-adapter application path through Java/JCo API fixture to live simulated DEV/QAS/PRD. This is a contract test, not SAP RFC wire validation.');
   console.log('ALL INTEGRATION CHECKS PASSED. No corporate SAP or real mailbox was contacted.');

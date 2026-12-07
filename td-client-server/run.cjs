@@ -11,7 +11,8 @@ const requestedComponent = componentOption >= 0 ? process.argv[componentOption +
 const root = path.resolve((runtimeOption >= 0 ? process.argv[runtimeOption + 1] : '') || process.env.TD_RUNTIME_DIR || path.join(os.homedir(),
   process.platform === 'darwin' ? 'Library/Application Support/TransportDesk-CS' : '.transportdesk-cs'));
 const configuration = JSON.parse(fs.readFileSync(path.join(root, 'runtime.json')));
-const component=requestedComponent||configuration.component||'both';
+const fixedComponent=fs.existsSync(path.join(__dirname,'COMPONENT'))?fs.readFileSync(path.join(__dirname,'COMPONENT'),'utf8').trim():null;
+const component=fixedComponent||requestedComponent||configuration.component||'both';
 if (!['server','client','both'].includes(component))throw new Error('Choose server, client or both.');
 const logFile = path.join(root, component === 'both' ? 'launcher.log' : component + '.log');
 const logDescriptor = fs.openSync(logFile, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | (fs.constants.O_NOFOLLOW || 0), 0o600);

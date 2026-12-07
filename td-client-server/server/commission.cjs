@@ -8,7 +8,7 @@ const access = require('./access.cjs');
 const vault = require('./vault.cjs');
 const file = path.join(storeRoot, 'commissioning.json');
 
-function createCommission({mail, auth, publicOrigin, cert, backend}) {
+function createCommission({mail, auth, publicOrigin, serverOrigin, cert, backend}) {
   const load = () => fs.existsSync(file) ? read(file) : {schema: 1, settings: {}, checks: [], commissioned: null};
   function fingerprint() {
     const state = load();
@@ -20,9 +20,11 @@ function createCommission({mail, auth, publicOrigin, cert, backend}) {
       vault: vault.open(), cert: String(cert), origin: publicOrigin, backend: backend.mode,
       issuer: process.env.TD_OIDC_ISSUER || '', client: process.env.TD_OIDC_CLIENT_ID || ''})).digest('hex');
   }
+  let startupPassed = false, startupRunning = false;
+  const steps = ["mode","connection","routes","sso","people","mail","validation"];
   function operational() {
     const state = load();
-    return Boolean(require('./licensing.cjs').status().activated && state.commissioned && state.commissioned.fingerprint === fingerprint() &&
+    return Boolean(startupPassed && require('./licensing.cjs').status().activated && state.commissioned && state.commissioned.fingerprint === fingerprint() &&
       ((state.settings.mode === 'simulation' && ['mock', 'pseudo'].includes(backend.mode)) || (state.settings.mode === 'sap' && backend.mode === 'sap')));
   }
   function assertOperational() {
@@ -33,6 +35,7 @@ function createCommission({mail, auth, publicOrigin, cert, backend}) {
     if (!['simulation', 'sap'].includes(input.mode) || !Array.isArray(input.routes) || !input.routes.length ||
         input.routes.some(id => !landscape.routes.some(route => route.id === id))) throw error(400, 'Choose an operating mode and at least one valid route.');
     const state = load();
+    if (state.settings.mode !== input.mode || state.wizardStep !== 2) throw error(409, "Complete mode and connection steps first.");
     const approvalRequired = {};
     for (const route of landscape.routes) {
       const required = input.approvalRequired?.[route.id] ?? true;
@@ -45,15 +48,16 @@ function createCommission({mail, auth, publicOrigin, cert, backend}) {
   }
   function status() {
     const state = load();
-    return {...state, operational: operational(), needsSetup: !operational(),
+    return {...state, wizardStep: state.wizardStep ?? 0, steps, startupRunning, startupPassed, operational: operational(), needsSetup: !operational(),
       validationCurrent: state.validatedFingerprint === fingerprint(),
       backend: {mode: backend.mode, protocol: backend.mode === 'pseudo' ? 'td-pseudo-sap-tls-json' : backend.mode === 'mock' ? 'tcp-json-simulation' : 'sap-rfc'},
       ssoConfigured: auth.hasSso, mailVerification: mail.verification(),
       supportedModes: [{id: 'simulation', label: 'Simulated SAP operations (TCP/JSON; not SAP RFC)'},
         {id: 'sap', label: 'SAP RFC through the installed Transport Desk gateway'}]};
   }
-  async function validate(actor) {
+  async function validate(actor, internal = false) {
     if (!actor?.admin) throw error(403, 'Administrator access required.');
+    if (!internal && load().wizardStep !== 6) throw error(409, "Finish the preceding wizard steps first.");
     const checks = [];
     const check = (id, label, passed, detail) => checks.push({id, label, passed: Boolean(passed), detail});
     const state = load();
@@ -65,10 +69,10 @@ function createCommission({mail, auth, publicOrigin, cert, backend}) {
     try { fs.writeFileSync(probe, 'ok', {flag: 'wx', mode: 0o600}); fs.unlinkSync(probe); writable = process.platform === 'win32' || (fs.statSync(storeRoot).mode & 0o077) === 0; } catch {}
     check('storage', 'Private server storage', writable, 'The worker must write to a private data directory; no shared database is needed.');
     let tlsOk = false;
-    try { const certificate = new X509Certificate(cert); const host = new URL(publicOrigin).hostname;
+    try { const certificate = new X509Certificate(cert); const host = new URL(serverOrigin || publicOrigin).hostname;
       tlsOk = Date.parse(certificate.validFrom) <= Date.now() && Date.parse(certificate.validTo) > Date.now() &&
         Boolean(require('node:net').isIP(host) ? certificate.checkIP(host) : certificate.checkHost(host)); } catch {}
-    check('tls', 'HTTPS certificate matches the client address', tlsOk, 'Certificate validity and host matching are checked. Company/device trust must also be configured.');
+    check('tls', 'HTTPS certificate matches the server address', tlsOk, 'Certificate validity and host matching are checked. Company/device trust must also be configured.');
     check('admin', 'Named administrator exists', !access.bootstrapRequired(), 'No demonstration identities are created.');
     const enabled = access.accounts().filter(u => u.enabled);
     const routes = landscape.routes.filter(r => state.settings.routes?.includes(r.id));
@@ -105,13 +109,56 @@ function createCommission({mail, auth, publicOrigin, cert, backend}) {
     state.checks = checks; state.validatedAt = new Date().toISOString(); state.validatedFingerprint = fingerprint(); state.commissioned = null;
     write(file, state); return status();
   }
-  function complete(actor) {
+  function complete(actor, internal = false) {
     if (!actor?.admin) throw error(403, 'Administrator access required.');
     const state = load();
+    if (!internal && state.wizardStep !== 6) throw error(409, "Finish the wizard first.");
     if (state.checks.length !== 10 || state.checks.some(check => !check.passed) || state.validatedFingerprint !== fingerprint()) throw error(409, 'Run validation and resolve every failed check before enabling operations.');
-    state.commissioned = {by: actor.id, at: new Date().toISOString(), fingerprint: fingerprint()}; write(file, state); return status();
+    state.commissioned = {by: actor.id, at: new Date().toISOString(), fingerprint: fingerprint()}; state.wizardStep = 6; write(file, state); startupPassed = true; return status();
   }
-  return {status, save, validate, complete, operational, assertOperational,
+  async function advance(input, actor) {
+    if (!actor?.admin) throw error(403, 'Administrator access required.');
+    if (startupRunning) throw error(409, 'Startup checks are running.');
+    const state = load(), step = state.wizardStep ?? 0;
+    if (input.step !== step) throw error(409, 'Reload the current wizard step.');
+    if (input.back === true) {
+      state.wizardStep = Math.max(0, step - 1);
+    } else {
+      if (step === 0) {
+        if (!['simulation','sap'].includes(input.mode)) throw error(400, 'Select Simulation or Real SAP.');
+        if (state.settings.mode !== input.mode) state.settings = {mode:input.mode, routes:[]};
+      } else if (step === 1) {
+        await backend.call({operation:'PING'});
+      } else if (step === 2) {
+        if (!state.settings.routes?.length) throw error(409,'Save at least one enabled transport route.');
+      } else if (step === 3) {
+        if (input.confirm !== true) throw error(400,'Confirm the sign-in configuration.');
+      } else if (step === 4 || step === 5) {
+        const result = await validate(actor, true);
+        const ids = step === 4 ? ['admin','people','policy'] : ['mail'];
+        const failures = result.checks.filter(c => ids.includes(c.id) && !c.passed);
+        if (failures.length) throw error(409, failures.map(c=>c.detail).join(' '));
+      } else throw error(409,'Run final validation and complete setup.');
+      state.wizardStep = step + 1;
+    }
+    state.commissioned = null; state.checks = []; state.validatedFingerprint = null;
+    write(file,state); startupPassed = false; return status();
+  }
+  async function startup() {
+    const prior = load().commissioned;
+    if (!prior || prior.fingerprint !== fingerprint()) return status();
+    startupRunning = true; startupPassed = false;
+    try {
+      const actor = {admin:true,id:prior.by};
+      await mail.verifyRoundTrip(actor);
+      for(let i=0;i<12&&!mail.verification().verified;i++){await new Promise(r=>setTimeout(r,1000));await mail.checkInbox();}
+      const result = await validate(actor,true);
+      if (result.checks.every(c=>c.passed)) complete(actor,true);
+    } catch (e) { console.error('Startup validation failed:', e.message); }
+    finally { startupRunning = false; }
+    return status();
+  }
+  return {status, save, validate, complete, advance, startup, operational, assertOperational,
     routeEnabled: id => load().settings.routes?.includes(id) === true};
 }
 module.exports = {createCommission};

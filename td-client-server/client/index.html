@@ -10,7 +10,7 @@
 <body>
   <main>
     <header>
-      <p>Transport Desk Client · 0.3.0</p>
+      <p>Transport Desk Client · 0.3.1</p>
       <h1>Transport management</h1>
       <p>Worker entry point <strong id="entry-system">Not yet discovered</strong></p>
       <p id="scheduler-status" role="status"></p>
@@ -70,19 +70,19 @@
       </form>
     </section>
     <p id="setup-lock-status" role="status"></p>
+    <section id="wizard-header" class="card" hidden><h2 id="wizard-title"></h2><p id="wizard-instructions"></p><p id="wizard-mode"></p><div class="actions"><button id="wizard-back" class="secondary">Back</button><button id="wizard-next">Next step</button><button id="wizard-return" class="secondary" hidden>Return to wizard</button></div></section>
     <section id="setup-view" class="card" hidden>
       <h2>Complete setup before operations</h2>
       <p>The server blocks requests, approvals, imports and automatic processing until every required check passes. Configuration changes lock operations again.</p>
       <form id="setup-settings-form">
-        <h3>1. Choose the SAP back end and routes</h3>
-        <p>For the pseudo-SAP host, start the required instances, then discover their landscape before assigning route permissions.</p>
+<div data-wizard-step="0">        <label>Operating mode<select name="mode" required><option value="">Choose an operating mode</option><option value="simulation">Simulated SAP operations (TCP/JSON; not SAP RFC)</option><option value="sap">SAP RFC through the installed TD gateway</option></select></label>
+</div><div data-wizard-step="1">        <p>For the pseudo-SAP host, start the required instances, then discover their landscape before assigning route permissions.</p>
         <button id="setup-start-hosts" type="button" class="secondary">Start DEV, QAS and PRD test hosts</button>
         <button id="setup-discover" type="button" class="secondary">Discover transport landscape</button>
-        <label>Operating mode<select name="mode" required><option value="">Choose an operating mode</option><option value="simulation">Simulated SAP operations (TCP/JSON; not SAP RFC)</option><option value="sap">SAP RFC through the installed TD gateway</option></select></label>
-        <fieldset><legend>Enable routes</legend><div id="setup-route-options"></div></fieldset>
-        <button>Save setup choices</button>
+</div><div data-wizard-step="2">        <fieldset><legend>Enable routes</legend><div id="setup-route-options"></div></fieldset>
+        <button>Save setup choices</button></div>
       </form>
-      <form id="simulator-landscape-form" hidden>
+      <div data-wizard-step="1"><form id="simulator-landscape-form" hidden>
         <h3>Shared simulated SAP landscape</h3>
         <p id="simulator-transport-directory"></p>
         <p>Changes update the shared domain configuration and transport profile used by DEV, QAS and PRD. Existing transports and import history are retained.</p>
@@ -109,7 +109,7 @@
         <button id="test-sap-connection" type="button" class="secondary">Test genuine SAP RFC connection</button>
         <p id="sap-connection-status" role="status"></p>
       </form>
-      <h3 class="sub-heading">2. Create named users and assign permissions</h3>
+</div><div data-wizard-step="3"><h3>Company sign-in</h3>
       <p>Choose Local login for testing without SSO, Company SSO when configured, or Email-only approver for managers who do not sign in.</p>
       <form id="sso-setup-form">
         <fieldset id="sso-setup-fields"><legend>Optional company sign-in</legend>
@@ -128,18 +128,18 @@
           <button>Verify and save company sign-in</button>
         </fieldset>
       </form>
-      <button id="setup-users" type="button" class="secondary">Create users and approvers</button>
-      <h3 class="sub-heading">3. Configure sending and receiving email</h3>
+</div><div data-wizard-step="4"><button id="setup-users" type="button" class="secondary">Create users and approvers</button>
+</div><div data-wizard-step="5"><h3>Configure sending and receiving email</h3>
       <button id="setup-mail" type="button" class="secondary">Configure service mailbox</button>
       <h3 class="sub-heading">4. Prove the mail round trip</h3>
       <p>The worker sends a signed test message to its approval inbox. No approval is granted and no transport is started by this test.</p>
       <button id="setup-mail-test" type="button">Send setup test email</button>
       <button id="setup-mail-check" type="button" class="secondary">Check for test email</button>
       <p id="setup-mail-status" role="status"></p>
-      <h3 class="sub-heading">5. Validate and enable operations</h3>
+</div><div data-wizard-step="6"><h3>Validate and enable operations</h3>
       <button id="setup-validate" type="button">Run setup checks</button>
       <ol id="setup-checks"></ol>
-      <button id="setup-complete" type="button" disabled>Complete setup and enable operations</button>
+      <button id="setup-complete" type="button" disabled>Complete setup and enable operations</button></div>
     </section>
     <section id="transports-view" class="card" hidden>
       <h2 id="transports-heading">Transport management</h2>

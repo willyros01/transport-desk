@@ -6,17 +6,18 @@ async function main(){
  const root=path.resolve(process.env.TD_RUNTIME_DIR||path.join(os.homedir(),process.platform==='darwin'?'Library/Application Support/TransportDesk-CS':'.transportdesk-cs'));
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  const options=process.argv.slice(2),option=name=>{const at=options.indexOf(name);return at>=0?options[at+1]:undefined;};
+ const fixedComponent=fs.existsSync(path.join(__dirname,'COMPONENT'))?fs.readFileSync(path.join(__dirname,'COMPONENT'),'utf8').trim():null;
  const configFile=path.join(root,'runtime.json'),old=fs.existsSync(configFile)?JSON.parse(fs.readFileSync(configFile)):{};
  if(options.includes('--wizard')&&old.networkConfigured&&!options.includes('--reconfigure')&&!option('--host')&&!option('--component')){console.log('Using saved configuration: '+configFile);console.log('Client address: '+old.publicOrigin);return;}
  let input={...old};
  if(options.includes('--wizard')&&process.stdin.isTTY){
   const readline=require('node:readline/promises'),rl=readline.createInterface({input:process.stdin,output:process.stdout});
-  try{console.log('Transport Desk installation — complete these network questions before account/mail/workflow setup.\nRuntime directory: '+root);input={...old,...await collect({ask:prompt=>rl.question(prompt),previous:old})};}finally{rl.close();}
+  try{console.log('Transport Desk installation — complete these network questions before account/mail/workflow setup.\nRuntime directory: '+root);input={...old,...await collect({ask:prompt=>rl.question(prompt),previous:old,fixedComponent})};}finally{rl.close();}
  }
  let hostname=option('--host')||input.hostname;
  if(!hostname){if(process.platform==='darwin'){try{hostname=execFileSync('/usr/sbin/scutil',['--get','LocalHostName'],{encoding:'utf8'}).trim()+'.local';}catch{hostname='localhost';}}else hostname='localhost';}
  if(!/^[a-z0-9][a-z0-9.-]{0,250}$/i.test(hostname))throw new Error('Use a valid internal DNS name or IPv4 address.');
- const component=option('--component')||input.component||'both';if(!['server','client','both'].includes(component))throw new Error('Choose server, client or both.');
+ const component=fixedComponent||option('--component')||input.component||'both';if(!['server','client','both'].includes(component))throw new Error('Choose server, client or both.');
  const clientPort=port(process.env.TD_CLIENT_PORT||input.clientPort||8765),serverPort=port(process.env.TD_SERVER_PORT||input.serverPort||8766);
  if(component==='both'&&clientPort===serverPort)throw new Error('Choose different client and server ports.');
  const publicOrigin=origin(process.env.TD_PUBLIC_ORIGIN||(input.publicOrigin&&!option('--host')?input.publicOrigin:'https://'+hostname+':'+clientPort));

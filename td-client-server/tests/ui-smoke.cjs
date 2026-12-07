@@ -43,7 +43,7 @@ module.exports = async function smoke(ca) {
   form.elements.authType.value='email';form.elements.authType.dispatchEvent(new w.Event('change'));
   assert($('#local-password-fields').hidden);assert(form.elements.admin.disabled);assert(form.querySelector('[value=request]').disabled);
   $('#show-setup').click();await wait(()=>!$('#setup-view').hidden,'return to setup');
-  $('#setup-validate').click();await wait(()=>$('#setup-checks').textContent.includes('Needs attention:'),'validation failures');assert($('#setup-complete').disabled);
+  assert($('#setup-complete').disabled);assert($('#work-view').hidden);
   assert.equal(errors.length,0,errors.join('\n'));
   console.log('PASS client forms against actual HTTPS API: local login, wizard, named user creation, login choices and blocked commissioning');
  } finally {dom.window.close()}

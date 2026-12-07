@@ -14,11 +14,11 @@ function origin(value){
  return url.origin;
 }
 function port(value){const number=Number(value);if(!Number.isInteger(number)||number<1||number>65535)throw new Error('Choose a port from 1 to 65535.');return number;}
-async function collect({ask,previous={},interfaces=choices()}){
+async function collect({ask,previous={},interfaces=choices(),fixedComponent}){
  async function question(prompt,fallback,validate=value=>value){
   for(;;){const value=String(await ask(prompt+(fallback!==undefined?' ['+fallback+']':'')+': ')).trim()||fallback;try{return validate(value);}catch(error){console.log('Please correct this: '+error.message);}}
  }
- const kind=await question('1. Components: 1 = server and client here, 2 = server only, 3 = client only',previous.component==='server'?'2':previous.component==='client'?'3':'1',value=>{if(!['1','2','3'].includes(value))throw new Error('Choose 1, 2 or 3.');return value;});
+ const kind=fixedComponent?(fixedComponent==='server'?'2':'3'):await question('1. Components: 1 = server and client here, 2 = server only, 3 = client only',previous.component==='server'?'2':previous.component==='client'?'3':'1',value=>{if(!['1','2','3'].includes(value))throw new Error('Choose 1, 2 or 3.');return value;});
  const component=kind==='1'?'both':kind==='2'?'server':'client';
  const addresses=interfaces.map((item,index)=>(index+1)+': '+item.name+' '+item.address).join('; ');
  const choice=await question('2. Trusted listening address — '+addresses,'1',value=>{const number=Number(value);if(!Number.isInteger(number)||number<1||number>interfaces.length)throw new Error('Choose one of the displayed local addresses.');return number;});

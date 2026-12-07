@@ -344,11 +344,41 @@ function showAccountMethod() {
     checkbox.disabled = kind === 'email'; if (checkbox.disabled) checkbox.checked = false;
   }
 }
+let wizardState;
+const wizardLabels = ['Operating mode','Connect to backend','Routes and approval rules','Company sign-in','Users and approvers','Email configuration and verification','Final validation'];
+const wizardInstructions = ['1. Select Simulation or Real SAP. 2. Press Next step.','1. Start simulation hosts OR save and test the real SAP connection. 2. Discover landscape. 3. Press Next step.','1. Enable the required routes. 2. Set approval requirements. 3. Save setup choices. 4. Press Next step.','1. Select local login or company SSO. 2. Verify and save. 3. Press Next step to confirm.','1. Open Create users and approvers. 2. Save named accounts and route permissions. 3. Return to wizard. 4. Press Next step.','1. Configure and save service mailbox. 2. Return to wizard. 3. Send setup test email. 4. Check for test email until verified. 5. Press Next step.','1. Run setup checks. 2. Resolve every failed check using Back. 3. Complete setup and enable operations.'];
+function paintWizard(setup, show) {
+  wizardState=setup;
+  const active=!setup.operational && session.user.admin;
+  $('#wizard-header').hidden=!active;
+  for(const id of ['show-work','show-admin','show-email','show-transports','worker']) $('#'+id).hidden=!setup.operational || (id!=='show-work'&&!session.user.admin);
+  if(!active)return;
+  const step=setup.wizardStep;
+  $('#wizard-title').textContent='Configuration wizard — Step '+(step+1)+' of 7: '+wizardLabels[step];
+  $('#wizard-instructions').textContent=wizardInstructions[step];
+  $('#wizard-mode').textContent='Mode: '+(setup.settings.mode==='sap'?'REAL SAP':setup.settings.mode==='simulation'?'SIMULATION — no live SAP':'Not selected');
+  $('#wizard-back').disabled=step===0||setup.startupRunning;
+  $('#wizard-next').hidden=step===6;
+  $('#wizard-next').disabled=setup.startupRunning || (!show && (!$('#admin-view').hidden || !$('#email-view').hidden));
+  $('#setup-start-hosts').hidden=setup.settings.mode!=='simulation';
+  $('#wizard-return').hidden=show||($('#admin-view').hidden&&$('#email-view').hidden);
+  for(const element of document.querySelectorAll('[data-wizard-step]')) element.hidden=Number(element.dataset.wizardStep)!==step;
+  if(setup.startupRunning)$('#wizard-instructions').textContent='Startup checks are running. Please wait.';
+}
+for(const [id,back] of [['wizard-next',false],['wizard-back',true]]) {
+  $('#'+id).addEventListener('click',async()=>{
+    try {
+      await api('/api/setup/wizard',{step:wizardState.wizardStep,back,mode:$('#setup-settings-form').elements.mode.value,confirm:true});
+      await refreshSetup(true);
+    } catch(e){notice(e.message,true);}
+  });
+}
+$('#wizard-return').addEventListener('click',()=>refreshSetup(true).catch(e=>notice(e.message,true)));
 async function refreshSetup(show = false) {
   const setup = await api('/api/setup');
   $('#show-work').disabled = !setup.operational;
   if(!setup.operational){$('#show-override').hidden=true;$('#override-view').hidden=true;}
-  $('#setup-lock-status').textContent = setup.operational ? 'Setup complete. Operations enabled.' : 'Operations locked. An administrator must complete and validate installation setup.';
+  $('#setup-lock-status').textContent = setup.startupRunning ? 'Running mandatory startup checks. Operations locked.' : setup.operational ? 'Setup complete. Operations enabled.' : 'Operations locked. An administrator must complete and validate installation setup.';
   if (session.user.admin) {
     const access = await api('/api/admin');
     const sap = await api('/api/admin/sap-setup');
@@ -396,6 +426,8 @@ async function refreshSetup(show = false) {
   } else if (!setup.operational) {
     $('#work-view').hidden = true;
   }
+  paintWizard(setup,show);
+  if(setup.startupRunning) setTimeout(()=>refreshSetup(true).then(s=>{if(s.operational)return refresh();}).catch(e=>notice(e.message,true)),1000);
   return setup;
 }
 
@@ -539,7 +571,7 @@ for (const [formId, endpoint] of [['#activation-form', '/api/license/activate'],
     finally { button.disabled = false; }
   });
 }
-$('#show-setup').addEventListener('click', () => refreshSetup(true).catch(error => notice(error.message, true)));
+$('#show-setup').addEventListener('click', async () => {try {if(wizardState?.operational){if(!window.confirm('Reconfiguration locks transport operations until validated again. Continue?'))return;await api('/api/setup/wizard',{step:6,back:true});}await refreshSetup(true);}catch(error){notice(error.message,true);}});
 $('#setup-users').addEventListener('click', () => showAdmin('', 'access').catch(error => notice(error.message, true)));
 $('#setup-mail').addEventListener('click', () => showAdmin(undefined, 'email').catch(error => notice(error.message, true)));
 $('#setup-settings-form').addEventListener('submit', async event => {

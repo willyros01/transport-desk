@@ -4,4 +4,5 @@ umask 077
 cd "$(dirname "$0")"
 source ./bootstrap-node.sh
 td_ensure_node
-exec node run.cjs --component server "$@"
+node setup.cjs --wizard "$@"
+exec node run.cjs --component server

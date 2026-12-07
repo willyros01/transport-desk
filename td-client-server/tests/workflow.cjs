@@ -15,7 +15,9 @@ module.exports=async({admin,requester,client,ca,root,runtime,source,sapPath,unti
  await requester('/auth/local',{user:'alice',password:'A separate requester phrase 42!'});
  await admin('/api/admin/override-token',{token:'Fixture override token with reason 42!'});
  async function commission(approvalRequired){
+  for(let step=6;step>2;step--)await admin('/api/setup/wizard',{step,back:true});
   await admin('/api/setup/settings',{mode:sapPath?'sap':'simulation',routes:routes.map(r=>r.id),approvalRequired});
+  for(let step=2;step<6;step++)await admin('/api/setup/wizard',{step,confirm:true});
   const checks=await admin('/api/setup/validate',{});assert(checks.checks.every(c=>c.passed),JSON.stringify(checks.checks));await admin('/api/setup/complete',{});
  }
  await commission();

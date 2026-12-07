@@ -65,7 +65,7 @@ async function start() {
   let commission;
   const mail = createMail(auth.mode, {isOperational: () => commission?.operational() === true, publicOrigin});
   const rfc = await connect();
-  commission = createCommission({mail, auth, publicOrigin, cert: tls.cert, backend: rfc});
+  commission = createCommission({mail, auth, publicOrigin, serverOrigin, cert: tls.cert, backend: rfc});
   let importTail = Promise.resolve();
   const scheduler = {running: false, lastRun: null, lastError: null};
 
@@ -194,7 +194,7 @@ async function start() {
         return;
       }
       if (method === 'GET' && route === '/api/health') {
-        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.3.0', simulator: ['mock','pseudo'].includes(rfc.mode), operational: commission.operational()});
+        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.3.1', simulator: ['mock','pseudo'].includes(rfc.mode), operational: commission.operational()});
       }
       if (method === 'GET' && route === '/auth/silent') {
         try { await auth.begin(response, returnTo, {silent: true}); }
@@ -255,9 +255,10 @@ async function start() {
       const user = identity?.user;
       if (!user) throw model.error(401, 'Sign in to continue.');
       if (method === 'POST' && route === '/auth/password') return json(response, 200, auth.changePassword(request, response, data));
-      if (method === 'GET' && route === '/api/setup') return json(response, 200, user.admin ? commission.status() : {operational: commission.operational(), needsSetup: !commission.operational()});
+      if (method === 'GET' && route === '/api/setup') return json(response, 200, user.admin ? commission.status() : {operational: commission.operational(), needsSetup: !commission.operational(), startupRunning: commission.status().startupRunning});
       if (route.startsWith('/api/setup/')) {
         if (!user.admin) throw model.error(403, 'Administrator access required.');
+        if (method === 'POST' && route === '/api/setup/wizard') { if(data.step===1&&!data.back) await refreshBackend(); return json(response, 200, await commission.advance(data,user)); }
         if (method === 'POST' && route === '/api/setup/settings') return json(response, 200, commission.save(data, user));
         if (method === 'POST' && route === '/api/setup/validate') return json(response, 200, await commission.validate(user));
         if (method === 'POST' && route === '/api/setup/complete') return json(response, 200, commission.complete(user));
@@ -412,7 +413,8 @@ async function start() {
   web.requestTimeout = 30_000;
   web.headersTimeout = 15_000;
   web.listen(port, process.env.TD_SERVER_BIND || '127.0.0.1', () => {
-    console.log('TD server 0.3.0 listening at ' + serverOrigin);
+    console.log('TD server 0.3.1 listening at ' + serverOrigin);
+    commission.startup().catch(e => console.error('Startup check:',e.message));
     console.log('Automatic scheduler runs every ' + interval / 1000 + ' seconds.');
   });
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {

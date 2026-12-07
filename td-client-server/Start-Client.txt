@@ -4,4 +4,6 @@ umask 077
 cd "$(dirname "$0")"
 source ./bootstrap-node.sh
 td_ensure_node
-exec node run.cjs --component client "$@"
+if [[ -f COMPONENT ]]; then export TD_RUNTIME_DIR="${TD_RUNTIME_DIR:-$HOME/.transportdesk-client}"; fi
+node setup.cjs --wizard "$@"
+exec node run.cjs --component client
