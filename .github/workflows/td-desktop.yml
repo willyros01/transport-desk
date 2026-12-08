@@ -203,7 +203,21 @@ jobs:
           grep -q "TeamIdentifier=$APPLE_TEAM_ID" output/signature.txt
           grep -q 'Authority=Developer ID Application:' output/signature.txt
           FINAL="output/$(basename "$DMG")"
-          hdiutil create -volname "$(basename "$APP" .app)" -srcfolder staging -ov -format UDZO "$FINAL"
+          # DiskImages can temporarily hold a busy device on hosted macOS.
+          # Use a fresh output path for each attempt and never sign a partial image.
+          for attempt in 1 2 3 4 5; do
+            TEMP_DMG="$RUNNER_TEMP/td-${{ matrix.component }}-$attempt.dmg"
+            if /usr/bin/hdiutil create -volname "$(basename "$APP" .app)" -srcfolder staging -ov -format UDZO "$TEMP_DMG"; then
+              mv "$TEMP_DMG" "$FINAL"
+              break
+            fi
+            echo "::warning::Disk image creation attempt $attempt failed"
+            rm -f "$TEMP_DMG"
+            if [[ "$attempt" == 5 ]]; then exit 1; fi
+            sleep "$((attempt * 15))"
+          done
+          test -s "$FINAL"
+          /usr/bin/hdiutil verify "$FINAL"
           codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp "$FINAL"
           xcrun notarytool submit "$FINAL" --key "$KEY_DIR/AuthKey.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 20m --output-format json > output/notary.json
           python3 -c 'import json; assert json.load(open("output/notary.json"))["status"]=="Accepted"'
