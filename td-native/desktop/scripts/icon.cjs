@@ -1,0 +1,2 @@
+const fs=require('fs');
+fs.writeFileSync('td-icon.svg','<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" rx="100" fill="#12304e"/><path d="M95 160h322M95 256h322M95 352h322" stroke="#65d8ed" stroke-width="28" stroke-linecap="round"/><circle cx="160" cy="160" r="34" fill="white"/><circle cx="256" cy="256" r="34" fill="white"/><circle cx="352" cy="352" r="34" fill="white"/></svg>');

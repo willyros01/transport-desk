@@ -14,7 +14,7 @@ async function startUnlocked(password){
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  const controlToken=fs.existsSync(tokenFile)?token():crypto.randomBytes(32).toString('hex');
  if(!fs.existsSync(tokenFile))fs.writeFileSync(tokenFile,controlToken,{mode:0o600,flag:'wx'});
- const python=process.env.TD_PYTHON||path.join(__dirname,'runtime','python',process.platform==='win32'?'python.exe':'bin/python3');
+ const python=process.env.TD_PYTHON||path.join(path.dirname(process.execPath),'python',process.platform==='win32'?'python.exe':'bin/python3');
  if(!fs.existsSync(python))throw Error('Bundled simulator Python runtime is missing.');
  const log=fs.openSync(path.join(root,'simulator.log'),'a',0o600);
  try{

@@ -5,7 +5,7 @@ const component=fs.readFileSync(path.join(__dirname,'COMPONENT'),'utf8').trim();
 const root=component==='client'?path.join(os.homedir(),'.transportdesk-client'):path.join(os.homedir(),process.platform==='darwin'?'Library/Application Support/TransportDesk-CS':'.transportdesk-cs');
 const file=path.join(root,'runtime.json');
 const env={...process.env,TD_RUNTIME_DIR:root};
-const bundledPython=path.join(__dirname,'runtime','python',process.platform==='win32'?'python.exe':'bin/python3');
+const bundledPython=path.join(path.dirname(process.execPath),'python',process.platform==='win32'?'python.exe':'bin/python3');
 if(component==='server'&&fs.existsSync(bundledPython))env.TD_PYTHON=bundledPython;
 function config(){try{return JSON.parse(fs.readFileSync(file))}catch(e){if(e.code==='ENOENT')return null;throw e}}
 function defaults(){const network=require('./application/shared/network-setup.cjs'),local=network.localServer(),saved=config();return {addresses:network.choices(),saved:!!saved,bind:saved?.[component+'Bind']||'127.0.0.1',publicOrigin:saved?.publicOrigin||'https://127.0.0.1:8765',serverUrl:saved?.serverUrl||local?.url||'https://127.0.0.1:8766',serverCaCert:saved?.serverCaCert||local?.ca||''}}

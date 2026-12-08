@@ -11,7 +11,7 @@ async fn local_action(app:tauri::AppHandle, window:tauri::WebviewWindow, action:
     if window.label()!="main" {return Err("Local control is restricted to the desktop window".into())}
     let dir=resource(&app)?;
     let name=if cfg!(windows){"node.exe"}else{"node"};
-    let mut child=Command::new(dir.join("runtime").join(name))
+    let mut child=Command::new(dir.join("runtime").join(if cfg!(target_arch="aarch64"){"arm64"}else{"x64"}).join(name))
         .arg(dir.join("control.cjs")).arg(action).current_dir(&dir)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e|e.to_string())?;
     child.stdin.take().ok_or("Unable to open control input")?.write_all(input.to_string().as_bytes()).map_err(|e|e.to_string())?;

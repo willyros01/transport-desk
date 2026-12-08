@@ -1,4 +1,4 @@
-name: TD Desktop verification
+name: TD Desktop build
 on:
   push:
     branches: [td-native-0.5]
@@ -35,8 +35,35 @@ jobs:
           node test-owner-desktop.cjs
           node test-simulator-control.cjs
           node test-desktop-service.cjs
-  native:
+  runtime:
     needs: regression
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15-intel, windows-latest, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: td-native/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          uv python install 3.12
+          arch=$(node -p process.arch)
+          uv run --no-project --python 3.12 python scripts/stage-runtime.py "runtime-stage/$arch" "$(node -p process.execPath)" "$(uv python find --managed-python 3.12)"
+          tar -cf runtime.tar -C runtime-stage .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-${{ matrix.os }}
+          path: td-native/desktop/runtime.tar
+          if-no-files-found: error
+  native:
+    needs: runtime
     strategy:
       fail-fast: false
       matrix:
@@ -59,27 +86,39 @@ jobs:
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-${{ matrix.os }}
+          path: td-native/desktop/runtime-download
+      - if: runner.os == 'macOS'
+        uses: actions/download-artifact@v4
+        with:
+          name: runtime-macos-15-intel
+          path: td-native/desktop/runtime-intel
       - run: |
+          mkdir -p runtime-stage
+          tar -xf runtime-download/runtime.tar -C runtime-stage
+          if [[ "$RUNNER_OS" == macOS ]]; then tar -xf runtime-intel/runtime.tar -C runtime-stage; fi
           npm ci --prefix ../TD-Server/server
           npm ci --prefix ../TD-Server/shared
           npm ci --prefix ../TD-Client/shared
           npm install --no-save @tauri-apps/cli@2
-          mkdir -p runtime-stage
-          node -e 'require("fs").copyFileSync(process.execPath,"runtime-stage/"+(process.platform==="win32"?"node.exe":"node"))'
-          chmod +x runtime-stage/node* || true
+          node scripts/icon.cjs
+          npx tauri icon td-icon.svg
           node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
-      - name: Compile desktop verification shell (not release)
+      - name: Build native installer
         run: |
           if [[ "$RUNNER_OS" == macOS ]]; then
-            npx tauri build --config src-tauri/component.conf.json --target universal-apple-darwin --no-bundle
+            npx tauri build --config src-tauri/component.conf.json --target universal-apple-darwin
             lipo -verify_arch arm64 x86_64 src-tauri/target/universal-apple-darwin/release/transport-desk-desktop
           else
-            npx tauri build --config src-tauri/component.conf.json --no-bundle
+            npx tauri build --config src-tauri/component.conf.json
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: td-verification-${{ matrix.os }}-${{ matrix.component }}
+          name: td-installer-${{ matrix.os }}-${{ matrix.component }}
           path: |
-            td-native/desktop/src-tauri/target/**/release/transport-desk-desktop
-            td-native/desktop/src-tauri/target/**/release/transport-desk-desktop.exe
+            td-native/desktop/src-tauri/target/**/bundle/**/*.dmg
+            td-native/desktop/src-tauri/target/**/bundle/**/*.exe
+            td-native/desktop/src-tauri/target/**/bundle/**/*.deb
           if-no-files-found: error

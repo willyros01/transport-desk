@@ -10,7 +10,7 @@ fs.copyFileSync(path.join(desktop,'control.cjs'),path.join(payload,'control.cjs'
 if(['server','client'].includes(component))fs.copyFileSync(path.join(desktop,'service.cjs'),path.join(payload,'service.cjs'));
 if(component==='simulator')fs.copyFileSync(path.join(desktop,'simulator.cjs'),path.join(payload,'simulator.cjs'));
 fs.cpSync(path.resolve(runtime),path.join(payload,'runtime'),{recursive:true});
-const node=path.join(payload,'runtime',process.platform==='win32'?'node.exe':'node');if(!fs.existsSync(node))throw Error('Bundled node runtime missing.');
+const node=path.join(payload,'runtime',process.arch,process.platform==='win32'?'node.exe':'node');if(!fs.existsSync(node))throw Error('Bundled node runtime missing.');
 fs.cpSync(path.join(root,names[component]),path.join(payload,'application'),{recursive:true,filter:p=>!/(?:^|[\\/])(?:\.venv|__pycache__|data|owner-private\.pem|issued-keys\.json)(?:[\\/]|$)/.test(p)});
 const config={productName:names[component],identifier:'com.cuberoot.transportdesk.'+component,bundle:{resources:{'../payload/':'payload/'},targets:process.platform==='darwin'?['dmg']:process.platform==='win32'?['nsis']:['deb']}};
 fs.writeFileSync(path.join(desktop,'src-tauri','component.conf.json'),JSON.stringify(config,null,2));
