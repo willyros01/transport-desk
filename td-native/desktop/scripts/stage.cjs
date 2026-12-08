@@ -22,5 +22,10 @@ if(component==='server'){
  if(key.asymmetricKeyType!=='ed25519'||!a[0].publicKey.startsWith('-----BEGIN PUBLIC KEY-----')||crypto.createHash('sha256').update(key.export({format:'pem',type:'spki'})).digest('hex').slice(0,24)!==a[0].keyId)throw Error('Release blocked: invalid owner verification key.');
 }
 const config={productName:names[component],identifier:'com.cuberoot.transportdesk.'+component,bundle:{resources:{'../payload/':'payload/'},targets:process.platform==='darwin'?['dmg']:process.platform==='win32'?['nsis']:['deb']}};
+if(process.platform==='win32'){
+ config.mainBinaryName=names[component];
+ config.bundle.windows={nsis:{installerHooks:'../scripts/windows-shortcuts.nsh',installMode:'currentUser'}};
+}
+if(process.platform==='win32'||process.platform==='darwin')config.version='0.5.2';
 fs.writeFileSync(path.join(desktop,'src-tauri','component.conf.json'),JSON.stringify(config,null,2));
 console.log('Staged '+component+'; set TD_COMPONENT='+component+' for compilation.');

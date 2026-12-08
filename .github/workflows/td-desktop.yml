@@ -1,10 +1,10 @@
-name: TD Simulator transport directory build
+name: TD Mac and Windows runtime repair
 on:
   push:
-    branches: [td-simulator-transport-files]
+    branches: [td-mac-windows-repair]
   workflow_dispatch:
 concurrency:
-  group: td-simulator-transport-files-build
+  group: td-mac-windows-repair-build
   cancel-in-progress: true
 permissions:
   contents: read
@@ -43,86 +43,6 @@ jobs:
           node test-owner-desktop.cjs
           node test-simulator-control.cjs
           node test-desktop-service.cjs
-      - uses: astral-sh/setup-uv@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
-      - name: Stage native runtime
-        run: |
-          uv python install 3.12
-          arch=$(node -p process.arch)
-          uv run --no-project --python 3.12 python scripts/stage-runtime.py "runtime-stage/$arch" "$(node -p process.execPath)" "$(uv python find --managed-python 3.12)"
-      - name: Install build dependencies once
-        run: |
-          npm ci --prefix ../TD-Server/server
-          npm ci --prefix ../TD-Server/shared
-          npm ci --prefix ../TD-Client/shared
-          npm install --no-save @tauri-apps/cli@2
-          node scripts/icon.cjs
-          npx tauri icon td-icon.svg
-      - name: Build simulator
-        env:
-          TD_COMPONENT: simulator
-        run: |
-          set -euo pipefail
-          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
-          node -e 'const fs=require("fs"),p="src-tauri/component.conf.json",c=JSON.parse(fs.readFileSync(p));c.version="0.5.1";fs.writeFileSync(p,JSON.stringify(c))'
-          mkdir -p "release-stage/$TD_COMPONENT"
-          rm -rf src-tauri/target/release/bundle
-          npx tauri build --config src-tauri/component.conf.json
-          find src-tauri/target/release/bundle -type f -name '*.deb' -exec cp {} "release-stage/$TD_COMPONENT/" \;
-          test -n "$(ls -A "release-stage/$TD_COMPONENT")"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: td-installer-ubuntu-24.04-simulator
-          path: td-native/desktop/release-stage/simulator/
-          if-no-files-found: error
-  linux_arm64:
-    name: linux_arm64
-    runs-on: ubuntu-24.04-arm
-    needs: linux_amd64
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: bash
-        working-directory: td-native/desktop
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: astral-sh/setup-uv@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
-      - name: Stage native runtime
-        run: |
-          uv python install 3.12
-          arch=$(node -p process.arch)
-          uv run --no-project --python 3.12 python scripts/stage-runtime.py "runtime-stage/$arch" "$(node -p process.execPath)" "$(uv python find --managed-python 3.12)"
-      - name: Install build dependencies once
-        run: |
-          npm ci --prefix ../TD-Server/server
-          npm ci --prefix ../TD-Server/shared
-          npm ci --prefix ../TD-Client/shared
-          npm install --no-save @tauri-apps/cli@2
-          node scripts/icon.cjs
-          npx tauri icon td-icon.svg
-      - name: Build simulator
-        env:
-          TD_COMPONENT: simulator
-        run: |
-          set -euo pipefail
-          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
-          node -e 'const fs=require("fs"),p="src-tauri/component.conf.json",c=JSON.parse(fs.readFileSync(p));c.version="0.5.1";fs.writeFileSync(p,JSON.stringify(c))'
-          mkdir -p "release-stage/$TD_COMPONENT"
-          rm -rf src-tauri/target/release/bundle
-          npx tauri build --config src-tauri/component.conf.json
-          find src-tauri/target/release/bundle -type f -name '*.deb' -exec cp {} "release-stage/$TD_COMPONENT/" \;
-          test -n "$(ls -A "release-stage/$TD_COMPONENT")"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: td-installer-ubuntu-24.04-arm-simulator
-          path: td-native/desktop/release-stage/simulator/
-          if-no-files-found: error
   windows:
     name: windows
     runs-on: windows-latest
@@ -152,22 +72,73 @@ jobs:
           npm install --no-save @tauri-apps/cli@2
           node scripts/icon.cjs
           npx tauri icon td-icon.svg
+      - name: Build server
+        env:
+          TD_COMPONENT: server
+        run: |
+          set -euo pipefail
+          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
+          mkdir -p "release-stage/$TD_COMPONENT"
+          rm -rf src-tauri/target/release/bundle
+          npx tauri build --config src-tauri/component.conf.json
+          find src-tauri/target/release/bundle -type f -name '*.exe' -exec cp {} "release-stage/$TD_COMPONENT/" \;
+          test -n "$(ls -A "release-stage/$TD_COMPONENT")"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows-install.ps1 -Component "$TD_COMPONENT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: td-installer-windows-latest-server
+          path: td-native/desktop/release-stage/server/
+          if-no-files-found: error
+      - name: Build client
+        env:
+          TD_COMPONENT: client
+        run: |
+          set -euo pipefail
+          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
+          mkdir -p "release-stage/$TD_COMPONENT"
+          rm -rf src-tauri/target/release/bundle
+          npx tauri build --config src-tauri/component.conf.json
+          find src-tauri/target/release/bundle -type f -name '*.exe' -exec cp {} "release-stage/$TD_COMPONENT/" \;
+          test -n "$(ls -A "release-stage/$TD_COMPONENT")"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows-install.ps1 -Component "$TD_COMPONENT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: td-installer-windows-latest-client
+          path: td-native/desktop/release-stage/client/
+          if-no-files-found: error
       - name: Build simulator
         env:
           TD_COMPONENT: simulator
         run: |
           set -euo pipefail
           node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
-          node -e 'const fs=require("fs"),p="src-tauri/component.conf.json",c=JSON.parse(fs.readFileSync(p));c.version="0.5.1";fs.writeFileSync(p,JSON.stringify(c))'
           mkdir -p "release-stage/$TD_COMPONENT"
           rm -rf src-tauri/target/release/bundle
           npx tauri build --config src-tauri/component.conf.json
           find src-tauri/target/release/bundle -type f -name '*.exe' -exec cp {} "release-stage/$TD_COMPONENT/" \;
           test -n "$(ls -A "release-stage/$TD_COMPONENT")"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows-install.ps1 -Component "$TD_COMPONENT"
       - uses: actions/upload-artifact@v4
         with:
           name: td-installer-windows-latest-simulator
           path: td-native/desktop/release-stage/simulator/
+          if-no-files-found: error
+      - name: Build owner
+        env:
+          TD_COMPONENT: owner
+        run: |
+          set -euo pipefail
+          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
+          mkdir -p "release-stage/$TD_COMPONENT"
+          rm -rf src-tauri/target/release/bundle
+          npx tauri build --config src-tauri/component.conf.json
+          find src-tauri/target/release/bundle -type f -name '*.exe' -exec cp {} "release-stage/$TD_COMPONENT/" \;
+          test -n "$(ls -A "release-stage/$TD_COMPONENT")"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows-install.ps1 -Component "$TD_COMPONENT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: td-installer-windows-latest-owner
+          path: td-native/desktop/release-stage/owner/
           if-no-files-found: error
   mac_universal:
     name: mac_universal
@@ -222,13 +193,256 @@ jobs:
           npm install --no-save @tauri-apps/cli@2
           node scripts/icon.cjs
           npx tauri icon td-icon.svg
+      - name: Build server
+        env:
+          TD_COMPONENT: server
+        run: |
+          set -euo pipefail
+          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
+          mkdir -p "release-stage/$TD_COMPONENT"
+          rm -rf src-tauri/target/universal-apple-darwin/release/bundle
+          npx tauri build --config src-tauri/component.conf.json --target universal-apple-darwin --bundles app
+          lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch arm64 x86_64
+          APP=$(find src-tauri/target/universal-apple-darwin/release/bundle -maxdepth 3 -name '*.app' -type d)
+          test -d "$APP"
+          ditto "$APP" "release-stage/$TD_COMPONENT/$(basename "$APP")"
+      - name: Sign and notarize server
+        shell: bash
+        working-directory: td-native/desktop
+        env:
+          MAC_DEVELOPER_ID_SIGNING: ${{ secrets.MAC_DEVELOPER_ID_SIGNING }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TD_COMPONENT: server
+        run: |
+          set -euo pipefail
+          for name in MAC_DEVELOPER_ID_SIGNING ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do
+            test -n "${!name}" || { echo "::error::Missing repository secret $name"; exit 1; }
+          done
+          umask 077
+          KEY_DIR=$(mktemp -d "$RUNNER_TEMP/td-keys.XXXXXX")
+          export KEY_DIR
+          ORIGINAL_KEYCHAINS=()
+          while IFS= read -r line; do
+            line=$(printf '%s' "$line" | sed 's/^[[:space:]]*"//;s/"$//')
+            [[ -z "$line" ]] || ORIGINAL_KEYCHAINS+=("$line")
+          done < <(security list-keychains -d user)
+          cleanup(){ security delete-keychain "$KEY_DIR/signing.keychain-db" >/dev/null 2>&1 || true; if ((${#ORIGINAL_KEYCHAINS[@]})); then security list-keychains -d user -s "${ORIGINAL_KEYCHAINS[@]}" || true; fi; rm -rf "$KEY_DIR" "${WORK:-$KEY_DIR}"; }
+          trap cleanup EXIT
+          python3 - <<'PY'
+          import os,json,base64,pathlib
+          p=pathlib.Path(os.environ['KEY_DIR']);m=json.loads(os.environ['MAC_DEVELOPER_ID_SIGNING'])
+          (p/'certificate.p12').write_bytes(base64.b64decode(m['p12']))
+          (p/'password').write_text(m['password'])
+          (p/'AuthKey.p8').write_text(os.environ['ASC_KEY_P8'].strip()+'\n')
+          PY
+          KEYCHAIN_PASSWORD=$(openssl rand -hex 32)
+          KEYCHAIN="$KEY_DIR/signing.keychain-db"
+          CERT_PASSWORD=$(cat "$KEY_DIR/password")
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN"
+          openssl pkcs12 -in "$KEY_DIR/certificate.p12" -passin "file:$KEY_DIR/password" -nodes -out "$KEY_DIR/identity.pem"
+          openssl pkcs12 -export -in "$KEY_DIR/identity.pem" -out "$KEY_DIR/compatible.p12" -passout "file:$KEY_DIR/password" -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
+          rm "$KEY_DIR/identity.pem"
+          security import "$KEY_DIR/compatible.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          curl --fail --silent --show-error https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$KEY_DIR/intermediate.cer"
+          security import "$KEY_DIR/intermediate.cer" -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -v team="$APPLE_TEAM_ID" '/Developer ID Application:/ && index($0, "(" team ")") {print $2}')
+          test -n "$IDENTITY"
+          test "$(printf '%s\n' "$IDENTITY" | wc -l | tr -d ' ')" = 1
+          WORK=$(mktemp -d "$RUNNER_TEMP/td-sign.XXXXXX")
+          cd "$WORK"
+          mkdir -p staging output
+          APP_SOURCE=$(find "$GITHUB_WORKSPACE/td-native/desktop/release-stage/$TD_COMPONENT" -maxdepth 1 -name '*.app' -type d)
+          test -d "$APP_SOURCE"
+          APP="staging/$(basename "$APP_SOURCE")"
+          ditto "$APP_SOURCE" "$APP"
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
+          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch arm64 x86_64
+          # Sign real Mach-O files inside the runtime before sealing the outer app.
+          while IFS= read -r -d '' file; do
+            if file -b "$file" | grep -q 'Mach-O'; then
+              if [[ "$(basename "$file")" == node ]]; then
+                codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime --entitlements "$GITHUB_WORKSPACE/td-native/desktop/scripts/node-jit.plist" "$file"
+              else
+                codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime "$file"
+              fi
+            fi
+          done < <(find "$APP/Contents/Resources" -type f -print0)
+          codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime "$APP"
+          codesign --verify --deep --strict "$APP"
+          bash "$GITHUB_WORKSPACE/td-native/desktop/scripts/test-mac-runtime.sh" "$APP" "$TD_COMPONENT"
+          codesign -d --verbose=4 "$APP" 2> output/signature.txt
+          grep -q "TeamIdentifier=$APPLE_TEAM_ID" output/signature.txt
+          grep -q 'Authority=Developer ID Application:' output/signature.txt
+          FINAL="output/$(basename "$APP" .app)-universal.dmg"
+          # DiskImages can temporarily hold a busy device on hosted macOS.
+          # Use a fresh output path for each attempt and never sign a partial image.
+          for attempt in 1 2 3 4 5; do
+            TEMP_DMG="$RUNNER_TEMP/td-$TD_COMPONENT-$attempt.dmg"
+            if /usr/bin/hdiutil create -volname "$(basename "$APP" .app)" -srcfolder staging -ov -format UDZO "$TEMP_DMG"; then
+              mv "$TEMP_DMG" "$FINAL"
+              break
+            fi
+            echo "::warning::Disk image creation attempt $attempt failed"
+            rm -f "$TEMP_DMG"
+            if [[ "$attempt" == 5 ]]; then exit 1; fi
+            sleep "$((attempt * 15))"
+          done
+          test -s "$FINAL"
+          /usr/bin/hdiutil verify "$FINAL"
+          codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp "$FINAL"
+          xcrun notarytool submit "$FINAL" --key "$KEY_DIR/AuthKey.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 20m --output-format json > output/notary.json
+          python3 -c 'import json; assert json.load(open("output/notary.json"))["status"]=="Accepted"'
+          xcrun stapler staple "$FINAL"
+          xcrun stapler validate "$FINAL"
+          spctl -a -t open --context context:primary-signature -v "$FINAL"
+          CHECK_MOUNT=$(mktemp -d "$RUNNER_TEMP/td-verify.XXXXXX")
+          hdiutil attach "$FINAL" -readonly -nobrowse -mountpoint "$CHECK_MOUNT"
+          CHECK_APP=$(find "$CHECK_MOUNT" -maxdepth 1 -name '*.app' -type d)
+          bash "$GITHUB_WORKSPACE/td-native/desktop/scripts/test-mac-runtime.sh" "$CHECK_APP" "$TD_COMPONENT" || { hdiutil detach "$CHECK_MOUNT"; exit 1; }
+          hdiutil detach "$CHECK_MOUNT"
+          (cd output && shasum -a 256 "$(basename "$FINAL")" > SHA256SUMS.txt)
+          mv output "$GITHUB_WORKSPACE/td-native/desktop/signed-$TD_COMPONENT"
+          rm -rf "$WORK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: td-notarized-mac-server
+          path: td-native/desktop/signed-server/
+          if-no-files-found: error
+      - name: Build client
+        env:
+          TD_COMPONENT: client
+        run: |
+          set -euo pipefail
+          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
+          mkdir -p "release-stage/$TD_COMPONENT"
+          rm -rf src-tauri/target/universal-apple-darwin/release/bundle
+          npx tauri build --config src-tauri/component.conf.json --target universal-apple-darwin --bundles app
+          lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch arm64 x86_64
+          APP=$(find src-tauri/target/universal-apple-darwin/release/bundle -maxdepth 3 -name '*.app' -type d)
+          test -d "$APP"
+          ditto "$APP" "release-stage/$TD_COMPONENT/$(basename "$APP")"
+      - name: Sign and notarize client
+        shell: bash
+        working-directory: td-native/desktop
+        env:
+          MAC_DEVELOPER_ID_SIGNING: ${{ secrets.MAC_DEVELOPER_ID_SIGNING }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TD_COMPONENT: client
+        run: |
+          set -euo pipefail
+          for name in MAC_DEVELOPER_ID_SIGNING ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do
+            test -n "${!name}" || { echo "::error::Missing repository secret $name"; exit 1; }
+          done
+          umask 077
+          KEY_DIR=$(mktemp -d "$RUNNER_TEMP/td-keys.XXXXXX")
+          export KEY_DIR
+          ORIGINAL_KEYCHAINS=()
+          while IFS= read -r line; do
+            line=$(printf '%s' "$line" | sed 's/^[[:space:]]*"//;s/"$//')
+            [[ -z "$line" ]] || ORIGINAL_KEYCHAINS+=("$line")
+          done < <(security list-keychains -d user)
+          cleanup(){ security delete-keychain "$KEY_DIR/signing.keychain-db" >/dev/null 2>&1 || true; if ((${#ORIGINAL_KEYCHAINS[@]})); then security list-keychains -d user -s "${ORIGINAL_KEYCHAINS[@]}" || true; fi; rm -rf "$KEY_DIR" "${WORK:-$KEY_DIR}"; }
+          trap cleanup EXIT
+          python3 - <<'PY'
+          import os,json,base64,pathlib
+          p=pathlib.Path(os.environ['KEY_DIR']);m=json.loads(os.environ['MAC_DEVELOPER_ID_SIGNING'])
+          (p/'certificate.p12').write_bytes(base64.b64decode(m['p12']))
+          (p/'password').write_text(m['password'])
+          (p/'AuthKey.p8').write_text(os.environ['ASC_KEY_P8'].strip()+'\n')
+          PY
+          KEYCHAIN_PASSWORD=$(openssl rand -hex 32)
+          KEYCHAIN="$KEY_DIR/signing.keychain-db"
+          CERT_PASSWORD=$(cat "$KEY_DIR/password")
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN"
+          openssl pkcs12 -in "$KEY_DIR/certificate.p12" -passin "file:$KEY_DIR/password" -nodes -out "$KEY_DIR/identity.pem"
+          openssl pkcs12 -export -in "$KEY_DIR/identity.pem" -out "$KEY_DIR/compatible.p12" -passout "file:$KEY_DIR/password" -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
+          rm "$KEY_DIR/identity.pem"
+          security import "$KEY_DIR/compatible.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          curl --fail --silent --show-error https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$KEY_DIR/intermediate.cer"
+          security import "$KEY_DIR/intermediate.cer" -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -v team="$APPLE_TEAM_ID" '/Developer ID Application:/ && index($0, "(" team ")") {print $2}')
+          test -n "$IDENTITY"
+          test "$(printf '%s\n' "$IDENTITY" | wc -l | tr -d ' ')" = 1
+          WORK=$(mktemp -d "$RUNNER_TEMP/td-sign.XXXXXX")
+          cd "$WORK"
+          mkdir -p staging output
+          APP_SOURCE=$(find "$GITHUB_WORKSPACE/td-native/desktop/release-stage/$TD_COMPONENT" -maxdepth 1 -name '*.app' -type d)
+          test -d "$APP_SOURCE"
+          APP="staging/$(basename "$APP_SOURCE")"
+          ditto "$APP_SOURCE" "$APP"
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
+          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch arm64 x86_64
+          # Sign real Mach-O files inside the runtime before sealing the outer app.
+          while IFS= read -r -d '' file; do
+            if file -b "$file" | grep -q 'Mach-O'; then
+              if [[ "$(basename "$file")" == node ]]; then
+                codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime --entitlements "$GITHUB_WORKSPACE/td-native/desktop/scripts/node-jit.plist" "$file"
+              else
+                codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime "$file"
+              fi
+            fi
+          done < <(find "$APP/Contents/Resources" -type f -print0)
+          codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime "$APP"
+          codesign --verify --deep --strict "$APP"
+          bash "$GITHUB_WORKSPACE/td-native/desktop/scripts/test-mac-runtime.sh" "$APP" "$TD_COMPONENT"
+          codesign -d --verbose=4 "$APP" 2> output/signature.txt
+          grep -q "TeamIdentifier=$APPLE_TEAM_ID" output/signature.txt
+          grep -q 'Authority=Developer ID Application:' output/signature.txt
+          FINAL="output/$(basename "$APP" .app)-universal.dmg"
+          # DiskImages can temporarily hold a busy device on hosted macOS.
+          # Use a fresh output path for each attempt and never sign a partial image.
+          for attempt in 1 2 3 4 5; do
+            TEMP_DMG="$RUNNER_TEMP/td-$TD_COMPONENT-$attempt.dmg"
+            if /usr/bin/hdiutil create -volname "$(basename "$APP" .app)" -srcfolder staging -ov -format UDZO "$TEMP_DMG"; then
+              mv "$TEMP_DMG" "$FINAL"
+              break
+            fi
+            echo "::warning::Disk image creation attempt $attempt failed"
+            rm -f "$TEMP_DMG"
+            if [[ "$attempt" == 5 ]]; then exit 1; fi
+            sleep "$((attempt * 15))"
+          done
+          test -s "$FINAL"
+          /usr/bin/hdiutil verify "$FINAL"
+          codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp "$FINAL"
+          xcrun notarytool submit "$FINAL" --key "$KEY_DIR/AuthKey.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 20m --output-format json > output/notary.json
+          python3 -c 'import json; assert json.load(open("output/notary.json"))["status"]=="Accepted"'
+          xcrun stapler staple "$FINAL"
+          xcrun stapler validate "$FINAL"
+          spctl -a -t open --context context:primary-signature -v "$FINAL"
+          CHECK_MOUNT=$(mktemp -d "$RUNNER_TEMP/td-verify.XXXXXX")
+          hdiutil attach "$FINAL" -readonly -nobrowse -mountpoint "$CHECK_MOUNT"
+          CHECK_APP=$(find "$CHECK_MOUNT" -maxdepth 1 -name '*.app' -type d)
+          bash "$GITHUB_WORKSPACE/td-native/desktop/scripts/test-mac-runtime.sh" "$CHECK_APP" "$TD_COMPONENT" || { hdiutil detach "$CHECK_MOUNT"; exit 1; }
+          hdiutil detach "$CHECK_MOUNT"
+          (cd output && shasum -a 256 "$(basename "$FINAL")" > SHA256SUMS.txt)
+          mv output "$GITHUB_WORKSPACE/td-native/desktop/signed-$TD_COMPONENT"
+          rm -rf "$WORK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: td-notarized-mac-client
+          path: td-native/desktop/signed-client/
+          if-no-files-found: error
       - name: Build simulator
         env:
           TD_COMPONENT: simulator
         run: |
           set -euo pipefail
           node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
-          node -e 'const fs=require("fs"),p="src-tauri/component.conf.json",c=JSON.parse(fs.readFileSync(p));c.version="0.5.1";fs.writeFileSync(p,JSON.stringify(c))'
           mkdir -p "release-stage/$TD_COMPONENT"
           rm -rf src-tauri/target/universal-apple-darwin/release/bundle
           npx tauri build --config src-tauri/component.conf.json --target universal-apple-darwin --bundles app
@@ -297,11 +511,16 @@ jobs:
           # Sign real Mach-O files inside the runtime before sealing the outer app.
           while IFS= read -r -d '' file; do
             if file -b "$file" | grep -q 'Mach-O'; then
-              codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime "$file"
+              if [[ "$(basename "$file")" == node ]]; then
+                codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime --entitlements "$GITHUB_WORKSPACE/td-native/desktop/scripts/node-jit.plist" "$file"
+              else
+                codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime "$file"
+              fi
             fi
           done < <(find "$APP/Contents/Resources" -type f -print0)
           codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime "$APP"
           codesign --verify --deep --strict "$APP"
+          bash "$GITHUB_WORKSPACE/td-native/desktop/scripts/test-mac-runtime.sh" "$APP" "$TD_COMPONENT"
           codesign -d --verbose=4 "$APP" 2> output/signature.txt
           grep -q "TeamIdentifier=$APPLE_TEAM_ID" output/signature.txt
           grep -q 'Authority=Developer ID Application:' output/signature.txt
@@ -327,6 +546,11 @@ jobs:
           xcrun stapler staple "$FINAL"
           xcrun stapler validate "$FINAL"
           spctl -a -t open --context context:primary-signature -v "$FINAL"
+          CHECK_MOUNT=$(mktemp -d "$RUNNER_TEMP/td-verify.XXXXXX")
+          hdiutil attach "$FINAL" -readonly -nobrowse -mountpoint "$CHECK_MOUNT"
+          CHECK_APP=$(find "$CHECK_MOUNT" -maxdepth 1 -name '*.app' -type d)
+          bash "$GITHUB_WORKSPACE/td-native/desktop/scripts/test-mac-runtime.sh" "$CHECK_APP" "$TD_COMPONENT" || { hdiutil detach "$CHECK_MOUNT"; exit 1; }
+          hdiutil detach "$CHECK_MOUNT"
           (cd output && shasum -a 256 "$(basename "$FINAL")" > SHA256SUMS.txt)
           mv output "$GITHUB_WORKSPACE/td-native/desktop/signed-$TD_COMPONENT"
           rm -rf "$WORK"
@@ -334,4 +558,126 @@ jobs:
         with:
           name: td-notarized-mac-simulator
           path: td-native/desktop/signed-simulator/
+          if-no-files-found: error
+      - name: Build owner
+        env:
+          TD_COMPONENT: owner
+        run: |
+          set -euo pipefail
+          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
+          mkdir -p "release-stage/$TD_COMPONENT"
+          rm -rf src-tauri/target/universal-apple-darwin/release/bundle
+          npx tauri build --config src-tauri/component.conf.json --target universal-apple-darwin --bundles app
+          lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch arm64 x86_64
+          APP=$(find src-tauri/target/universal-apple-darwin/release/bundle -maxdepth 3 -name '*.app' -type d)
+          test -d "$APP"
+          ditto "$APP" "release-stage/$TD_COMPONENT/$(basename "$APP")"
+      - name: Sign and notarize owner
+        shell: bash
+        working-directory: td-native/desktop
+        env:
+          MAC_DEVELOPER_ID_SIGNING: ${{ secrets.MAC_DEVELOPER_ID_SIGNING }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TD_COMPONENT: owner
+        run: |
+          set -euo pipefail
+          for name in MAC_DEVELOPER_ID_SIGNING ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do
+            test -n "${!name}" || { echo "::error::Missing repository secret $name"; exit 1; }
+          done
+          umask 077
+          KEY_DIR=$(mktemp -d "$RUNNER_TEMP/td-keys.XXXXXX")
+          export KEY_DIR
+          ORIGINAL_KEYCHAINS=()
+          while IFS= read -r line; do
+            line=$(printf '%s' "$line" | sed 's/^[[:space:]]*"//;s/"$//')
+            [[ -z "$line" ]] || ORIGINAL_KEYCHAINS+=("$line")
+          done < <(security list-keychains -d user)
+          cleanup(){ security delete-keychain "$KEY_DIR/signing.keychain-db" >/dev/null 2>&1 || true; if ((${#ORIGINAL_KEYCHAINS[@]})); then security list-keychains -d user -s "${ORIGINAL_KEYCHAINS[@]}" || true; fi; rm -rf "$KEY_DIR" "${WORK:-$KEY_DIR}"; }
+          trap cleanup EXIT
+          python3 - <<'PY'
+          import os,json,base64,pathlib
+          p=pathlib.Path(os.environ['KEY_DIR']);m=json.loads(os.environ['MAC_DEVELOPER_ID_SIGNING'])
+          (p/'certificate.p12').write_bytes(base64.b64decode(m['p12']))
+          (p/'password').write_text(m['password'])
+          (p/'AuthKey.p8').write_text(os.environ['ASC_KEY_P8'].strip()+'\n')
+          PY
+          KEYCHAIN_PASSWORD=$(openssl rand -hex 32)
+          KEYCHAIN="$KEY_DIR/signing.keychain-db"
+          CERT_PASSWORD=$(cat "$KEY_DIR/password")
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN"
+          openssl pkcs12 -in "$KEY_DIR/certificate.p12" -passin "file:$KEY_DIR/password" -nodes -out "$KEY_DIR/identity.pem"
+          openssl pkcs12 -export -in "$KEY_DIR/identity.pem" -out "$KEY_DIR/compatible.p12" -passout "file:$KEY_DIR/password" -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
+          rm "$KEY_DIR/identity.pem"
+          security import "$KEY_DIR/compatible.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          curl --fail --silent --show-error https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$KEY_DIR/intermediate.cer"
+          security import "$KEY_DIR/intermediate.cer" -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -v team="$APPLE_TEAM_ID" '/Developer ID Application:/ && index($0, "(" team ")") {print $2}')
+          test -n "$IDENTITY"
+          test "$(printf '%s\n' "$IDENTITY" | wc -l | tr -d ' ')" = 1
+          WORK=$(mktemp -d "$RUNNER_TEMP/td-sign.XXXXXX")
+          cd "$WORK"
+          mkdir -p staging output
+          APP_SOURCE=$(find "$GITHUB_WORKSPACE/td-native/desktop/release-stage/$TD_COMPONENT" -maxdepth 1 -name '*.app' -type d)
+          test -d "$APP_SOURCE"
+          APP="staging/$(basename "$APP_SOURCE")"
+          ditto "$APP_SOURCE" "$APP"
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
+          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch arm64 x86_64
+          # Sign real Mach-O files inside the runtime before sealing the outer app.
+          while IFS= read -r -d '' file; do
+            if file -b "$file" | grep -q 'Mach-O'; then
+              if [[ "$(basename "$file")" == node ]]; then
+                codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime --entitlements "$GITHUB_WORKSPACE/td-native/desktop/scripts/node-jit.plist" "$file"
+              else
+                codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime "$file"
+              fi
+            fi
+          done < <(find "$APP/Contents/Resources" -type f -print0)
+          codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime "$APP"
+          codesign --verify --deep --strict "$APP"
+          bash "$GITHUB_WORKSPACE/td-native/desktop/scripts/test-mac-runtime.sh" "$APP" "$TD_COMPONENT"
+          codesign -d --verbose=4 "$APP" 2> output/signature.txt
+          grep -q "TeamIdentifier=$APPLE_TEAM_ID" output/signature.txt
+          grep -q 'Authority=Developer ID Application:' output/signature.txt
+          FINAL="output/$(basename "$APP" .app)-universal.dmg"
+          # DiskImages can temporarily hold a busy device on hosted macOS.
+          # Use a fresh output path for each attempt and never sign a partial image.
+          for attempt in 1 2 3 4 5; do
+            TEMP_DMG="$RUNNER_TEMP/td-$TD_COMPONENT-$attempt.dmg"
+            if /usr/bin/hdiutil create -volname "$(basename "$APP" .app)" -srcfolder staging -ov -format UDZO "$TEMP_DMG"; then
+              mv "$TEMP_DMG" "$FINAL"
+              break
+            fi
+            echo "::warning::Disk image creation attempt $attempt failed"
+            rm -f "$TEMP_DMG"
+            if [[ "$attempt" == 5 ]]; then exit 1; fi
+            sleep "$((attempt * 15))"
+          done
+          test -s "$FINAL"
+          /usr/bin/hdiutil verify "$FINAL"
+          codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp "$FINAL"
+          xcrun notarytool submit "$FINAL" --key "$KEY_DIR/AuthKey.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 20m --output-format json > output/notary.json
+          python3 -c 'import json; assert json.load(open("output/notary.json"))["status"]=="Accepted"'
+          xcrun stapler staple "$FINAL"
+          xcrun stapler validate "$FINAL"
+          spctl -a -t open --context context:primary-signature -v "$FINAL"
+          CHECK_MOUNT=$(mktemp -d "$RUNNER_TEMP/td-verify.XXXXXX")
+          hdiutil attach "$FINAL" -readonly -nobrowse -mountpoint "$CHECK_MOUNT"
+          CHECK_APP=$(find "$CHECK_MOUNT" -maxdepth 1 -name '*.app' -type d)
+          bash "$GITHUB_WORKSPACE/td-native/desktop/scripts/test-mac-runtime.sh" "$CHECK_APP" "$TD_COMPONENT" || { hdiutil detach "$CHECK_MOUNT"; exit 1; }
+          hdiutil detach "$CHECK_MOUNT"
+          (cd output && shasum -a 256 "$(basename "$FINAL")" > SHA256SUMS.txt)
+          mv output "$GITHUB_WORKSPACE/td-native/desktop/signed-$TD_COMPONENT"
+          rm -rf "$WORK"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: td-notarized-mac-owner
+          path: td-native/desktop/signed-owner/
           if-no-files-found: error

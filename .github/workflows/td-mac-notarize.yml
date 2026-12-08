@@ -22,6 +22,8 @@ jobs:
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
+      - uses: actions/checkout@v4
+      - run: /usr/bin/arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
       - name: Check signing prerequisites
         run: |
           for name in MAC_DEVELOPER_ID_SIGNING ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do
@@ -81,11 +83,16 @@ jobs:
           # Sign real Mach-O files inside the runtime before sealing the outer app.
           while IFS= read -r -d '' file; do
             if file -b "$file" | grep -q 'Mach-O'; then
-              codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime "$file"
+              if [[ "$(basename "$file")" == node ]]; then
+                codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime --entitlements "$GITHUB_WORKSPACE/td-native/desktop/scripts/node-jit.plist" "$file"
+              else
+                codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime "$file"
+              fi
             fi
           done < <(find "$APP/Contents/Resources" -type f -print0)
           codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime "$APP"
           codesign --verify --deep --strict "$APP"
+          bash "$GITHUB_WORKSPACE/td-native/desktop/scripts/test-mac-runtime.sh" "$APP" "${{ matrix.component }}"
           codesign -d --verbose=4 "$APP" 2> output/signature.txt
           grep -q "TeamIdentifier=$APPLE_TEAM_ID" output/signature.txt
           grep -q 'Authority=Developer ID Application:' output/signature.txt
@@ -97,6 +104,11 @@ jobs:
           xcrun stapler staple "$FINAL"
           xcrun stapler validate "$FINAL"
           spctl -a -t open --context context:primary-signature -v "$FINAL"
+          CHECK_MOUNT=$(mktemp -d "$RUNNER_TEMP/td-verify.XXXXXX")
+          hdiutil attach "$FINAL" -readonly -nobrowse -mountpoint "$CHECK_MOUNT"
+          CHECK_APP=$(find "$CHECK_MOUNT" -maxdepth 1 -name '*.app' -type d)
+          bash "$GITHUB_WORKSPACE/td-native/desktop/scripts/test-mac-runtime.sh" "$CHECK_APP" "${{ matrix.component }}" || { hdiutil detach "$CHECK_MOUNT"; exit 1; }
+          hdiutil detach "$CHECK_MOUNT"
           shasum -a 256 "$FINAL" > output/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
