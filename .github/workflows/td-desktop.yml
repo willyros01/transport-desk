@@ -34,6 +34,7 @@ jobs:
           node test-onboarding.cjs
           node test-owner-desktop.cjs
           node test-simulator-control.cjs
+          node test-desktop-service.cjs
   native:
     needs: regression
     strategy:

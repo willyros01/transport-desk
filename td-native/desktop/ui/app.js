@@ -11,7 +11,14 @@ for(const [id,action] of [['simStart','sim-start'],['simGenerate','sim-generate'
 $('simStop').addEventListener('click',async()=>{if(!confirm('Stop the laboratory landscape?'))return;const b=$('simStop');b.disabled=true;try{await invoke('sim-stop');await new Promise(r=>setTimeout(r,1200));await simStatus();notice('Stop requested.')}catch(e){notice(String(e),true);b.disabled=false}});
 
 async function serviceDefaults(){const d=await invoke('service-defaults'),f=$('serviceForm');f.elements.bind.replaceChildren(...d.addresses.map(x=>new Option(x.name+' — '+x.address,x.address)));for(const k of ['bind','publicOrigin','serverUrl','serverCaCert'])f.elements[k].value=d[k]||''}
-async function serviceStatus(){const s=await invoke('service-status');$('serviceStatus').textContent=s.running?'Running — HTTPS health check passed':s.configured?'Configured — stopped':'Configuration required';$('serviceAddress').textContent=s.publicOrigin?'Browser address: '+s.publicOrigin:'';$('serviceStart').disabled=!s.configured||s.running}
+let serviceInfo;
+async function serviceStatus(){const s=await invoke('service-status');serviceInfo=s;$('serviceStatus').textContent=s.running?'Running — HTTPS health check passed':s.configured?'Configured — stopped':'Configuration required';$('serviceAddress').textContent=s.publicOrigin?'Browser address: '+s.publicOrigin:'';$('serviceStart').disabled=!s.configured||s.running;$('serviceStop').disabled=!s.running;const c=await window.__TAURI__.core.invoke('component');$('openOperations').hidden=c!=='client'||!s.running}
 $('serviceForm').addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget,b=f.querySelector('button');if(b.disabled)return;b.disabled=true;try{await invoke('service-configure',Object.fromEntries(new FormData(f)));await serviceStatus();notice('Configuration saved successfully.')}catch(e){notice(String(e),true)}finally{b.disabled=false}});
 $('serviceStart').onclick=async()=>{const b=$('serviceStart');b.disabled=true;try{notice('Starting and checking HTTPS…');await invoke('service-start');await serviceStatus();notice('Service started successfully.')}catch(e){notice(String(e),true);await serviceStatus()}};
 $('serviceRefresh').onclick=()=>serviceStatus().catch(e=>notice(String(e),true));
+
+$('serviceStop').onclick=async()=>{if(!confirm('Stop this service?'))return;const b=$('serviceStop');b.disabled=true;try{await invoke('service-stop');await serviceStatus();notice('Service stopped successfully.')}catch(e){notice(String(e),true);await serviceStatus()}};
+
+$('openOperations').onclick=()=>window.__TAURI__.core.invoke('open_operations',{url:serviceInfo.publicOrigin}).catch(e=>notice(String(e),true));
+
+let size=Number(localStorage.getItem("td-text-size")||1);function applySize(){document.documentElement.style.fontSize=[18,22,27][size]+"px";$("textSize").textContent=["A","A+","A++"][size]}applySize();$("textSize").onclick=()=>{size=(size+1)%3;localStorage.setItem("td-text-size",String(size));applySize()};

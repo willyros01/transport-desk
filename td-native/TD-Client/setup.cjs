@@ -12,6 +12,7 @@ async function main(){
  let input={...old};
  if(options.includes('--desktop-json')){
   const supplied=JSON.parse(fs.readFileSync(0,'utf8'));
+  if(old.tlsSource==='company')throw Error('Existing company TLS settings are preserved. Use advanced configuration to update them.');
   const {choices,origin,port}=require('./shared/network-setup.cjs');
   const bind=supplied.bind;
   if(!choices().some(x=>x.address===bind))throw Error('Choose an available local listening address.');
