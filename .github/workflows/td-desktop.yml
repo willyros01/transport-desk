@@ -110,7 +110,7 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == macOS ]]; then
             npx tauri build --config src-tauri/component.conf.json --target universal-apple-darwin
-            lipo -verify_arch arm64 x86_64 src-tauri/target/universal-apple-darwin/release/transport-desk-desktop
+            lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch arm64 x86_64
           else
             npx tauri build --config src-tauri/component.conf.json
           fi
