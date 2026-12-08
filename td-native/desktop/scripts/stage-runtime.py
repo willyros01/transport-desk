@@ -7,7 +7,7 @@ root=python.parent if os.name=='nt' else python.parent.parent
 target=dst/'python'
 shutil.copytree(root,target,symlinks=False,dirs_exist_ok=True)
 exe=target/('python.exe' if os.name=='nt' else 'bin/python3')
-env={**os.environ,'PIP_BREAK_SYSTEM_PACKAGES':'1'}
-subprocess.run([str(exe),'-m','ensurepip','--upgrade'],check=True,env=env)
-subprocess.run([str(exe),'-m','pip','install','--require-hashes','-r',str(pathlib.Path('../TD-Simulator/rfc-wheels/requirements.txt').resolve())],check=True,env=env)
+site=pathlib.Path(subprocess.check_output([str(exe),'-c','import sysconfig; print(sysconfig.get_path("purelib"))'],text=True).strip()).resolve()
+assert site.is_relative_to(target.resolve()), 'Refusing to modify external Python installation'
+subprocess.run(['uv','pip','install','--target',str(site),'--require-hashes','-r',str(pathlib.Path('../TD-Simulator/rfc-wheels/requirements.txt').resolve())],check=True)
 subprocess.run([str(exe),'-c','import saprfclib; import saprfclib.connection'],check=True)
