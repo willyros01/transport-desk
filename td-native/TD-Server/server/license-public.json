@@ -1,1 +1,9 @@
-{"version":1,"authorities":[]}
+{
+  "version": 1,
+  "authorities": [
+    {
+      "keyId": "a6bf9d1be9cfe61229a296c9",
+      "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAZC5icR4omV3OA7i0CVSbqPvMcY98id8uIsAK3DWELLM=\n-----END PUBLIC KEY-----\n"
+    }
+  ]
+}
