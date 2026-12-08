@@ -14,6 +14,20 @@ try{
  const result=invoke('owner-issue',{request,passphrase,organization:'Test',days:0});
  assert(result.key.startsWith('TD1.'));
  assert(fs.existsSync(result.keyFile));
- assert.equal(JSON.parse(fs.readFileSync(path.join(product,'server','license-public.json'))).authorities.length,1);
+ const exported=invoke('owner-export').authority;
+ assert.equal(JSON.parse(exported).keyId,JSON.parse(fs.readFileSync(path.join(home,'.transportdesk-owner','owner-public.json'))).keyId);
+ assert(!fs.existsSync(path.join(product,'server','license-public.json')));
+ const data=path.join(tmp,'data');process.env.TRANSPORT_DESK_REQUEST_DIR=data;fs.mkdirSync(data);
+ const licensing=require('./TD-Server/server/licensing.cjs');
+ assert(!licensing.status().ownerPrepared);
+ assert.equal(licensing.installAuthority(exported).keyId,JSON.parse(exported).keyId);
+ assert(licensing.status().ownerPrepared);
+ assert.equal(licensing.installAuthority(exported).keyId,JSON.parse(exported).keyId);
+ const actual=invoke('owner-issue',{request:licensing.status().requestCode,passphrase,organization:'Lab',days:0});
+ assert(licensing.activate({key:actual.key}).activated);
+ const other=path.join(tmp,'other');require('./TD-Owner/issuer.cjs').createAuthority(other,null,passphrase);
+ assert.throws(()=>licensing.installAuthority(fs.readFileSync(path.join(other,'owner-public.json'),'utf8')),/already pinned/);
+ assert(licensing.status().activated);
+ assert.equal(fs.readFileSync('TD-Server/server/license-public.json','utf8').trim(),'{"version":1,"authorities":[]}');
  console.log('PASS desktop owner bridge: status, create authority, public preparation, sign installation key');
 }finally{fs.rmSync(tmp,{recursive:true,force:true})}

@@ -122,3 +122,97 @@ jobs:
             td-native/desktop/src-tauri/target/**/bundle/**/*.exe
             td-native/desktop/src-tauri/target/**/bundle/**/*.deb
           if-no-files-found: error
+  sign:
+    needs: native
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [server, client, simulator, owner]
+    env:
+      MAC_DEVELOPER_ID_SIGNING: ${{ secrets.MAC_DEVELOPER_ID_SIGNING }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - name: Check signing prerequisites
+        run: |
+          for name in MAC_DEVELOPER_ID_SIGNING ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do
+            if [[ -z "${!name}" ]]; then echo "::error::Missing repository secret $name"; failed=1; fi
+          done
+          test "${failed:-0}" = 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: td-installer-macos-26-${{ matrix.component }}
+          path: input
+      - name: Sign nested binaries, notarize and staple
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY_DIR=$(mktemp -d "$RUNNER_TEMP/td-keys.XXXXXX")
+          export KEY_DIR
+          MOUNT=$(mktemp -d)
+          cleanup(){ hdiutil detach "$MOUNT" >/dev/null 2>&1 || true; security delete-keychain "$KEY_DIR/signing.keychain-db" >/dev/null 2>&1 || true; rm -rf "$KEY_DIR"; }
+          trap cleanup EXIT
+          python3 - <<'PY'
+          import os,json,base64,pathlib
+          p=pathlib.Path(os.environ['KEY_DIR']);m=json.loads(os.environ['MAC_DEVELOPER_ID_SIGNING'])
+          (p/'certificate.p12').write_bytes(base64.b64decode(m['p12']))
+          (p/'password').write_text(m['password'])
+          (p/'AuthKey.p8').write_text(os.environ['ASC_KEY_P8'].strip()+'\n')
+          PY
+          KEYCHAIN_PASSWORD=$(openssl rand -hex 32)
+          KEYCHAIN="$KEY_DIR/signing.keychain-db"
+          CERT_PASSWORD=$(cat "$KEY_DIR/password")
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN"
+          openssl pkcs12 -in "$KEY_DIR/certificate.p12" -passin "file:$KEY_DIR/password" -nodes -out "$KEY_DIR/identity.pem"
+          openssl pkcs12 -export -in "$KEY_DIR/identity.pem" -out "$KEY_DIR/compatible.p12" -passout "file:$KEY_DIR/password" -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1
+          rm "$KEY_DIR/identity.pem"
+          security import "$KEY_DIR/compatible.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          curl --fail --silent --show-error https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$KEY_DIR/intermediate.cer"
+          security import "$KEY_DIR/intermediate.cer" -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -v team="$APPLE_TEAM_ID" '/Developer ID Application:/ && index($0, "(" team ")") {print $2}')
+          test -n "$IDENTITY"
+          test "$(printf '%s\n' "$IDENTITY" | wc -l | tr -d ' ')" = 1
+          DMG=$(find input -name '*.dmg' -type f)
+          test -f "$DMG"
+          hdiutil attach "$DMG" -readonly -nobrowse -mountpoint "$MOUNT"
+          mkdir -p staging output
+          APP_SOURCE=$(find "$MOUNT" -maxdepth 1 -name '*.app' -type d)
+          APP="staging/$(basename "$APP_SOURCE")"
+          ditto "$APP_SOURCE" "$APP"
+          hdiutil detach "$MOUNT"
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
+          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch arm64 x86_64
+          # Sign real Mach-O files inside the runtime before sealing the outer app.
+          while IFS= read -r -d '' file; do
+            if file -b "$file" | grep -q 'Mach-O'; then
+              codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime "$file"
+            fi
+          done < <(find "$APP/Contents/Resources" -type f -print0)
+          codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp --options runtime "$APP"
+          codesign --verify --deep --strict "$APP"
+          codesign -d --verbose=4 "$APP" 2> output/signature.txt
+          grep -q "TeamIdentifier=$APPLE_TEAM_ID" output/signature.txt
+          grep -q 'Authority=Developer ID Application:' output/signature.txt
+          FINAL="output/$(basename "$DMG")"
+          hdiutil create -volname "$(basename "$APP" .app)" -srcfolder staging -ov -format UDZO "$FINAL"
+          codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp "$FINAL"
+          xcrun notarytool submit "$FINAL" --key "$KEY_DIR/AuthKey.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait --timeout 20m --output-format json > output/notary.json
+          python3 -c 'import json; assert json.load(open("output/notary.json"))["status"]=="Accepted"'
+          xcrun stapler staple "$FINAL"
+          xcrun stapler validate "$FINAL"
+          spctl -a -t open --context context:primary-signature -v "$FINAL"
+          shasum -a 256 "$FINAL" > output/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: td-notarized-mac-${{ matrix.component }}
+          path: output/
+          if-no-files-found: error

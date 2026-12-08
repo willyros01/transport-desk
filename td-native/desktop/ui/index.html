@@ -3,15 +3,15 @@
 <main><header><button id="textSize" type="button">A+</button><small>TRANSPORT DESK · 0.5.0 DEVELOPMENT</small><h1 id="title">Desktop control panel</h1></header>
 <p id="notice" role="status">Checking application…</p>
 <section id="owner" hidden><h2>Owner licensing</h2><p id="status"></p>
-<form id="create"><h3>Initialize owner authority</h3><label>Server product folder<input name="product" required></label><label>Owner passphrase<input name="passphrase" type="password" minlength="16" required></label><label>Confirm passphrase<input name="confirm" type="password" required></label><button>Initialize authority</button></form>
-<form id="prepare"><h3>Prepare a server package</h3><label>Server product folder<input name="product" required></label><button>Install public verification key</button></form>
+<form id="create"><h3>Initialize owner authority</h3><label>Owner passphrase<input name="passphrase" type="password" minlength="16" required></label><label>Confirm passphrase<input name="confirm" type="password" required></label><button>Initialize authority</button></form>
+<form id="prepare"><h3>Export public verification key</h3><button>Show public authority</button><label>Copy this public authority into TD Server<textarea id="authorityOut" readonly></textarea></label></form>
 <form id="issue"><h3>Issue installation key</h3><label>Installation request code<textarea name="request" required></textarea></label><label>Organization<input name="organization" required></label><label>Validity in days (0 = no expiry)<input name="days" type="number" min="0" max="3650" value="0"></label><label>Owner passphrase<input name="passphrase" type="password" required></label><button>Issue one-time key</button></form>
 <label id="result" hidden>Issued key<textarea readonly id="key"></textarea></label></section>
 <section id="simulator" hidden><h2>SAP laboratory</h2><p id="simStatus"></p>
 <form id="simStart"><label>Lab-only RFC password<input name="password" type="password" minlength="8" required></label><button>Start DEV, QAS and PRD</button></form>
 <button id="simStop" type="button">Stop landscape</button>
 <form id="simGenerate"><label>Random transports<input name="count" type="number" min="1" max="500" value="100" required></label><button>Generate transports</button></form><p>Transport Organizer: http://127.0.0.1:8780 on this computer.</p></section>
-<section id="service" hidden><h2>Network configuration</h2><p id="serviceStatus"></p>
+<section id="service" hidden><form id="authorityImport" hidden><h2>Owner public verification key</h2><p>Paste the public authority from your trusted owner utility. Verify the key ID with the owner before confirming. This pins the authority locally and never modifies the application.</p><label>Public authority JSON<textarea name="authority" required></textarea></label><button>Confirm owner authority</button></form><h2>Network configuration</h2><p id="serviceStatus"></p>
 <form id="serviceForm"><label>Listening address<select name="bind"></select></label><label>Browser HTTPS address<input name="publicOrigin" required></label><label>TD Server HTTPS address<input name="serverUrl" required></label><label>Server public CA certificate file<input name="serverCaCert"></label><button>Confirm configuration</button></form>
 <button id="serviceStart">Start background service</button><button id="serviceStop">Stop service</button><button id="serviceRefresh">Check status</button><p id="serviceAddress"></p><button id="openOperations" hidden>Open Transport Desk</button></section>
 <section id="pending" hidden><h2>Development preview</h2><p>The native service controls are not ready. Use the existing tested laboratory launchers for now.</p></section>

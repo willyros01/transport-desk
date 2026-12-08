@@ -10,10 +10,12 @@ const defaultStore=path.join(os.homedir(),'.transportdesk-owner');
 
 function createAuthority(store, product, passphrase) {
   if (typeof passphrase !== 'string' || passphrase.length < 16) throw new Error('Use an owner passphrase of at least 16 characters.');
+  if(product){
   const relative=path.relative(path.resolve(product),path.resolve(store));
   const reverse=path.relative(path.resolve(store),path.resolve(product));
   if(!relative||!relative.startsWith('..')||!reverse.startsWith('..'))throw new Error('Keep the private owner key store in a separate directory, outside the customer product directory.');
   if(!fs.existsSync(path.join(product,'server/server.cjs')))throw new Error('Choose the Transport Desk product folder. No owner key was created.');
+  }
   fs.mkdirSync(store, {recursive: true, mode: 0o700});
   const privateFile = path.join(store, 'owner-private.pem');
   if (fs.existsSync(privateFile)) throw new Error('An owner authority already exists. Existing keys were not replaced.');
@@ -23,10 +25,11 @@ function createAuthority(store, product, passphrase) {
   const keyId = crypto.createHash('sha256').update(publicKey).digest('hex').slice(0, 24);
   fs.writeFileSync(privateFile, privateKey, {flag: 'wx', mode: 0o600});
   fs.writeFileSync(path.join(store, 'owner-public.json'), JSON.stringify({keyId, publicKey}, null, 2), {flag: 'wx', mode: 0o600});
-  prepareProduct(store, product);
+  if(product) prepareProduct(store, product);
   return keyId;
 }
 function prepareProduct(store, product) {
+  if (/\.app(?:[\\/]|$)/i.test(fs.realpathSync(product))) throw new Error('Do not modify a signed application. Export the public authority from TD Owner and import it in TD Server.');
   const authority = JSON.parse(fs.readFileSync(path.join(store, 'owner-public.json')));
   const destination = path.join(product, 'server', 'license-public.json');
   if (!fs.existsSync(path.join(product, 'server', 'server.cjs'))) throw new Error('Select the Transport Desk product folder, not the private owner-tools folder.');
