@@ -3,6 +3,9 @@ on:
   push:
     branches: [td-simulator-transport-files]
   workflow_dispatch:
+concurrency:
+  group: td-simulator-transport-files-build
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -25,11 +28,21 @@ jobs:
       - name: Regression tests
         working-directory: td-native
         run: |
+          npm ci --prefix TD-Server/server
+          npm ci --prefix TD-Server/shared
+          npm ci --prefix TD-Client/shared
           python -m pip download --only-binary=:all: --require-hashes -r TD-Simulator/rfc-wheels/requirements.txt -d TD-Simulator/rfc-wheels
           python -m venv TD-Simulator/.venv
           TD-Simulator/.venv/bin/python -m pip install --no-index --find-links TD-Simulator/rfc-wheels --require-hashes -r TD-Simulator/rfc-wheels/requirements.txt
-          TD-Simulator/.venv/bin/python TD-Simulator/test_transport_store.py
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          node test-install.cjs
+          node test-tls.cjs
+          node test-onboarding-handler.cjs
+          node test-onboarding.cjs
+          node test-owner-desktop.cjs
           node test-simulator-control.cjs
+          node test-desktop-service.cjs
       - uses: astral-sh/setup-uv@v6
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
@@ -40,6 +53,9 @@ jobs:
           uv run --no-project --python 3.12 python scripts/stage-runtime.py "runtime-stage/$arch" "$(node -p process.execPath)" "$(uv python find --managed-python 3.12)"
       - name: Install build dependencies once
         run: |
+          npm ci --prefix ../TD-Server/server
+          npm ci --prefix ../TD-Server/shared
+          npm ci --prefix ../TD-Client/shared
           npm install --no-save @tauri-apps/cli@2
           node scripts/icon.cjs
           npx tauri icon td-icon.svg
@@ -49,6 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
+          node -e 'const fs=require("fs"),p="src-tauri/component.conf.json",c=JSON.parse(fs.readFileSync(p));c.version="0.5.1";fs.writeFileSync(p,JSON.stringify(c))'
           mkdir -p "release-stage/$TD_COMPONENT"
           rm -rf src-tauri/target/release/bundle
           npx tauri build --config src-tauri/component.conf.json
@@ -59,6 +76,16 @@ jobs:
           name: td-installer-ubuntu-24.04-simulator
           path: td-native/desktop/release-stage/simulator/
           if-no-files-found: error
+  linux_arm64:
+    name: linux_arm64
+    runs-on: ubuntu-24.04-arm
+    needs: linux_amd64
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: td-native/desktop
+    steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -73,6 +100,9 @@ jobs:
           uv run --no-project --python 3.12 python scripts/stage-runtime.py "runtime-stage/$arch" "$(node -p process.execPath)" "$(uv python find --managed-python 3.12)"
       - name: Install build dependencies once
         run: |
+          npm ci --prefix ../TD-Server/server
+          npm ci --prefix ../TD-Server/shared
+          npm ci --prefix ../TD-Client/shared
           npm install --no-save @tauri-apps/cli@2
           node scripts/icon.cjs
           npx tauri icon td-icon.svg
@@ -82,6 +112,7 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
+          node -e 'const fs=require("fs"),p="src-tauri/component.conf.json",c=JSON.parse(fs.readFileSync(p));c.version="0.5.1";fs.writeFileSync(p,JSON.stringify(c))'
           mkdir -p "release-stage/$TD_COMPONENT"
           rm -rf src-tauri/target/release/bundle
           npx tauri build --config src-tauri/component.conf.json
@@ -115,6 +146,9 @@ jobs:
           uv run --no-project --python 3.12 python scripts/stage-runtime.py "runtime-stage/$arch" "$(node -p process.execPath)" "$(uv python find --managed-python 3.12)"
       - name: Install build dependencies once
         run: |
+          npm ci --prefix ../TD-Server/server
+          npm ci --prefix ../TD-Server/shared
+          npm ci --prefix ../TD-Client/shared
           npm install --no-save @tauri-apps/cli@2
           node scripts/icon.cjs
           npx tauri icon td-icon.svg
@@ -124,6 +158,7 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
+          node -e 'const fs=require("fs"),p="src-tauri/component.conf.json",c=JSON.parse(fs.readFileSync(p));c.version="0.5.1";fs.writeFileSync(p,JSON.stringify(c))'
           mkdir -p "release-stage/$TD_COMPONENT"
           rm -rf src-tauri/target/release/bundle
           npx tauri build --config src-tauri/component.conf.json
@@ -181,6 +216,9 @@ jobs:
           architecture: arm64
       - name: Install build dependencies once
         run: |
+          npm ci --prefix ../TD-Server/server
+          npm ci --prefix ../TD-Server/shared
+          npm ci --prefix ../TD-Client/shared
           npm install --no-save @tauri-apps/cli@2
           node scripts/icon.cjs
           npx tauri icon td-icon.svg
@@ -190,6 +228,7 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
+          node -e 'const fs=require("fs"),p="src-tauri/component.conf.json",c=JSON.parse(fs.readFileSync(p));c.version="0.5.1";fs.writeFileSync(p,JSON.stringify(c))'
           mkdir -p "release-stage/$TD_COMPONENT"
           rm -rf src-tauri/target/universal-apple-darwin/release/bundle
           npx tauri build --config src-tauri/component.conf.json --target universal-apple-darwin --bundles app
