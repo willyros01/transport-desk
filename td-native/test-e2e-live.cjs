@@ -1,5 +1,5 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict'),{execFileSync,spawn}=require('node:child_process'),{chromium}=require('playwright');
-const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'td-e2e-')),home=path.join(tmp,'home');fs.mkdirSync(home);
+const tmp=fs.mkdtempSync(path.join(fs.realpathSync.native(process.env.RUNNER_TEMP||os.tmpdir()),'td-e2e-')),home=path.join(tmp,'home');fs.mkdirSync(home);
 const installed=process.env.TD_INSTALLED_ROOT?path.resolve(process.env.TD_INSTALLED_ROOT):null;
 const nativeNode=p=>installed?path.join(p,'runtime',process.arch,process.platform==='win32'?'node.exe':'node'):process.execPath;
 const python=installed?path.join(installed,'simulator','runtime',process.arch,'python',process.platform==='win32'?'python.exe':'bin/python3'):path.resolve('TD-Simulator/.venv/bin/python'),env={...process.env,HOME:home,USERPROFILE:home,TD_PYTHON:python};

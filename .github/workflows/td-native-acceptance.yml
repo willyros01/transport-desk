@@ -90,6 +90,10 @@ jobs:
           test -n "$(ls -A "release-stage/$TD_COMPONENT")"
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows-install.ps1 -Component "$TD_COMPONENT"
           test -d "$RUNNER_TEMP/td-installed/$TD_COMPONENT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: td-windows-candidates-not-for-release
+          path: td-native/desktop/release-stage/
       - name: Run installed-package end-to-end test
         working-directory: td-native
         run: |
