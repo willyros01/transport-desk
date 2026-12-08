@@ -7,7 +7,7 @@ const {storeRoot, read, write, error} = require('./model.cjs');
 const file = path.join(storeRoot, 'local-identities.json');
 const token = () => randomBytes(32).toString('base64url');
 const digest = value => createHash('sha256').update(value).digest();
-let bootstrapToken;
+
 const attempts = new Map();
 
 function state() { return fs.existsSync(file) ? read(file) : {version: 1, users: {}}; }
@@ -48,18 +48,11 @@ function verify(userId, password, remote = '') {
   }
   attempts.delete(key); attempts.delete('login:' + remote); return true;
 }
-function beginBootstrap(accounts) {
-  if (accounts().some(user => user.admin && user.enabled && !user.demo)) return;
-  bootstrapToken = token();
-  console.log('First administrator setup key: ' + bootstrapToken);
-  console.log('Open the client, create your administrator and enter this one-use key. No users are pre-created.');
-}
+function beginBootstrap() {}
 function checkBootstrap(candidate) {
-  throttle('bootstrap');
-  if (!bootstrapToken || typeof candidate !== 'string' || candidate.length > 256 ||
-      !timingSafeEqual(digest(candidate), digest(bootstrapToken))) {
-    failure('bootstrap'); throw error(403, 'The first-administrator setup key is invalid or has already been used.');
-  }
+ throttle('bootstrap');
+ try{return require('./licensing.cjs').verifyAdmin(candidate);}
+ catch(e){failure('bootstrap');throw e;}
 }
-function consumeBootstrap() { bootstrapToken = undefined; attempts.delete('bootstrap'); }
+function consumeBootstrap(){attempts.delete('bootstrap');}
 module.exports = {setPassword, validatePassword, verify, revision, beginBootstrap, checkBootstrap, consumeBootstrap};

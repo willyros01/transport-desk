@@ -358,8 +358,7 @@ async function initialize() {
   $('#bootstrap').hidden = !session.licensing.activated || !session.bootstrapRequired;
   $('#sign-in').hidden = !session.licensing.activated || session.bootstrapRequired || Boolean(session.user);
   $('#workspace').hidden = !session.licensing.activated || !session.user;
-  $('#installation-request').value = session.licensing.requestCode;
-  $('#activation-owner-status').textContent = session.licensing.ownerPrepared ? 'Send this request code to the owner for an installation-specific key.' : 'The owner must prepare this package with the owner verification key before issuing licenses.';
+  $('#activation-owner-status').textContent = session.licensing.ownerPrepared ? 'Enter the license supplied by your owner.' : 'This server build has no trusted owner verification key. Contact the release owner.';
   if (!session.licensing.activated || session.bootstrapRequired) return;
   $('#demo-sign-in').hidden = !session.localLoginAvailable;
   $('#company-sign-in').hidden = !session.ssoConfigured;
@@ -612,10 +611,6 @@ setInterval(() => {
   }
 }, 5000);
 
-$('#copy-installation-request').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText($('#installation-request').value); notice('Installation request copied. Send it to the owner.'); }
-  catch { $('#installation-request').focus(); $('#installation-request').select(); notice('Select and copy the request code shown above.'); }
-});
 for (const [formId, endpoint, pending, success] of [
   ['#activation-form', '/api/license/activate', 'Activating installation…', 'Installation activated successfully. Create your first administrator below.'],
   ['#bootstrap-form', '/auth/bootstrap', 'Creating administrator…', 'Administrator created successfully. Continue with configuration or sign in if prompted.']

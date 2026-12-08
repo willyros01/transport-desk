@@ -12,6 +12,15 @@ if(component==='simulator')fs.copyFileSync(path.join(desktop,'simulator.cjs'),pa
 fs.cpSync(path.resolve(runtime),path.join(payload,'runtime'),{recursive:true});
 const node=path.join(payload,'runtime',process.arch,process.platform==='win32'?'node.exe':'node');if(!fs.existsSync(node))throw Error('Bundled node runtime missing.');
 fs.cpSync(path.join(root,names[component]),path.join(payload,'application'),{recursive:true,filter:p=>!/(?:^|[\\/])(?:\.venv|__pycache__|data|owner-private\.pem|issued-keys\.json)(?:[\\/]|$)/.test(p)});
+if(component==='server'){
+ const crypto=require('node:crypto');
+ const target=path.join(payload,'application/server/license-public.json');
+ const existing=JSON.parse(fs.readFileSync(target,'utf8'));
+ const a=existing.authorities;
+ if(!Array.isArray(a)||a.length!==1)throw Error('Release blocked: exactly one trusted owner public key must be embedded at build time.');
+ const key=crypto.createPublicKey(a[0].publicKey);
+ if(key.asymmetricKeyType!=='ed25519'||!a[0].publicKey.startsWith('-----BEGIN PUBLIC KEY-----')||crypto.createHash('sha256').update(key.export({format:'pem',type:'spki'})).digest('hex').slice(0,24)!==a[0].keyId)throw Error('Release blocked: invalid owner verification key.');
+}
 const config={productName:names[component],identifier:'com.cuberoot.transportdesk.'+component,bundle:{resources:{'../payload/':'payload/'},targets:process.platform==='darwin'?['dmg']:process.platform==='win32'?['nsis']:['deb']}};
 fs.writeFileSync(path.join(desktop,'src-tauri','component.conf.json'),JSON.stringify(config,null,2));
 console.log('Staged '+component+'; set TD_COMPONENT='+component+' for compilation.');

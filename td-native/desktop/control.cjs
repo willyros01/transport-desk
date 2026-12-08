@@ -13,10 +13,6 @@ async function main(){
  }
  if(['server','client'].includes(component)){
    const service=require('./service.cjs');
-   if(action==='server-authority-import' && component==='server'){
-     process.env.TRANSPORT_DESK_REQUEST_DIR=path.join(os.homedir(),process.platform==='darwin'?'Library/Application Support/TransportDesk-CS':'.transportdesk-cs','data');
-     return require('./application/server/licensing.cjs').installAuthority(body.authority);
-   }
    if(action==='service-defaults')return service.defaults();
    if(action==='service-status')return service.status();
    if(action==='service-configure')return service.configure(body);
@@ -32,8 +28,7 @@ async function main(){
  }
  if(action==='owner-export')return {authority:fs.readFileSync(path.join(store,'owner-public.json'),'utf8')};
  if(action==='owner-issue'){
-   const result=owner.issue(store,body.passphrase,body.request,body.organization,Number(body.days||0));
-   return {...result,key:fs.readFileSync(result.keyFile,'utf8').trim()};
+   return owner.issue(store,body.passphrase,body.organization,Number(body.days||0));
  }
  throw Error('Unsupported control action.');
 }
