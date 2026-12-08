@@ -1,0 +1,57 @@
+'use strict';
+require('reflect-metadata');
+const fs = require('node:fs');
+const path = require('node:path');
+const net = require('node:net');
+const crypto = require('node:crypto');
+const x509 = require('@peculiar/x509');
+x509.cryptoProvider.set(crypto.webcrypto);
+const algorithm = {name:'RSASSA-PKCS1-v1_5',hash:'SHA-256',publicExponent:new Uint8Array([1,0,1]),modulusLength:2048};
+const day = 86400_000;
+const serial = () => '01' + crypto.randomBytes(15).toString('hex');
+function write(file, bytes) {
+ const temp=file+'.'+crypto.randomUUID()+'.tmp';
+ try { fs.writeFileSync(temp,bytes,{mode:0o600,flag:'wx'}); fs.renameSync(temp,file); fs.chmodSync(file,0o600); }
+ finally { fs.rmSync(temp,{force:true}); }
+}
+function readCert(file) { return new crypto.X509Certificate(fs.readFileSync(file)); }
+function matches(cert,key) { return cert.checkPrivateKey(crypto.createPrivateKey(fs.readFileSync(key))); }
+function usable(cert) { return Date.parse(cert.validFrom)<=Date.now() && Date.parse(cert.validTo)>Date.now()+7*day; }
+async function pemKey(key) { return crypto.KeyObject.from(key).export({type:'pkcs8',format:'pem'}); }
+/** Create a private local CA and hostname-validated HTTPS certificate without external programs. */
+async function ensureCertificates({directory,hostname='localhost',names=[hostname,'localhost'],ips=['127.0.0.1'],caName='Transport Desk Local Test CA'}) {
+ fs.mkdirSync(directory,{recursive:true,mode:0o700});fs.chmodSync(directory,0o700);
+ const rootKey=path.join(directory,'root.key'),rootCert=path.join(directory,'root.crt');
+ const key=path.join(directory,'server.key'),cert=path.join(directory,'server.crt');
+ if(fs.existsSync(rootKey)!==fs.existsSync(rootCert)) throw new Error('The TLS authority is incomplete. Restore its matching root.key and root.crt; existing trust was preserved.');
+ if(!fs.existsSync(rootCert)) {
+  const keys=await crypto.webcrypto.subtle.generateKey(algorithm,true,['sign','verify']);
+  const authority=await x509.X509CertificateGenerator.createSelfSigned({serialNumber:serial(),name:[{CN:[caName]}],keys,
+   notBefore:new Date(Date.now()-5*60000),notAfter:new Date(Date.now()+1825*day),signingAlgorithm:algorithm,
+   extensions:[new x509.BasicConstraintsExtension(true,0,true),new x509.KeyUsagesExtension(x509.KeyUsageFlags.keyCertSign|x509.KeyUsageFlags.cRLSign,true),await x509.SubjectKeyIdentifierExtension.create(keys.publicKey)]});
+  write(rootKey,await pemKey(keys.privateKey));write(rootCert,authority.toString('pem'));
+ }
+ const ca=readCert(rootCert);
+ if(!ca.ca||!matches(ca,rootKey)||!ca.verify(ca.publicKey)||!usable(ca)) throw new Error('The existing TLS authority is invalid or nearing expiry. Supply renewed certificates before continuing.');
+ const dns=[...new Set(names)].filter(n=>!net.isIP(n));
+ const addresses=[...new Set([...ips,...names.filter(n=>net.isIP(n))])];
+ if(dns.some(n=>!/^[a-zA-Z0-9][a-zA-Z0-9.-]{0,250}$/.test(n))||addresses.some(n=>!net.isIP(n))) throw new Error('Invalid DNS name or IP address in TLS configuration.');
+ let existing;try{existing=readCert(cert);}catch(error){if(error.code!=='ENOENT')throw error;}
+ const covered=existing&&fs.existsSync(key)&&matches(existing,key)&&existing.verify(ca.publicKey)&&usable(existing)&&dns.every(n=>existing.checkHost(n,{subject:'never'}))&&addresses.every(n=>existing.checkIP(n));
+ if(!covered) {
+  const signingKey=await crypto.webcrypto.subtle.importKey('pkcs8',crypto.createPrivateKey(fs.readFileSync(rootKey)).export({type:'pkcs8',format:'der'}),algorithm,false,['sign']);
+  const keys=await crypto.webcrypto.subtle.generateKey(algorithm,true,['sign','verify']);
+  const leaf=await x509.X509CertificateGenerator.create({serialNumber:serial(),subject:[{CN:[hostname]}],issuer:new x509.X509Certificate(fs.readFileSync(rootCert)).subject,
+   publicKey:keys.publicKey,signingKey,signingAlgorithm:algorithm,notBefore:new Date(Date.now()-5*60000),
+   notAfter:new Date(Math.min(Date.now()+365*day,Date.parse(ca.validTo))),extensions:[new x509.BasicConstraintsExtension(false,undefined,true),
+    new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature|x509.KeyUsageFlags.keyEncipherment,true),new x509.ExtendedKeyUsageExtension([x509.ExtendedKeyUsage.serverAuth]),
+    await x509.AuthorityKeyIdentifierExtension.create(ca.publicKey.export({type:'spki',format:'der'})),
+    new x509.SubjectAlternativeNameExtension([...dns.map(value=>({type:'dns',value})),...addresses.map(value=>({type:'ip',value}))])]});
+  write(key,await pemKey(keys.privateKey));write(cert,leaf.toString('pem'));
+ }
+ const verified=readCert(cert);
+ if(!matches(verified,key)||!verified.verify(ca.publicKey))throw new Error('Generated certificate verification failed.');
+ for(const file of [rootKey,rootCert,key,cert])fs.chmodSync(file,0o600);
+ return {key,cert,caCert:rootCert,renewed:!covered};
+}
+module.exports={ensureCertificates};

@@ -1,0 +1,16 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'../..'),desktop=path.join(root,'desktop');
+const names={server:'TD-Server',client:'TD-Client',simulator:'TD-Simulator',owner:'TD-Owner'};
+const component=process.argv[2],runtime=process.argv[3];
+if(!Object.hasOwn(names,component)||!runtime)throw Error('Usage: node stage.cjs owner|server|client|simulator /path/to/native-runtime');
+const payload=path.join(desktop,'payload');fs.rmSync(payload,{recursive:true,force:true});fs.mkdirSync(payload);
+fs.writeFileSync(path.join(payload,'COMPONENT'),component);
+fs.copyFileSync(path.join(desktop,'control.cjs'),path.join(payload,'control.cjs'));
+if(component==='simulator')fs.copyFileSync(path.join(desktop,'simulator.cjs'),path.join(payload,'simulator.cjs'));
+fs.cpSync(path.resolve(runtime),path.join(payload,'runtime'),{recursive:true});
+const node=path.join(payload,'runtime',process.platform==='win32'?'node.exe':'node');if(!fs.existsSync(node))throw Error('Bundled node runtime missing.');
+fs.cpSync(path.join(root,names[component]),path.join(payload,'application'),{recursive:true,filter:p=>!/(?:^|[\\/])(?:\.venv|__pycache__|data|owner-private\.pem|issued-keys\.json)(?:[\\/]|$)/.test(p)});
+const config={productName:names[component],identifier:'com.cuberoot.transportdesk.'+component,bundle:{resources:{'../payload/':'payload/'},targets:process.platform==='darwin'?['dmg']:process.platform==='win32'?['nsis']:['deb']}};
+fs.writeFileSync(path.join(desktop,'src-tauri','component.conf.json'),JSON.stringify(config,null,2));
+console.log('Staged '+component+'; set TD_COMPONENT='+component+' for compilation.');

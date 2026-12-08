@@ -1,0 +1,84 @@
+name: TD Desktop verification
+on:
+  push:
+    branches: [td-native-0.5]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: td-native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          npm ci --prefix TD-Server/server
+          npm ci --prefix TD-Server/shared
+          npm ci --prefix TD-Client/shared
+          python -m pip download --only-binary=:all: --require-hashes -r TD-Simulator/rfc-wheels/requirements.txt -d TD-Simulator/rfc-wheels
+          python -m venv TD-Simulator/.venv
+          TD-Simulator/.venv/bin/python -m pip install --no-index --find-links TD-Simulator/rfc-wheels --require-hashes -r TD-Simulator/rfc-wheels/requirements.txt
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          node test-install.cjs
+          node test-tls.cjs
+          node test-onboarding-handler.cjs
+          node test-onboarding.cjs
+          node test-owner-desktop.cjs
+          node test-simulator-control.cjs
+  native:
+    needs: regression
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, windows-latest, ubuntu-24.04, ubuntu-24.04-arm]
+        component: [server, client, simulator, owner]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: td-native/desktop
+        shell: bash
+    env:
+      TD_COMPONENT: ${{ matrix.component }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
+      - run: |
+          npm ci --prefix ../TD-Server/server
+          npm ci --prefix ../TD-Server/shared
+          npm ci --prefix ../TD-Client/shared
+          npm install --no-save @tauri-apps/cli@2
+          mkdir -p runtime-stage
+          node -e 'require("fs").copyFileSync(process.execPath,"runtime-stage/"+(process.platform==="win32"?"node.exe":"node"))'
+          chmod +x runtime-stage/node* || true
+          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
+      - name: Compile desktop verification shell (not release)
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            npx tauri build --config src-tauri/component.conf.json --target universal-apple-darwin --no-bundle
+            lipo -verify_arch arm64 x86_64 src-tauri/target/universal-apple-darwin/release/transport-desk-desktop
+          else
+            npx tauri build --config src-tauri/component.conf.json --no-bundle
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: td-verification-${{ matrix.os }}-${{ matrix.component }}
+          path: |
+            td-native/desktop/src-tauri/target/**/release/transport-desk-desktop
+            td-native/desktop/src-tauri/target/**/release/transport-desk-desktop.exe
+          if-no-files-found: error

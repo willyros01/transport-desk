@@ -1,0 +1,92 @@
+"""Read-only CTS catalog, using standard RFC_READ_TABLE, never arbitrary SQL."""
+import re
+
+HEADER = ("TRKORR", "TRFUNCTION", "TRSTATUS", "TARSYSTEM", "AS4USER", "STRKORR")
+FIELDS = {"E070":HEADER, "E07T":("TRKORR","LANGU","AS4TEXT"), "E071":("TRKORR","PGMID","OBJECT","OBJ_NAME")}
+FIELDS.update({"TCEVERS":("VERSION","ACTIVE"),"TCERELE":("VERSION","TRANSLAYER","INTSYS","CONSYS"),
+               "TCEDELI":("VERSION","FROMSYSTEM","FROMCLIENT","TOSYSTEM","INACTIVE"),"TCETARG":("VERSION","TARG_GROUP","TARSYSTEM","TARCLIENT")})
+FIELDS["TPALOG"]=("TRKORR","TRCLI","TRSTEP","RETCODE","TRTIME","TARSYSTEM")
+ID = re.compile(r"[A-Z][A-Z0-9]{2}K[A-Z0-9]{6}")
+STATUS = {"D":"Modifiable","L":"Protected","N":"Released (protected)","O":"Release started","R":"Released"}
+TYPE = {"K":"Workbench","W":"Customizing","T":"Transport of copies"}
+
+def read(conn, table, where="", limit=10000):
+    fields=FIELDS[table]
+    result=conn.call("RFC_READ_TABLE",QUERY_TABLE=table,DELIMITER=" ",ROWCOUNT=limit+1,
+                     FIELDS=[{"FIELDNAME":f} for f in fields],OPTIONS=[{"TEXT":where}] if where else [])
+    meta=result["FIELDS"]
+    if [str(f["FIELDNAME"]).strip() for f in meta]!=list(fields):
+        raise ValueError("RFC_TABLE_LAYOUT_MISMATCH")
+    locations=[(int(f["OFFSET"]),int(f["LENGTH"])) for f in meta]
+    if any(o<0 or n<1 or o+n>512 for o,n in locations) or any(a+n>b for (a,n),(b,_) in zip(locations,locations[1:])):
+        raise ValueError("RFC_TABLE_LAYOUT_MISMATCH")
+    data=result["DATA"]
+    if len(data)>limit:
+        raise ValueError("RFC_CATALOG_LIMIT")
+    rows=[]
+    for row in data:
+        raw=row["WA"]
+        if not isinstance(raw,str):raise ValueError("RFC_TABLE_LAYOUT_MISMATCH")
+        raw=raw.ljust(512)
+        rows.append({f:raw[o:o+n].strip() for f,(o,n) in zip(fields,locations)})
+    return rows
+
+def header(row,description):
+    return dict(id=row["TRKORR"],type=TYPE.get(row["TRFUNCTION"],row["TRFUNCTION"]),
+                status=STATUS.get(row["TRSTATUS"],"Unknown"),description=description,
+                sourceSid=row["TRKORR"][:3],owner=row["AS4USER"],targetSystem=row["TARSYSTEM"])
+
+def catalog(conn):
+    rows=read(conn,"E070","STRKORR = ' '")
+    texts=read(conn,"E07T","LANGU = 'E'")
+    descriptions={r["TRKORR"]:r["AS4TEXT"] for r in texts}
+    return [header(r,descriptions.get(r["TRKORR"],"")) for r in rows
+            if not r["STRKORR"] and ID.fullmatch(r["TRKORR"])]
+
+def detail(conn,request):
+    if not ID.fullmatch(request):raise ValueError("RFC_INVALID_REQUEST")
+    condition="TRKORR = '"+request+"'"
+    rows=read(conn,"E070",condition)
+    if len(rows)!=1 or rows[0]["TRKORR"]!=request or rows[0]["STRKORR"]:
+        raise ValueError("RFC_REQUEST_NOT_FOUND")
+    texts=read(conn,"E07T",condition+" AND LANGU = 'E'")
+    tasks=read(conn,"E070","STRKORR = '"+request+"'")
+    objects=read(conn,"E071",condition)
+    result=header(rows[0],texts[0]["AS4TEXT"] if texts else "")
+    result.update(tasks=[header(r,"") for r in tasks if r["STRKORR"]==request],
+                  objects=[dict(programId=r["PGMID"],objectType=r["OBJECT"],name=r["OBJ_NAME"]) for r in objects if r["TRKORR"]==request],
+                  dependencies=[],dependenciesVerified=False)
+    return result
+
+
+def route_inventory(conn):
+    versions=read(conn,"TCEVERS","ACTIVE = 'A'")
+    if len(versions)!=1 or not re.fullmatch(r"[0-9]{4}",versions[0]["VERSION"]) or versions[0]["ACTIVE"]!="A":
+        raise ValueError("RFC_ROUTE_VERSION_AMBIGUOUS")
+    version=versions[0]["VERSION"]
+    where="VERSION = '"+version+"'"
+    consolidation=read(conn,"TCERELE",where)
+    delivery=read(conn,"TCEDELI",where)
+    groups=read(conn,"TCETARG",where)
+    if any(r["VERSION"]!=version for r in consolidation+delivery+groups):
+        raise ValueError("RFC_ROUTE_VERSION_MISMATCH")
+    return dict(version=version,consolidation=consolidation,delivery=[r for r in delivery if not r["INACTIVE"]],groups=groups)
+
+def release(conn, request, sid):
+    """Release an existing request only, never implicitly release its tasks."""
+    if not ID.fullmatch(request) or request[:3]!=sid:
+        raise ValueError("RFC_INVALID_REQUEST")
+    before=detail(conn,request)
+    if before["status"]=="Released":
+        return before
+    if before["status"]!="Modifiable" or any(t["status"]!="Released" for t in before["tasks"]):
+        raise ValueError("RFC_RELEASE_PRECONDITIONS")
+    response=conn.call("BAPI_CTREQUEST_RELEASE",REQUESTID=request,COMPLETE="",BATCH_MODE="")
+    ret=response["RETURN"]
+    if not isinstance(ret,dict) or str(ret["TYPE"]).strip() not in ("","S","I","W"):
+        raise ValueError("RFC_RELEASE_REJECTED")
+    # Do not return success on an acknowledgement alone.
+    after=detail(conn,request)
+    if after["status"]!="Released":
+        raise ValueError("RFC_RELEASE_UNCERTAIN")
+    return after
