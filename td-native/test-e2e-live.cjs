@@ -1,5 +1,5 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict'),{execFileSync,spawn}=require('node:child_process'),{chromium}=require('playwright');
-const tmp=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'td-e2e-')),home=path.join(tmp,'home');fs.mkdirSync(home);
+const tmp=fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()),'td-e2e-')),macCi=process.platform==='darwin'&&process.env.GITHUB_ACTIONS==='true'&&!!process.env.TD_INSTALLED_ROOT,home=macCi?os.homedir():path.join(tmp,'home');if(macCi){for(const d of ['Library/Application Support/TransportDesk-CS','.transportdesk-cs','.transportdesk-client','.transportdesk-owner'])fs.rmSync(path.join(home,d),{recursive:true,force:true})}else fs.mkdirSync(home);
 const installed=process.env.TD_INSTALLED_ROOT?path.resolve(process.env.TD_INSTALLED_ROOT):null;
 const nativeNode=p=>installed?path.join(p,'runtime',process.arch,process.platform==='win32'?'node.exe':'node'):process.execPath;
 const python=installed?path.join(installed,'simulator','runtime',process.arch,'python',process.platform==='win32'?'python.exe':'bin/python3'):path.resolve('TD-Simulator/.venv/bin/python'),env={...process.env,HOME:home,USERPROFILE:home,TD_PYTHON:python};
@@ -40,13 +40,11 @@ try{
  console.log('06 Real RFC credentials, ping and landscape discovery');
  const cfg={sid:'DEV',host:'127.0.0.1',sysnr:'00',client:'100',port:'3300',user:'TDLAB',password:'test-only-pass'};
  if(installed){const wp=path.join(worker,'runtime',process.arch,'python',process.platform==='win32'?'python.exe':'bin/python3');console.log('Direct bundled worker RFC ping diagnostic');const started=Date.now();try{const out=execFileSync(wp,[path.join(worker,'application/server/rfc-runtime.py')],{env:{...env,TD_RFC_CONFIG:JSON.stringify(cfg),TD_RFC_CALL:JSON.stringify({operation:'PING'})},encoding:'utf8',timeout:60000});console.log('Direct RFC ping ms',Date.now()-started,out.trim())}catch(e){console.error('Direct ping failed',Date.now()-started,e.code,e.stderr?.toString());throw e}} if (installed && process.platform === 'darwin') {
-   // The detached worker inherits this temporary HOME. Verify Keychain access
-   // under that same environment before sending the first vault write.
+   // macOS Keychain lookups do not follow a redirected HOME, so on the GitHub Mac
+   // the worker runs under the runner's real (throw-away) home. Verify the
+   // unlocked test Keychain is reachable before the first vault write.
    const probe = ['find-generic-password', '-s', 'td-ci-probe', '-a', 'td-ci', '-w'];
    const security = args => execFileSync('/usr/bin/security', args, {env, encoding:'utf8', timeout:8000});
-   const keychain = path.join(process.env.RUNNER_TEMP, 'td-acceptance.keychain-db');
-   security(['list-keychains','-d','user','-s',keychain]);
-   security(['default-keychain','-d','user','-s',keychain]);
    assert.equal(security(probe).trim(),'probe','worker environment can read the test Keychain');
  } const saved=await api('/api/admin/sap-setup',cfg);assert.equal(saved.status,200,JSON.stringify(saved.body));console.log('SAP settings saved; invoking server ping');const ping=await api('/api/admin/test-sap',{});console.log('Server ping status',ping.status,JSON.stringify(ping.body));assert.equal(ping.status,200,JSON.stringify(ping.body));assert.equal(ping.body.sid,'DEV');
  const discovery=await api('/api/setup/discover',{});assert.equal(discovery.status,200,JSON.stringify(discovery.body));assert(discovery.body.candidates.length>0,'RFC route candidates');
