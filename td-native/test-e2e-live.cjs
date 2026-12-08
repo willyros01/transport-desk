@@ -55,7 +55,7 @@ try{
  assert(Array.isArray(transports)&&transports.length,'RFC catalog');
  const released=transports.filter(t=>['Released','Released (protected)'].includes(t.status));assert(released.length>3,'released test transports');
  const groups=Object.groupBy(released,t=>t.owner);const ownerId=Object.keys(groups).sort((a,b)=>groups[b].length-groups[a].length)[0];
- await ok('/api/admin/users',{id:'requester',name:'Test requester',email:'requester@example.test',authType:'local',enabled:true,admin:false,sapUserId:ownerId,password:'Cedar!Mountain-92-Lab',permissions:Object.fromEntries(layout.routes.map(r=>[r.id,['request']]))});
+ await ok('/api/admin/users',{id:'requester',name:'Test requester',email:'requester@example.test',authType:'local',enabled:true,admin:false,sapUserId:ownerId,password:'Cedar!Mountain-92-Lab',confirmPassword:'Cedar!Mountain-92-Lab',permissions:Object.fromEntries(layout.routes.map(r=>[r.id,['request']]))});
  await ok('/api/admin/users',{id:'approver',name:'Test approver',email:'approver@example.test',authType:'email',enabled:true,admin:false,permissions:Object.fromEntries(layout.routes.map(r=>[r.id,r.approvers]))});
  await ok('/api/admin/approval-policy',{requirePrdMfa:false});await step(4);
  const token='test-only-gateway-token-'.padEnd(48,'X');
