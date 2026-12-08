@@ -2,7 +2,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),asse
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'td-e2e-')),home=path.join(tmp,'home');fs.mkdirSync(home);
 const python=path.resolve('TD-Simulator/.venv/bin/python'),env={...process.env,HOME:home,USERPROFILE:home,TD_PYTHON:python};
 execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-keyout',path.join(tmp,'smtp-key.pem'),'-out',path.join(tmp,'smtp-cert.pem')],{stdio:'ignore'});env.NODE_EXTRA_CA_CERTS=path.join(tmp,'smtp-cert.pem');
-const origin='https://127.0.0.1:18765',server='https://127.0.0.1:18766',passphrase='test-owner-passphrase-123',password='test-admin-password-123';
+const origin='https://127.0.0.1:18765',server='https://127.0.0.1:18766',passphrase='test-owner-passphrase-123',password='Zebra!River-83-Lab';
 const stage=(component,src)=>{const p=path.join(tmp,component);fs.mkdirSync(p);fs.cpSync(src,path.join(p,'application'),{recursive:true});for(const f of ['control.cjs','service.cjs'])fs.copyFileSync('desktop/'+f,path.join(p,f));fs.writeFileSync(path.join(p,'COMPONENT'),component);return p};
 const owner=stage('owner','TD-Owner'),worker=stage('server','TD-Server'),client=stage('client','TD-Client');
 const control=(action,input={})=>JSON.parse(execFileSync(process.execPath,[path.join(owner,'control.cjs'),action],{input:JSON.stringify(input),env,encoding:'utf8',timeout:60000}));
@@ -29,7 +29,7 @@ try{
  await page.goto(origin);const activation=page.locator('#activation-form textarea');await activation.fill(keys.license+'x');await page.locator('#activation-form button').click();await page.waitForTimeout(500);assert(await activation.isVisible(),'invalid key must not advance');
  await activation.fill(keys.license);await page.locator('#activation-form button').click();await page.locator('#bootstrap').waitFor({state:'visible'});await page.waitForFunction(()=>document.querySelector('#message').textContent.includes('activated successfully'));
  for(const [k,v] of Object.entries({setupKey:keys.admin,id:'admin',name:'Test Admin',email:'admin@example.test',password,confirmPassword:password}))await page.locator('#bootstrap-form [name='+k+']').fill(v);
- await page.locator('#bootstrap-form button').click();await page.waitForFunction(()=>document.querySelector('#message').textContent.includes('Administrator created successfully'));await page.locator('#workspace').waitFor({state:'visible'});assert.equal(await page.locator('#sign-in').isVisible(),false,'bootstrap automatically signs in');await page.locator('#session').getByRole('button',{name:'Sign out'}).click();await page.locator('#sign-in').waitFor({state:'visible'});
+ await page.locator('#bootstrap-form [name=password]').fill('admin-invalid-password-123');await page.locator('#bootstrap-form [name=confirmPassword]').fill('admin-invalid-password-123');await page.locator('#bootstrap-form button').click();await page.waitForFunction(()=>document.querySelector('#message').textContent.includes('does not contain the user ID'));await page.locator('#bootstrap-form [name=password]').fill(password);await page.locator('#bootstrap-form [name=confirmPassword]').fill(password);await page.locator('#bootstrap-form button').click();await page.waitForFunction(()=>document.querySelector('#message').textContent.includes('Administrator created successfully'));await page.locator('#workspace').waitFor({state:'visible'});assert.equal(await page.locator('#sign-in').isVisible(),false,'bootstrap automatically signs in');await page.locator('#session').getByRole('button',{name:'Sign out'}).click();await page.locator('#sign-in').waitFor({state:'visible'});
  await page.locator('#demo-sign-in [name=user]').fill('admin');await page.locator('#demo-sign-in [name=password]').fill(password);await page.locator('#demo-sign-in button').click();
  const api=async(route,data)=>page.evaluate(async({route,data})=>{const r=await fetch(route,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});return {status:r.status,body:await r.json()}},{route,data});
  let session;for(let i=0;i<40;i++){session=await api('/api/session');if(session.body.user)break;await sleep(250)}assert(session.body.user,'authenticated session');
@@ -55,7 +55,7 @@ try{
  assert(Array.isArray(transports)&&transports.length,'RFC catalog');
  const released=transports.filter(t=>['Released','Released (protected)'].includes(t.status));assert(released.length>3,'released test transports');
  const groups=Object.groupBy(released,t=>t.owner);const ownerId=Object.keys(groups).sort((a,b)=>groups[b].length-groups[a].length)[0];
- await ok('/api/admin/users',{id:'requester',name:'Test requester',email:'requester@example.test',authType:'local',enabled:true,admin:false,sapUserId:ownerId,password:'requester-test-password-123',permissions:Object.fromEntries(layout.routes.map(r=>[r.id,['request']]))});
+ await ok('/api/admin/users',{id:'requester',name:'Test requester',email:'requester@example.test',authType:'local',enabled:true,admin:false,sapUserId:ownerId,password:'Cedar!Mountain-92-Lab',permissions:Object.fromEntries(layout.routes.map(r=>[r.id,['request']]))});
  await ok('/api/admin/users',{id:'approver',name:'Test approver',email:'approver@example.test',authType:'email',enabled:true,admin:false,permissions:Object.fromEntries(layout.routes.map(r=>[r.id,r.approvers]))});
  await ok('/api/admin/approval-policy',{requirePrdMfa:false});await step(4);
  const token='test-only-gateway-token-'.padEnd(48,'X');
@@ -74,7 +74,7 @@ try{
  await ok('/api/setup/validate',{});assert((await ok('/api/setup/complete',{})).operational);
  console.log('09 Requester login, ownership, email approval, import, report exports');
  const requester=await browser.newPage({ignoreHTTPSErrors:true});await requester.goto(origin);
- await requester.locator('#demo-sign-in [name=user]').fill('requester');await requester.locator('#demo-sign-in [name=password]').fill('requester-test-password-123');await requester.locator('#demo-sign-in button').click();
+ await requester.locator('#demo-sign-in [name=user]').fill('requester');await requester.locator('#demo-sign-in [name=password]').fill('Cedar!Mountain-92-Lab');await requester.locator('#demo-sign-in button').click();
  const requestApi=async(route,data)=>requester.evaluate(async({route,data})=>{const r=await fetch(route,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});return {status:r.status,body:await r.json()}},{route,data});
  let state;for(let i=0;i<30;i++){state=await requestApi('/api/dev');if(state.status===200)break;await sleep(500)}
  assert.equal(state.status,200,JSON.stringify(state.body));
