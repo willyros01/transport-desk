@@ -177,7 +177,7 @@ def dispatch(tlv, state, cfg):
         if req["IV_COMMAND"].strip()=="ADDTOBUFFER" and req["IV_SYSTEM"].strip()==cfg.sid and req["IV_TARCLI"].strip()==cfg.client:
             with cfg.lock:
                 state=cfg.read_state()
-                if any(r[0]==rid and not r[5] and (r[2]=="R" or rid in state.get("released",[])) for r in LAB_TABLES["E070"][1]+state.get("catalog",{}).get("E070",[])):
+                if (not cfg.transport_store or cfg.transport_store.validate(rid)) and any(r[0]==rid and not r[5] and (r[2]=="R" or rid in state.get("released",[])) for r in LAB_TABLES["E070"][1]+state.get("catalog",{}).get("E070",[])):
                     queue=state["queues"].setdefault(cfg.sid,[])
                     if not any(r["TRKORR"]==rid and r["TARCLI"]==cfg.client for r in queue):
                         queue.append(dict(TRKORR=rid,TARCLI=cfg.client,AS4TEXT="Transport request"))
@@ -190,7 +190,7 @@ def dispatch(tlv, state, cfg):
             state=cfg.read_state();queue=state["queues"].get(cfg.sid,[])
             if req["SYSTEM"].strip()==cfg.sid and req["CLIENT"].strip()==cfg.client and len(items)==1:
                 rid=items[0]["REQUEST"].strip();matched=[r for r in queue if r["TRKORR"]==rid and r["TARCLI"]==cfg.client]
-                if len(matched)==1:
+                if len(matched)==1 and (not cfg.transport_store or cfg.transport_store.validate(rid)):
                     queue.remove(matched[0]); state.setdefault("logs",[]).append(dict(TRKORR=rid,TRCLI=cfg.client,TRSTEP="I",RETCODE="0000",TRTIME=datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"),TARSYSTEM=cfg.sid))
                     if cfg.sid=="QAS":state["queues"].setdefault("PRD",[]).append(dict(matched[0],TARCLI="300"))
                     cfg.write_state(state);code="000";message="Imported"
@@ -284,20 +284,23 @@ class Handler(socketserver.BaseRequestHandler):
 class Peer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
-    def __init__(self, port, sid, sysnr, client, user, password, state_file=None):
+    def __init__(self, port, sid, sysnr, client, user, password, state_file=None, transport_store=None):
         self.sid,self.sysnr,self.client,self.user,self.password = sid,sysnr,client,user.upper(),password
         self.state_file=Path(state_file) if state_file else None
+        self.transport_store=transport_store
         self.lock=threading.RLock()
         self.state={"systems":["DEV","QAS","PRD"],"queues":{"QAS":[{"TRKORR":"DEVK900101","TARCLI":"200","AS4TEXT":"Pricing report update"}]}}
         if self.state_file and not self.state_file.exists():
             self.state_file.parent.mkdir(parents=True,exist_ok=True)
             with self.state_file.open("x") as f: json.dump(self.state,f)
+        if self.transport_store:self.transport_store.sync(self.read_state(),LAB_TABLES)
         super().__init__(("127.0.0.1",port),Handler)
     def read_state(self):
         with self.lock:
             return json.loads(self.state_file.read_text()) if self.state_file else self.state
     def write_state(self, state):
         with self.lock:
+            if self.transport_store:self.transport_store.sync(state,LAB_TABLES)
             if self.state_file:
                 fd,name=tempfile.mkstemp(dir=self.state_file.parent)
                 try:
