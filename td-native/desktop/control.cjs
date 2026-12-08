@@ -11,6 +11,13 @@ async function main(){
    if(action==='sim-stop')return sim.stop();
    if(action==='sim-generate')return sim.generate(Number(body.count));
  }
+ if(['server','client'].includes(component)){
+   const service=require('./service.cjs');
+   if(action==='service-defaults')return service.defaults();
+   if(action==='service-status')return service.status();
+   if(action==='service-configure')return service.configure(body);
+   if(action==='service-start')return service.start();
+ }
  if(component!=='owner')throw Error('Native service control is not yet implemented for this component.');
  const owner=require('./application/issuer.cjs'),store=path.join(os.homedir(),'.transportdesk-owner');
  if(action==='owner-status')return {initialized:fs.existsSync(path.join(store,'owner-private.pem'))};

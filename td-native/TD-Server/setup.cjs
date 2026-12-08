@@ -10,6 +10,18 @@ async function main(){
  const configFile=path.join(root,'runtime.json'),old=fs.existsSync(configFile)?JSON.parse(fs.readFileSync(configFile)):{};
  if(options.includes('--wizard')&&old.networkConfigured&&!options.includes('--reconfigure')&&!option('--host')&&!option('--component')){console.log('Using saved configuration: '+configFile);console.log('Client address: '+old.publicOrigin);return;}
  let input={...old};
+ if(options.includes('--desktop-json')){
+  const supplied=JSON.parse(fs.readFileSync(0,'utf8'));
+  const {choices,origin,port}=require('./shared/network-setup.cjs');
+  const bind=supplied.bind;
+  if(!choices().some(x=>x.address===bind))throw Error('Choose an available local listening address.');
+  const publicOrigin=origin(supplied.publicOrigin),serverUrl=origin(supplied.serverUrl);
+  const publicUrl=new URL(publicOrigin),serverAddress=new URL(serverUrl);
+  input={...old,component:fixedComponent,hostname:publicUrl.hostname,publicOrigin,serverUrl,
+    clientPort:port(publicUrl.port||443),serverPort:port(serverAddress.port||443),
+    clientBind:bind,serverBind:bind,serverCaCert:supplied.serverCaCert||null,tlsSource:'local',networkConfigured:true};
+ }
+
  if(options.includes('--wizard')&&process.stdin.isTTY){
   const readline=require('node:readline/promises'),rl=readline.createInterface({input:process.stdin,output:process.stdout});
   try{console.log('\nTRANSPORT DESK  |  INSTALLATION ASSISTANT  |  0.4.2-r4\n'+ '─'.repeat(62)+'\nPackage: '+(fixedComponent||'combined')+'\nRuntime directory: '+root+'\nPress Enter to confirm each suggested value. Change it only if needed.\n');input={...old,...await collect({ask:prompt=>rl.question(prompt),previous:old,fixedComponent})};}finally{rl.close();}

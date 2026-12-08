@@ -11,5 +11,8 @@
 <form id="simStart"><label>Lab-only RFC password<input name="password" type="password" minlength="8" required></label><button>Start DEV, QAS and PRD</button></form>
 <button id="simStop" type="button">Stop landscape</button>
 <form id="simGenerate"><label>Random transports<input name="count" type="number" min="1" max="500" value="100" required></label><button>Generate transports</button></form><p>Transport Organizer: http://127.0.0.1:8780 on this computer.</p></section>
+<section id="service" hidden><h2>Network configuration</h2><p id="serviceStatus"></p>
+<form id="serviceForm"><label>Listening address<select name="bind"></select></label><label>Browser HTTPS address<input name="publicOrigin" required></label><label>TD Server HTTPS address<input name="serverUrl" required></label><label>Server public CA certificate file<input name="serverCaCert"></label><button>Confirm configuration</button></form>
+<button id="serviceStart">Start background service</button><button id="serviceRefresh">Check status</button><p id="serviceAddress"></p></section>
 <section id="pending" hidden><h2>Development preview</h2><p>The native service controls are not ready. Use the existing tested laboratory launchers for now.</p></section>
 </main></html>

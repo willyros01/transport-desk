@@ -20,7 +20,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: |
-          npm install --package-lock-only --ignore-scripts --prefix TD-Server/server
           npm ci --prefix TD-Server/server
           npm ci --prefix TD-Server/shared
           npm ci --prefix TD-Client/shared
@@ -60,7 +59,6 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
       - run: |
-          npm install --package-lock-only --ignore-scripts --prefix ../TD-Server/server
           npm ci --prefix ../TD-Server/server
           npm ci --prefix ../TD-Server/shared
           npm ci --prefix ../TD-Client/shared

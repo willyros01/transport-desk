@@ -7,6 +7,7 @@ if(!Object.hasOwn(names,component)||!runtime)throw Error('Usage: node stage.cjs 
 const payload=path.join(desktop,'payload');fs.rmSync(payload,{recursive:true,force:true});fs.mkdirSync(payload);
 fs.writeFileSync(path.join(payload,'COMPONENT'),component);
 fs.copyFileSync(path.join(desktop,'control.cjs'),path.join(payload,'control.cjs'));
+if(['server','client'].includes(component))fs.copyFileSync(path.join(desktop,'service.cjs'),path.join(payload,'service.cjs'));
 if(component==='simulator')fs.copyFileSync(path.join(desktop,'simulator.cjs'),path.join(payload,'simulator.cjs'));
 fs.cpSync(path.resolve(runtime),path.join(payload,'runtime'),{recursive:true});
 const node=path.join(payload,'runtime',process.platform==='win32'?'node.exe':'node');if(!fs.existsSync(node))throw Error('Bundled node runtime missing.');
