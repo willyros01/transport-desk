@@ -70,7 +70,9 @@ try{
  await ok('/api/admin/mail-setup',{provider:'gateway',smtpHost:'127.0.0.1',smtpPort:18465,smtpSecure:true,smtpFrom:mailAddress,imapAddress:mailAddress,gatewayToken:token});
  await ok('/api/setup/mail-test',{});for(let i=0;i<30;i++){if((await ok('/api/setup')).mailVerification.verified)break;await sleep(500)}assert((await ok('/api/setup')).mailVerification.verified,'round-trip mail verification');await step(5);
  console.log('08 Commission actual RFC imports and enable operations');
- for(const route of layout.routes){let proven=false;for(const t of released){const r=await api('/api/setup/prove',{routeId:route.id,transportId:t.id,confirm:true});if(r.status===200){proven=true;break}console.log('Commissioning candidate rejected',t.id,r.body.error)}assert(proven,'commissioning import '+route.id)}
+ const ordered=[...layout.routes].sort((a,b)=>['DEV','QAS','PRD'].indexOf(a.from.slice(0,3))-['DEV','QAS','PRD'].indexOf(b.from.slice(0,3)));
+ let commissioningTransport;
+ for(const route of ordered){console.log('Proving route',route.from,route.to);const candidates=commissioningTransport?[commissioningTransport]:released;let proven=false;for(const t of candidates){const r=await api('/api/setup/prove',{routeId:route.id,transportId:t.id,confirm:true});if(r.status===200){proven=true;commissioningTransport=t;break}console.log('Commissioning candidate rejected',t.id,r.body.error)}assert(proven,'commissioning import '+route.from+' → '+route.to)}
  await ok('/api/setup/validate',{});assert((await ok('/api/setup/complete',{})).operational);
  console.log('09 Requester login, ownership, email approval, import, report exports');
  const requester=await browser.newPage({ignoreHTTPSErrors:true});await requester.goto(origin);
