@@ -4,9 +4,12 @@ from pathlib import Path
 from peer import Peer
 from generator import generate
 from organizer import serve
+from transport_store import TransportStore, default_root
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--state-file",default=str(Path.home()/".td-rfc-lab"/"state.json"));p.add_argument("--generate",type=int,default=None,help="add 1–500 randomized requests before starting");p.add_argument("--seed",type=int,help="optional reproducible random seed");args=p.parse_args()
+    store=TransportStore(os.environ.get("TD_LAB_TRANS_DIR") or default_root())
+    print(f"Lab transport directory: {store.root}",flush=True)
     if args.generate is not None and not 1<=args.generate<=500:p.error("--generate must be 1–500")
     if sys.stdin.isatty() and not os.environ.get("TD_LAB_RFC_PASSWORD"):
         print("\nTRANSPORT DESK | SAP SIMULATOR | 0.4.2-r4")
@@ -20,7 +23,7 @@ def main():
     fresh=not Path(args.state_file).exists()
     try:
         for sid,sysnr,client,port in [("DEV","00","100",3300),("QAS","01","200",3301),("PRD","02","300",3302)]:
-            peer=Peer(port,sid,sysnr,client,user,password,args.state_file);peer.lock=lock
+            peer=Peer(port,sid,sysnr,client,user,password,args.state_file,store);peer.lock=lock
             peers.append(peer)
             if sid=="DEV":
                 count=args.generate if args.generate is not None else (50 if fresh else 0)
