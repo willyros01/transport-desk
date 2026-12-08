@@ -15,6 +15,7 @@ if([IO.Path]::GetFileName($s.TargetPath) -ne "$name.exe"){throw "Incorrect short
 if($s.WorkingDirectory -ne [IO.Path]::GetDirectoryName($s.TargetPath)){throw "Wrong working directory"}
 $payload=Join-Path $s.WorkingDirectory 'payload'
 $node=Join-Path $payload 'runtime/x64/node.exe'
+$OutputEncoding=[System.Text.UTF8Encoding]::new($false)
 $result='{}' | & $node (Join-Path $payload 'control.cjs') inspect
 if($LASTEXITCODE -ne 0 -or ($result | ConvertFrom-Json).component -ne $Component){throw "Installed runtime check failed"}
 Start-Process -FilePath $link
@@ -23,3 +24,7 @@ $app=@(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object {$_.
 if(!$app){throw "Application did not stay running after shortcut launch"}
 $app | Stop-Process
 Write-Host "PASS: $name installed, shortcut target and launch verified"
+
+$destination=Join-Path $env:RUNNER_TEMP "td-installed/$Component"
+New-Item -ItemType Directory -Path (Split-Path $destination) -Force | Out-Null
+Copy-Item -LiteralPath $payload -Destination $destination -Recurse -Force

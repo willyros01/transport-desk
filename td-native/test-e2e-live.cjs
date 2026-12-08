@@ -1,22 +1,24 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict'),{execFileSync,spawn}=require('node:child_process'),{chromium}=require('playwright');
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'td-e2e-')),home=path.join(tmp,'home');fs.mkdirSync(home);
-const python=path.resolve('TD-Simulator/.venv/bin/python'),env={...process.env,HOME:home,USERPROFILE:home,TD_PYTHON:python};
+const installed=process.env.TD_INSTALLED_ROOT?path.resolve(process.env.TD_INSTALLED_ROOT):null;
+const nativeNode=p=>installed?path.join(p,'runtime',process.arch,process.platform==='win32'?'node.exe':'node'):process.execPath;
+const python=installed?path.join(installed,'simulator','runtime',process.arch,'python',process.platform==='win32'?'python.exe':'bin/python3'):path.resolve('TD-Simulator/.venv/bin/python'),env={...process.env,HOME:home,USERPROFILE:home,TD_PYTHON:python};
 execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-keyout',path.join(tmp,'smtp-key.pem'),'-out',path.join(tmp,'smtp-cert.pem')],{stdio:'ignore'});env.NODE_EXTRA_CA_CERTS=path.join(tmp,'smtp-cert.pem');
 const origin='https://127.0.0.1:18765',server='https://127.0.0.1:18766',passphrase='test-owner-passphrase-123',password='Zebra!River-83-Lab';
-const stage=(component,src)=>{const p=path.join(tmp,component);fs.mkdirSync(p);fs.cpSync(src,path.join(p,'application'),{recursive:true});for(const f of ['control.cjs','service.cjs'])fs.copyFileSync('desktop/'+f,path.join(p,f));fs.writeFileSync(path.join(p,'COMPONENT'),component);return p};
+const stage=(component,src)=>{const p=path.join(tmp,component);if(installed){fs.cpSync(path.join(installed,component),p,{recursive:true});return p}fs.mkdirSync(p);fs.cpSync(src,path.join(p,'application'),{recursive:true});for(const f of ['control.cjs','service.cjs'])fs.copyFileSync('desktop/'+f,path.join(p,f));fs.writeFileSync(path.join(p,'COMPONENT'),component);return p};
 const owner=stage('owner','TD-Owner'),worker=stage('server','TD-Server'),client=stage('client','TD-Client');
-const control=(action,input={})=>JSON.parse(execFileSync(process.execPath,[path.join(owner,'control.cjs'),action],{input:JSON.stringify(input),env,encoding:'utf8',timeout:60000}));
-const service=(p,fn,arg)=>JSON.parse(execFileSync(process.execPath,['-e','Promise.resolve(require("./service.cjs").'+fn+'('+JSON.stringify(arg)+')).then(x=>console.log(JSON.stringify(x))).catch(e=>{console.error(e);process.exit(1)})'],{cwd:p,env,encoding:'utf8',timeout:90000}));
+const control=(action,input={})=>JSON.parse(execFileSync(nativeNode(owner),[path.join(owner,'control.cjs'),action],{input:JSON.stringify(input),env,encoding:'utf8',timeout:60000}));
+const service=(p,fn,arg)=>JSON.parse(execFileSync(nativeNode(p),['-e','Promise.resolve(require("./service.cjs").'+fn+'('+JSON.stringify(arg)+')).then(x=>console.log(JSON.stringify(x))).catch(e=>{console.error(e);process.exit(1)})'],{cwd:p,env,encoding:'utf8',timeout:90000}));
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{let browser,sim,smtp;const pending=new Set();const errors=[];
 try{
  console.log('01 Owner generates real signing authority and paired keys');
  assert(control('owner-create',{passphrase,confirm:passphrase}).keyId);
- require('./TD-Owner/issuer.cjs').prepareProduct(path.join(home,'.transportdesk-owner'),path.join(worker,'application'));
+ require(path.join(owner,'application','issuer.cjs')).prepareProduct(path.join(home,'.transportdesk-owner'),path.join(worker,'application'));
  const keys=control('owner-issue',{passphrase,organization:'E2E lab',days:0});
  assert(keys.license.startsWith('TDL2.')&&keys.admin.startsWith('TDA2.'));
  console.log('02 Simulator starts independent RFC listeners and generates transports');
- sim=spawn(python,['TD-Simulator/start_lab.py','--state-file',path.join(tmp,'state.json')],{env:{...env,TD_LAB_TRANS_DIR:path.join(tmp,'trans'),TD_LAB_RFC_PASSWORD:'test-only-pass',TD_LAB_CONTROL_TOKEN:'test-only-control-token'},stdio:'inherit'});
+ sim=spawn(python,[installed?path.join(installed,'simulator','application','start_lab.py'):'TD-Simulator/start_lab.py','--state-file',path.join(tmp,'state.json')],{env:{...env,TD_LAB_TRANS_DIR:path.join(tmp,'trans'),TD_LAB_RFC_PASSWORD:'test-only-pass',TD_LAB_CONTROL_TOKEN:'test-only-control-token'},stdio:'inherit'});
  const call=async(route,body)=>fetch('http://127.0.0.1:8781/'+route,{method:body?'POST':'GET',headers:{Authorization:'Bearer test-only-control-token','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
  let ready=false;for(let i=0;i<80;i++){try{ready=(await call('status')).ok;if(ready)break}catch{}await sleep(250)}assert(ready,'simulator readiness');
  assert.equal((await (await call('generate',{count:50})).json()).generated,50);
@@ -62,7 +64,7 @@ try{
  const mailAddress='td@example.test';
  const messages=[];
  const tls=require('node:tls'),https=require('node:https');
- const {simpleParser}=require('./TD-Server/server/node_modules/mailparser');
+ const {simpleParser}=require(path.join(worker,'application/server/node_modules/mailparser'));
  const incoming=(subject,from,reason='',auth=token)=>new Promise((resolve,reject)=>{
  const req=https.request(server+'/api/mail/incoming',{method:'POST',ca:fs.readFileSync(ca),headers:{Authorization:'Bearer '+auth,'Content-Type':'message/rfc822'}},r=>{r.resume();r.on('end',()=>resolve(r.statusCode))});req.on('error',reject);req.end('From: '+from+'\r\nTo: '+mailAddress+'\r\nSubject: '+subject+'\r\n\r\nReason: '+reason+'\r\n'.replaceAll('\\\\r\\\\n','\r\n'))});
  smtp=tls.createServer({key:fs.readFileSync(path.join(tmp,'smtp-key.pem')),cert:fs.readFileSync(path.join(tmp,'smtp-cert.pem'))},socket=>{socket.setEncoding('utf8');socket.write('220 test SMTP\r\n');let buf='',data=false,lines=[];socket.on('data',chunk=>{buf+=chunk;let i;while((i=buf.indexOf('\r\n'))>=0){const line=buf.slice(0,i);buf=buf.slice(i+2);if(data){if(line==='.') {data=false;socket.write('250 accepted\r\n');const raw=lines.join('\r\n');lines=[];simpleParser(raw).then(m=>{messages.push(m);if(m.subject?.startsWith('TD-REPLY VERIFY'))(()=>{const task=new Promise(r=>setTimeout(r,300)).then(()=>incoming(m.subject,mailAddress));pending.add(task);task.catch(console.error).finally(()=>pending.delete(task));})()}).catch(console.error)}else lines.push(line);continue}if(/^DATA/i.test(line)){data=true;socket.write('354 send content\r\n')}else if(/^QUIT/i.test(line)){socket.end('221 bye\r\n')}else socket.write('250 OK\r\n')}});socket.on('error',()=>{})});
