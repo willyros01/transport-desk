@@ -1,6 +1,7 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict'),{execFileSync,spawn}=require('node:child_process'),{chromium}=require('playwright');
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'td-e2e-')),home=path.join(tmp,'home');fs.mkdirSync(home);
 const python=path.resolve('TD-Simulator/.venv/bin/python'),env={...process.env,HOME:home,USERPROFILE:home,TD_PYTHON:python};
+execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-keyout',path.join(tmp,'smtp-key.pem'),'-out',path.join(tmp,'smtp-cert.pem')],{stdio:'ignore'});env.NODE_EXTRA_CA_CERTS=path.join(tmp,'smtp-cert.pem');
 const origin='https://127.0.0.1:18765',server='https://127.0.0.1:18766',passphrase='test-owner-passphrase-123',password='test-admin-password-123';
 const stage=(component,src)=>{const p=path.join(tmp,component);fs.mkdirSync(p);fs.cpSync(src,path.join(p,'application'),{recursive:true});for(const f of ['control.cjs','service.cjs'])fs.copyFileSync('desktop/'+f,path.join(p,f));fs.writeFileSync(path.join(p,'COMPONENT'),component);return p};
 const owner=stage('owner','TD-Owner'),worker=stage('server','TD-Server'),client=stage('client','TD-Client');
@@ -38,7 +39,61 @@ try{
  const cfg={sid:'DEV',host:'127.0.0.1',sysnr:'00',client:'100',port:'3300',user:'TDLAB',password:'test-only-pass'};
  const saved=await api('/api/admin/sap-setup',cfg);assert.equal(saved.status,200,JSON.stringify(saved.body));const ping=await api('/api/admin/test-sap',{});assert.equal(ping.status,200,JSON.stringify(ping.body));assert.equal(ping.body.sid,'DEV');
  const discovery=await api('/api/setup/discover',{});assert.equal(discovery.status,200,JSON.stringify(discovery.body));assert(discovery.body.candidates.length>0,'RFC route candidates');
- console.log('07 Restart server and client; check activation, setup and login persist');
+ 
+ console.log('07 Complete wizard, configure independent approver and verify actual email');
+ const ok=async(route,data)=>{const r=await api(route,data);assert(r.status>=200&&r.status<300,route+' '+JSON.stringify(r));return r.body};
+ const step=n=>ok('/api/setup/wizard',{step:n,confirm:true});
+ await step(0);
+ const sidClients={DEV:'100',QAS:'200',PRD:'300'},sys={DEV:'00',QAS:'01',PRD:'02'};
+ const mappings=discovery.body.candidates.map(c=>({key:c.key,sourceClient:c.sourceClient||sidClients[c.from],targetClient:c.targetClient||sidClients[c.to],isProduction:c.to==='PRD'}));
+ const destinations=['QAS','PRD'].map(s=>({target:s+'/'+sidClients[s],host:'127.0.0.1',sysnr:sys[s],port:String(3300+Number(sys[s]))}));
+ const layout=(await ok('/api/setup/route-mappings',{mappings,destinations})).landscape;
+ await step(1);await ok('/api/setup/settings',{routes:layout.routes.map(r=>r.id)});await step(2);await step(3);
+ const catalog=await ok('/api/admin/transports');
+ console.log('Catalog shape',Object.keys(catalog));
+ const transports=Array.isArray(catalog)?catalog:catalog.transports||catalog.catalog||catalog.samples||catalog.requests;
+ assert(Array.isArray(transports)&&transports.length,'RFC catalog');
+ const released=transports.filter(t=>['Released','Released (protected)'].includes(t.status));assert(released.length>3,'released test transports');
+ const groups=Object.groupBy(released,t=>t.owner);const ownerId=Object.keys(groups).sort((a,b)=>groups[b].length-groups[a].length)[0];
+ await ok('/api/admin/users',{id:'requester',name:'Test requester',email:'requester@example.test',authType:'local',enabled:true,admin:false,sapUserId:ownerId,password:'requester-test-password-123',permissions:Object.fromEntries(layout.routes.map(r=>[r.id,['request']]))});
+ await ok('/api/admin/users',{id:'approver',name:'Test approver',email:'approver@example.test',authType:'email',enabled:true,admin:false,permissions:Object.fromEntries(layout.routes.map(r=>[r.id,r.approvers]))});
+ await ok('/api/admin/approval-policy',{requirePrdMfa:false});await step(4);
+ const token='test-only-gateway-token-'.padEnd(48,'X');
+ const mailAddress='td@example.test';
+ const messages=[];
+ const tls=require('node:tls'),https=require('node:https');
+ const {simpleParser}=require('./TD-Server/server/node_modules/mailparser');
+ const incoming=(subject,from,reason='',auth=token)=>new Promise((resolve,reject)=>{
+ const req=https.request(server+'/api/mail/incoming',{method:'POST',ca:fs.readFileSync(ca),headers:{Authorization:'Bearer '+auth,'Content-Type':'message/rfc822'}},r=>{r.resume();r.on('end',()=>resolve(r.statusCode))});req.on('error',reject);req.end('From: '+from+'\r\nTo: '+mailAddress+'\r\nSubject: '+subject+'\r\n\r\nReason: '+reason+'\r\n'.replaceAll('\\\\r\\\\n','\r\n'))});
+ const smtp=tls.createServer({key:fs.readFileSync(path.join(tmp,'smtp-key.pem')),cert:fs.readFileSync(path.join(tmp,'smtp-cert.pem'))},socket=>{socket.setEncoding('utf8');socket.write('220 test SMTP\r\n');let buf='',data=false,lines=[];socket.on('data',chunk=>{buf+=chunk;let i;while((i=buf.indexOf('\r\n'))>=0){const line=buf.slice(0,i);buf=buf.slice(i+2);if(data){if(line==='.') {data=false;socket.write('250 accepted\r\n');const raw=lines.join('\r\n');lines=[];simpleParser(raw).then(m=>{messages.push(m);if(m.subject?.startsWith('TD-REPLY VERIFY'))setTimeout(()=>incoming(m.subject,mailAddress).catch(console.error),300)}).catch(console.error)}else lines.push(line);continue}if(/^DATA/i.test(line)){data=true;socket.write('354 send content\r\n')}else if(/^QUIT/i.test(line)){socket.end('221 bye\r\n')}else socket.write('250 OK\r\n')}});socket.on('error',()=>{})});
+ await new Promise(r=>smtp.listen(18465,'127.0.0.1',r));smtp.unref();
+ await ok('/api/admin/mail-setup',{provider:'gateway',smtpHost:'127.0.0.1',smtpPort:18465,smtpSecure:true,smtpFrom:mailAddress,imapAddress:mailAddress,gatewayToken:token});
+ await ok('/api/setup/mail-test',{});for(let i=0;i<30;i++){if((await ok('/api/setup')).mailVerification.verified)break;await sleep(500)}assert((await ok('/api/setup')).mailVerification.verified,'round-trip mail verification');await step(5);
+ console.log('08 Commission actual RFC imports and enable operations');
+ for(const route of layout.routes){let proven=false;for(const t of released){const r=await api('/api/setup/prove',{routeId:route.id,transportId:t.id,confirm:true});if(r.status===200){proven=true;break}console.log('Commissioning candidate rejected',t.id,r.body.error)}assert(proven,'commissioning import '+route.id)}
+ await ok('/api/setup/validate',{});assert((await ok('/api/setup/complete',{})).operational);
+ console.log('09 Requester login, ownership, email approval, import, report exports');
+ const requester=await browser.newPage({ignoreHTTPSErrors:true});await requester.goto(origin);
+ await requester.locator('#demo-sign-in [name=user]').fill('requester');await requester.locator('#demo-sign-in [name=password]').fill('requester-test-password-123');await requester.locator('#demo-sign-in button').click();
+ const requestApi=async(route,data)=>requester.evaluate(async({route,data})=>{const r=await fetch(route,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});return {status:r.status,body:await r.json()}},{route,data});
+ let state;for(let i=0;i<30;i++){state=await requestApi('/api/dev');if(state.status===200)break;await sleep(500)}
+ assert.equal(state.status,200,JSON.stringify(state.body));
+ const route=layout.routes.find(r=>r.from.startsWith('DEV/'));const eligible=state.body.eligibleByRoute[route.id];assert(eligible.length,'owner has eligible transports');
+ const payload={routeId:route.id,transportId:eligible[0],reason:'E2E release request',runAt:new Date(Date.now()+15000).toISOString()};
+ const record=await requestApi('/api/requests',payload);assert.equal(record.status,201,JSON.stringify(record.body));assert.notEqual((await requestApi('/api/requests',payload)).status,201);
+ assert.notEqual((await requestApi('/api/approve',{id:record.body.id,role:route.approvers[0],decision:'approve'})).status,200);
+ let approval;for(let i=0;i<40;i++){const m=messages.find(m=>m.subject?.includes(payload.transportId)&&String(m.text).includes('APPROVE'));if(m){approval=decodeURIComponent(m.text).match(/TD-REPLY APPROVE [a-f0-9]{64}\.[a-f0-9]{64}/i)?.[0];if(approval)break}await sleep(500)}assert(approval,'actual approval email');
+ assert.equal(await incoming(approval,'approver@example.test','approved','invalid'),401);
+ assert.equal(await incoming(approval,'approver@example.test','approved'),202);
+ const updated=(await requestApi('/api/dev')).body.requests.find(r=>r.id===record.body.id);assert.equal(updated.approvals.length,1);
+ assert.equal(await incoming(approval,'approver@example.test','replay'),202);
+ assert.equal((await requestApi('/api/dev')).body.requests.find(r=>r.id===record.body.id).approvals.length,1);
+ await sleep(16000);await ok('/api/run-worker',{});const imported=(await ok('/api/dev')).attempts.find(a=>a.requestId===record.body.id);assert(imported,'approved transport imported');assert([0,4,8].includes(imported.code));
+ const reports=await ok('/api/reports');assert(reports.total>0);
+ for(const format of ['csv','xlsx']){const res=await page.request.get(origin+'/api/reports?format='+format);assert(res.ok());const bytes=await res.body();assert(bytes.length>30);if(format==='xlsx')assert.equal(bytes.subarray(0,2).toString(),'PK');else assert(bytes.toString().includes(payload.transportId))}
+ console.log('PASS email approval, replay protection and downloadable reports');
+
+ console.log('10 Restart server and client; check activation, setup and login persist');
  assert(!service(client,'stop').running);assert(!service(worker,'stop').running);assert(service(worker,'start').running);assert(service(client,'start').running);
  await page.reload();const persisted=await api('/api/session');assert(persisted.body.licensing.activated);assert.equal(persisted.body.bootstrapRequired,false);assert.deepEqual(errors,[]);
  console.log('PASS live five-component onboarding, startup gate, RFC discovery and restart');

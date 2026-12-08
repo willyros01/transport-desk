@@ -2,7 +2,16 @@ name: TD current-version validation (no build)
 on:
   push:
     branches: [td-e2e-validation]
+    paths: ['td-native/test-e2e-live.cjs', '.github/workflows/td-e2e.yml']
   workflow_dispatch:
+    inputs:
+      full_regression:
+        type: boolean
+        default: false
+        description: Run previously passed tests too
+concurrency:
+  group: td-e2e-validation
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -34,7 +43,9 @@ jobs:
         run: |
           mkdir -p test-results
           failed=0
-          for t in test-install test-tls test-onboarding-handler test-onboarding test-owner-desktop test-simulator-control test-desktop-service test-e2e-live; do
+          tests='test-e2e-live'
+          if [ "${{ inputs.full_regression }}" = true ]; then tests='test-install test-tls test-onboarding-handler test-onboarding test-owner-desktop test-simulator-control test-desktop-service test-e2e-live'; fi
+          for t in $tests; do
             if node "$t.cjs" > "test-results/$t.log" 2>&1; then echo "PASS $t"; else echo "FAIL $t"; failed=1; fi
             cat "test-results/$t.log"
           done
