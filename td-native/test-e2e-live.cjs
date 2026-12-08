@@ -39,7 +39,16 @@ try{
  const setup=await api('/api/setup');assert.equal(setup.body.operational,false);assert.notEqual((await api('/api/dev')).status,200);
  console.log('06 Real RFC credentials, ping and landscape discovery');
  const cfg={sid:'DEV',host:'127.0.0.1',sysnr:'00',client:'100',port:'3300',user:'TDLAB',password:'test-only-pass'};
- if(installed){const wp=path.join(worker,'runtime',process.arch,'python',process.platform==='win32'?'python.exe':'bin/python3');console.log('Direct bundled worker RFC ping diagnostic');const started=Date.now();try{const out=execFileSync(wp,[path.join(worker,'application/server/rfc-runtime.py')],{env:{...env,TD_RFC_CONFIG:JSON.stringify(cfg),TD_RFC_CALL:JSON.stringify({operation:'PING'})},encoding:'utf8',timeout:60000});console.log('Direct RFC ping ms',Date.now()-started,out.trim())}catch(e){console.error('Direct ping failed',Date.now()-started,e.code,e.stderr?.toString());throw e}} const saved=await api('/api/admin/sap-setup',cfg);assert.equal(saved.status,200,JSON.stringify(saved.body));console.log('SAP settings saved; invoking server ping');const ping=await api('/api/admin/test-sap',{});console.log('Server ping status',ping.status,JSON.stringify(ping.body));assert.equal(ping.status,200,JSON.stringify(ping.body));assert.equal(ping.body.sid,'DEV');
+ if(installed){const wp=path.join(worker,'runtime',process.arch,'python',process.platform==='win32'?'python.exe':'bin/python3');console.log('Direct bundled worker RFC ping diagnostic');const started=Date.now();try{const out=execFileSync(wp,[path.join(worker,'application/server/rfc-runtime.py')],{env:{...env,TD_RFC_CONFIG:JSON.stringify(cfg),TD_RFC_CALL:JSON.stringify({operation:'PING'})},encoding:'utf8',timeout:60000});console.log('Direct RFC ping ms',Date.now()-started,out.trim())}catch(e){console.error('Direct ping failed',Date.now()-started,e.code,e.stderr?.toString());throw e}} if (installed && process.platform === 'darwin') {
+   // The detached worker inherits this temporary HOME. Verify Keychain access
+   // under that same environment before sending the first vault write.
+   const probe = ['find-generic-password', '-s', 'td-ci-probe', '-a', 'td-ci', '-w'];
+   const security = args => execFileSync('/usr/bin/security', args, {env, encoding:'utf8', timeout:8000});
+   const keychain = path.join(process.env.RUNNER_TEMP, 'td-acceptance.keychain-db');
+   security(['list-keychains','-d','user','-s',keychain]);
+   security(['default-keychain','-d','user','-s',keychain]);
+   assert.equal(security(probe).trim(),'probe','worker environment can read the test Keychain');
+ } const saved=await api('/api/admin/sap-setup',cfg);assert.equal(saved.status,200,JSON.stringify(saved.body));console.log('SAP settings saved; invoking server ping');const ping=await api('/api/admin/test-sap',{});console.log('Server ping status',ping.status,JSON.stringify(ping.body));assert.equal(ping.status,200,JSON.stringify(ping.body));assert.equal(ping.body.sid,'DEV');
  const discovery=await api('/api/setup/discover',{});assert.equal(discovery.status,200,JSON.stringify(discovery.body));assert(discovery.body.candidates.length>0,'RFC route candidates');
  
  console.log('07 Complete wizard, configure independent approver and verify actual email');
