@@ -15,8 +15,7 @@ if([IO.Path]::GetFileName($s.TargetPath) -ne "$name.exe"){throw "Incorrect short
 if($s.WorkingDirectory -ne [IO.Path]::GetDirectoryName($s.TargetPath)){throw "Wrong working directory"}
 $payload=Join-Path $s.WorkingDirectory 'payload'
 $node=Join-Path $payload 'runtime/x64/node.exe'
-$OutputEncoding=[System.Text.UTF8Encoding]::new($false)
-$result='{}' | & $node (Join-Path $payload 'control.cjs') inspect
+$result = & $node -e 'const r=require("node:child_process").spawnSync(process.execPath,[process.argv[1],"inspect"],{input:Buffer.from("{}","utf8"),encoding:"utf8"});if(r.error)throw r.error;if(r.status!==0){console.error(r.stderr);process.exit(r.status||1)}process.stdout.write(r.stdout)' (Join-Path $payload 'control.cjs')
 if($LASTEXITCODE -ne 0 -or ($result | ConvertFrom-Json).component -ne $Component){throw "Installed runtime check failed"}
 Start-Process -FilePath $link
 Start-Sleep -Seconds 8

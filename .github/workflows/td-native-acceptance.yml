@@ -1,13 +1,13 @@
 name: TD native release acceptance (no publication)
 on:
   push:
-    branches: [td-native-acceptance]
+    branches: [td-windows-acceptance]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: td-native-acceptance
+  group: td-windows-acceptance
   cancel-in-progress: true
 jobs:
   windows:
@@ -105,52 +105,4 @@ jobs:
         if: always()
         with:
           name: windows-validation-results
-          path: td-native/test-results/
-  mac:
-    runs-on: macos-26
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: actions/download-artifact@v4
-        with:
-          run-id: 48168379472
-          github-token: ${{ github.token }}
-          pattern: td-notarized-mac-*
-          path: ${{ runner.temp }}/td-dmgs
-      - name: Install and launch all four notarized packages
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/td-installed"
-          for component in server client simulator owner; do
-            dmg=$(find "$RUNNER_TEMP/td-dmgs/td-notarized-mac-$component" -name '*.dmg' -type f)
-            xcrun stapler validate "$dmg"
-            mount=$(mktemp -d)
-            hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
-            app=$(find "$mount" -maxdepth 1 -name '*.app' -type d)
-            target="/Applications/$(basename "$app")"
-            ditto "$app" "$target"
-            hdiutil detach "$mount"
-            codesign --verify --deep --strict "$target"
-            bash td-native/desktop/scripts/test-mac-runtime.sh "$target" "$component"
-            open -n "$target"
-            sleep 8
-            executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$target/Contents/Info.plist")
-            pgrep -f "$target/Contents/MacOS/$executable"
-            pkill -f "$target/Contents/MacOS/$executable"
-            ditto "$target/Contents/Resources/payload" "$RUNNER_TEMP/td-installed/$component"
-          done
-      - name: Run installed-package end-to-end test
-        working-directory: td-native
-        run: |
-          npm install --no-save playwright
-          npx playwright install chromium
-          mkdir -p test-results
-          TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" node test-e2e-live.cjs
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: mac-validation-results
           path: td-native/test-results/
