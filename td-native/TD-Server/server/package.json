@@ -16,5 +16,9 @@
     "imapflow": "2.12.2",
     "mailparser": "3.15.0"
   },
-  "version": "0.4.2"
+  "version": "0.4.2",
+  "overrides": {
+    "pino": "10.3.1",
+    "@pinojs/redact": "0.4.0"
+  }
 }
