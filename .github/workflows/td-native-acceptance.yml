@@ -1,111 +1,15 @@
 name: TD native release acceptance (no publication)
 on:
   push:
-    branches: [td-native-acceptance]
+    branches: [td-mac-acceptance]
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: td-native-acceptance
+  group: td-mac-acceptance
   cancel-in-progress: true
 jobs:
-  windows:
-    name: windows
-    runs-on: windows-latest
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: bash
-        working-directory: td-native/desktop
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: astral-sh/setup-uv@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Stage native runtime
-        run: |
-          uv python install 3.12
-          arch=$(node -p process.arch)
-          uv run --no-project --python 3.12 python scripts/stage-runtime.py "runtime-stage/$arch" "$(node -p process.execPath)" "$(uv python find --managed-python 3.12)"
-      - name: Install build dependencies once
-        run: |
-          npm ci --prefix ../TD-Server/server
-          npm ci --prefix ../TD-Server/shared
-          npm ci --prefix ../TD-Client/shared
-          npm install --no-save @tauri-apps/cli@2
-          node scripts/icon.cjs
-          npx tauri icon td-icon.svg
-      - name: Build server
-        env:
-          TD_COMPONENT: server
-        run: |
-          set -euo pipefail
-          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
-          mkdir -p "release-stage/$TD_COMPONENT"
-          rm -rf src-tauri/target/release/bundle
-          npx tauri build --config src-tauri/component.conf.json
-          find src-tauri/target/release/bundle -type f -name '*.exe' -exec cp {} "release-stage/$TD_COMPONENT/" \;
-          test -n "$(ls -A "release-stage/$TD_COMPONENT")"
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows-install.ps1 -Component "$TD_COMPONENT"
-          test -d "$RUNNER_TEMP/td-installed/$TD_COMPONENT"
-      - name: Build client
-        env:
-          TD_COMPONENT: client
-        run: |
-          set -euo pipefail
-          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
-          mkdir -p "release-stage/$TD_COMPONENT"
-          rm -rf src-tauri/target/release/bundle
-          npx tauri build --config src-tauri/component.conf.json
-          find src-tauri/target/release/bundle -type f -name '*.exe' -exec cp {} "release-stage/$TD_COMPONENT/" \;
-          test -n "$(ls -A "release-stage/$TD_COMPONENT")"
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows-install.ps1 -Component "$TD_COMPONENT"
-          test -d "$RUNNER_TEMP/td-installed/$TD_COMPONENT"
-      - name: Build simulator
-        env:
-          TD_COMPONENT: simulator
-        run: |
-          set -euo pipefail
-          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
-          mkdir -p "release-stage/$TD_COMPONENT"
-          rm -rf src-tauri/target/release/bundle
-          npx tauri build --config src-tauri/component.conf.json
-          find src-tauri/target/release/bundle -type f -name '*.exe' -exec cp {} "release-stage/$TD_COMPONENT/" \;
-          test -n "$(ls -A "release-stage/$TD_COMPONENT")"
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows-install.ps1 -Component "$TD_COMPONENT"
-          test -d "$RUNNER_TEMP/td-installed/$TD_COMPONENT"
-      - name: Build owner
-        env:
-          TD_COMPONENT: owner
-        run: |
-          set -euo pipefail
-          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
-          mkdir -p "release-stage/$TD_COMPONENT"
-          rm -rf src-tauri/target/release/bundle
-          npx tauri build --config src-tauri/component.conf.json
-          find src-tauri/target/release/bundle -type f -name '*.exe' -exec cp {} "release-stage/$TD_COMPONENT/" \;
-          test -n "$(ls -A "release-stage/$TD_COMPONENT")"
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows-install.ps1 -Component "$TD_COMPONENT"
-          test -d "$RUNNER_TEMP/td-installed/$TD_COMPONENT"
-      - name: Run installed-package end-to-end test
-        working-directory: td-native
-        run: |
-          npm install --no-save playwright
-          npx playwright install chromium
-          mkdir -p test-results
-          TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" node test-e2e-live.cjs
-      - uses: actions/upload-artifact@v4
-        with:
-          name: td-validated-windows
-          path: td-native/desktop/release-stage/
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-validation-results
-          path: td-native/test-results/
   mac:
     runs-on: macos-26
     timeout-minutes: 35
