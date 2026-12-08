@@ -1,0 +1,46 @@
+name: TD current-version validation (no build)
+on:
+  push:
+    branches: [td-e2e-validation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: td-native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Dependencies
+        run: |
+          npm ci --prefix TD-Server/server
+          npm ci --prefix TD-Server/shared
+          npm ci --prefix TD-Client/shared
+          python -m pip download --only-binary=:all: --require-hashes -r TD-Simulator/rfc-wheels/requirements.txt -d TD-Simulator/rfc-wheels
+          python -m venv TD-Simulator/.venv
+          TD-Simulator/.venv/bin/python -m pip install --no-index --find-links TD-Simulator/rfc-wheels --require-hashes -r TD-Simulator/rfc-wheels/requirements.txt
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Independent regression results
+        run: |
+          mkdir -p test-results
+          failed=0
+          for t in test-install test-tls test-onboarding-handler test-onboarding test-owner-desktop test-simulator-control test-desktop-service test-e2e-live; do
+            if node "$t.cjs" > "test-results/$t.log" 2>&1; then echo "PASS $t"; else echo "FAIL $t"; failed=1; fi
+            cat "test-results/$t.log"
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: td-native/test-results/
