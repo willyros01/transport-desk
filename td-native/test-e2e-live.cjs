@@ -1,4 +1,6 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict'),{execFileSync,spawn}=require('node:child_process'),{chromium}=require('playwright');
+const {createConnection} = require('node:net');
+const {once} = require('node:events');
 const tmp=fs.mkdtempSync(path.join(fs.realpathSync.native(process.env.RUNNER_TEMP||os.tmpdir()),'td-e2e-'));
 const macCi = process.platform === 'darwin' && process.env.GITHUB_ACTIONS === 'true' &&
   process.env.TD_NATIVE_MAC_CI === '1' && Boolean(process.env.TD_INSTALLED_ROOT);
@@ -176,7 +178,14 @@ try{
  console.log('PASS email approval, replay protection and downloadable reports');
 
  console.log('10 Restart server and client; check activation, setup and login persist');
- assert(!service(client,'stop').running);assert(!service(worker,'stop').running);assert(service(worker,'start').running);assert(service(client,'start').running);
+ const waitingForTls = createConnection({host:'127.0.0.1', port:Number(new URL(origin).port)});
+ waitingForTls.unref();
+ await once(waitingForTls, 'connect');
+ const connectionClosed = new Promise(resolve => waitingForTls.once('close', resolve));
+ waitingForTls.on('error', error => assert.equal(error.code, 'ECONNRESET'));
+ assert(!service(client,'stop').running);
+ await connectionClosed;
+ assert(!service(worker,'stop').running);assert(service(worker,'start').running);assert(service(client,'start').running);
  await page.reload();const persisted=await api('/api/session');assert(persisted.body.licensing.activated);assert.equal(persisted.body.bootstrapRequired,false);if(!persisted.body.user){await page.locator('#demo-sign-in [name=user]').fill('admin');await page.locator('#demo-sign-in [name=password]').fill(password);await page.locator('#demo-sign-in button').click();for(let i=0;i<40;i++){if((await api('/api/session')).body.user)break;await sleep(250)}assert((await api('/api/session')).body.user,'administrator can sign in after restart')}for(let i=0;i<60;i++){if((await ok('/api/setup')).operational)break;await sleep(500)}assert((await ok('/api/setup')).operational,'startup revalidation must restore operations');assert.deepEqual(errors,[]);
  console.log('11 Recover the local administrator and retain activation and transport records');
  const dataRoot = path.join(home,process.platform === 'darwin' ? 'Library/Application Support/TransportDesk-CS/data' : '.transportdesk-cs/data');

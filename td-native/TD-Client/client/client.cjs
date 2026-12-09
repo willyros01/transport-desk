@@ -82,6 +82,21 @@ function serve(pathname, response) {
 }
 server.requestTimeout = 30_000;
 server.headersTimeout = 15_000;
+const connections = new Set();
+server.on('connection', socket => {
+  connections.add(socket);
+  socket.once('close', () => connections.delete(socket));
+});
 server.listen(Number(process.env.TD_CLIENT_PORT || publicOrigin.port || 443), process.env.TD_CLIENT_BIND || '0.0.0.0',
   () => console.log('TD client 0.5.5 at ' + publicOrigin.origin));
-for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => server.close(() => process.exit(0)));
+for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
+  // A connection waiting for its first TLS bytes can otherwise outlive a stop.
+  const drain = setTimeout(() => {
+    for (const socket of connections) socket.destroy();
+  }, 5000);
+  drain.unref();
+  server.close(() => {
+    clearTimeout(drain);
+    process.exit(0);
+  });
+});
