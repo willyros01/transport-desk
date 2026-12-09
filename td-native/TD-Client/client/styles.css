@@ -122,3 +122,24 @@ summary{color:#125b64}
 #report-table th,#report-table td{text-align:left;padding:12px 16px;border-bottom:1px solid #8886;max-width:330px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}
 #report-table th{position:sticky;top:0;background:#17365d;color:white;z-index:1}
 #report-table tbody tr:nth-child(even){background:#8881}
+
+/* Setup navigation and current step share a single aligned grid. */
+.wizard-layout{display:grid;grid-template-columns:minmax(12rem,1fr) minmax(0,2.5fr);gap:1rem;align-items:start}
+.wizard-layout:has(> [hidden]){grid-template-columns:minmax(0,1fr)}
+.wizard-layout>.card{min-width:0;margin-block:0}
+.wizard-progress{display:grid;gap:.35rem;padding:0;list-style:none}
+.wizard-progress li{padding:.45rem .55rem;border-radius:.4rem;overflow-wrap:anywhere}
+.wizard-progress .current{font-weight:750}
+.wizard-footer,.wizard-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;margin-top:1rem}
+.wizard-footer{border-top:1px solid currentColor;padding-top:.75rem}
+.wizard-tile{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:.25rem;inline-size:4.1rem;block-size:4.1rem;padding:.25rem;font:inherit;font-weight:750}
+.wizard-tile span{font-size:1.2em;line-height:1}
+.wizard-actions p,.wizard-footer p{margin:0;overflow-wrap:anywhere}
+.rfc-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem 1rem}
+.rfc-fields label{min-width:0;margin:0}
+.rfc-fields input{min-width:0;width:100%}
+.rfc-advanced{margin-top:.75rem}
+@media(max-width:56rem){
+  .wizard-layout,.rfc-fields{grid-template-columns:minmax(0,1fr)}
+  .wizard-progress li:not(.current){display:none}
+}

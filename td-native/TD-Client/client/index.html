@@ -70,10 +70,16 @@
       </form>
     </section>
     <p id="setup-lock-status" role="status"></p>
-    <section id="wizard-header" class="card" hidden><h2 id="wizard-title"></h2><p id="wizard-instructions"></p><p id="wizard-mode"></p><div id="wizard-progress" class="wizard-progress" aria-label="Configuration progress"></div><div class="actions"><button id="wizard-back" class="secondary">Back</button><button id="wizard-next">Next step</button><button id="wizard-return" class="secondary" hidden>Return to wizard</button></div></section>
+    <div class="wizard-layout">
+    <aside id="wizard-header" class="card" aria-label="Configuration wizard" hidden>
+      <h2>Setup steps</h2>
+      <ol id="wizard-progress" class="wizard-progress" aria-label="Configuration progress"></ol>
+      <button id="wizard-return" class="secondary" hidden>Return to wizard</button>
+    </aside>
     <section id="setup-view" class="card" hidden>
-      <h2>Complete setup before operations</h2>
-      <p>The server blocks requests, approvals, imports and automatic processing until every required check passes. Configuration changes lock operations again.</p>
+      <h2 id="wizard-title"></h2>
+      <p id="wizard-instructions"></p>
+      <p id="wizard-mode"></p>
       <form id="setup-settings-form">
 <div data-wizard-step="1"><p>Discover the transport landscape through the configured RFC connection.</p><button id="setup-discover" type="button" class="secondary">Discover transport landscape</button><div id="discovery-results" role="status"></div><div id="discovery-mappings"></div><button id="save-discovery-mappings" type="button" hidden>Confirm discovered route clients</button></div><div data-wizard-step="2">        <fieldset><legend>Enable routes</legend><div id="setup-route-options"></div></fieldset>
         <button>Save setup choices</button></div>
@@ -81,19 +87,22 @@
       <div data-wizard-step="0"><form id="sap-setup-form">
         <h3 class="sub-heading">SAP RFC connection</h3>
         <p>Uses the worker’s direct RFC runtime. No custom ABAP gateway or JCo installation is required. Enter the application server details supplied by SAP Basis.</p>
-        <label>SAP entry SID<input name="sid" maxlength="3" pattern="[A-Z][A-Z0-9]{2}"></label>
+        <div class="rfc-fields"><label>SAP entry SID<input name="sid" maxlength="3" pattern="[A-Z][A-Z0-9]{2}"></label>
         <label>RFC host<input name="host" autocomplete="off"></label>
         <input type="hidden" name="connectionType" value="application"><label>RFC TCP port (optional; default derives from system number)<input name="port" inputmode="numeric"></label><label>System number (two digits)<input name="sysnr" pattern="[0-9]{2}" maxlength="2"></label>
         <label>Entry client (three digits)<input name="client" pattern="[0-9]{3}" maxlength="3"></label>
         <label>SAP technical RFC user<input name="user" autocomplete="off"></label>
         <label>SAP password<input name="password" type="password" autocomplete="off"></label>
-        <label class="check"><input name="snc" type="checkbox"> Use SAP SNC encryption</label>
+        </div><details class="rfc-advanced"><summary>SNC encryption settings</summary><label class="check"><input name="snc" type="checkbox"> Use SAP SNC encryption</label>
         <label>SNC partner name<input name="sncPartner" autocomplete="off"></label>
         <label>Worker SNC name (if required)<input name="sncName" autocomplete="off"></label>
         <label>Worker path to the SAP cryptographic library<input name="sncLib" autocomplete="off"></label>
-        <button>Save protected SAP connection</button>
-        <button id="test-sap-connection" type="button" class="secondary">Test genuine SAP RFC connection</button>
-        <p id="sap-connection-status" role="status"></p>
+        </details>
+        <div class="wizard-actions">
+          <button type="submit" class="wizard-tile" aria-label="Save protected SAP connection"><span aria-hidden="true">↓</span>Save</button>
+          <button id="test-sap-connection" type="button" class="secondary wizard-tile" aria-label="Test genuine SAP RFC connection"><span aria-hidden="true">✓</span>Test</button>
+          <p id="sap-connection-status" role="status" aria-atomic="true"></p>
+        </div>
       </form>
 </div><div data-wizard-step="3"><h3>Company sign-in</h3>
       <p>Choose Local login for testing without SSO, Company SSO when configured, or Email-only approver for managers who do not sign in.</p>
@@ -134,7 +143,13 @@
       <button id="setup-validate" type="button">Run setup checks</button>
       <ol id="setup-checks"></ol>
       <button id="setup-complete" type="button" disabled>Complete setup and enable operations</button></div>
+      <div class="wizard-footer actions">
+        <button id="wizard-back" class="secondary wizard-tile"><span aria-hidden="true">←</span>Back</button>
+        <button id="wizard-next" class="wizard-tile"><span aria-hidden="true">→</span>Next</button>
+        <p id="wizard-feedback" role="status" aria-atomic="true"></p>
+      </div>
     </section>
+    </div>
     <section id="transports-view" class="card" hidden>
       <h2 id="transports-heading">Transport management</h2>
       <p id="transports-description">Transport requests and queues are read from the configured SAP RFC destinations.</p>

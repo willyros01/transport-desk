@@ -403,7 +403,11 @@ function paintWizard(setup, show) {
   for(const id of ['show-work','show-admin','show-email','show-transports','worker']) $('#'+id).hidden=!setup.operational || (id!=='show-work'&&!session.user.admin);
   if(!active)return;
   const step=setup.wizardStep;
-  $('#wizard-progress').replaceChildren(...wizardLabels.map((label,i)=>{const item=node('span',String(i+1),i<step?'done':i===step?'current':'');item.title=label;item.setAttribute('aria-label',label);return item;}));
+  $('#wizard-progress').replaceChildren(...wizardLabels.map((label, index) => {
+    const item = node('li', (index + 1) + '. ' + label, index < step ? 'done' : index === step ? 'current' : '');
+    if (index === step) item.setAttribute('aria-current', 'step');
+    return item;
+  }));
   $('#wizard-title').textContent='Configuration wizard — Step '+(step+1)+' of 7: '+wizardLabels[step];
   $('#wizard-instructions').textContent=wizardInstructions[step];
   $('#wizard-mode').textContent='Connection protocol: Direct SAP RFC';
@@ -612,7 +616,7 @@ setInterval(() => {
 }, 5000);
 
 for (const [formId, endpoint, pending, success] of [
-  ['#activation-form', '/api/license/activate', 'Activating installation…', 'Installation activated successfully. Create your first administrator below.'],
+  ['#activation-form', '/api/license/activate', 'Activating installation…', () => session.bootstrapRequired ? 'Installation activated successfully. Create your first administrator below.' : 'Installation activated successfully. Sign in with your existing account.'],
   ['#bootstrap-form', '/auth/bootstrap', 'Creating administrator…', 'Administrator created successfully. Continue with configuration or sign in if prompted.']
 ]) {
   $(formId).addEventListener('submit', async event => {
@@ -630,13 +634,13 @@ for (const [formId, endpoint, pending, success] of [
       committed = true;
       currentForm.reset();
       await initialize();
-      notice(success);
+      notice(typeof success === 'function' ? success() : success);
     } catch (failure) {
       // A previous submission or interrupted response may already have committed.
       try {
         await initialize();
         const completed = endpoint === '/api/license/activate' ? session.licensing.activated : !session.bootstrapRequired;
-        if (completed) { currentForm.reset(); notice(success); return; }
+        if (completed) { currentForm.reset(); notice(typeof success === 'function' ? success() : success); return; }
       } catch {}
       notice(committed ? 'Saved successfully, but the next screen could not load. Reload this page; do not repeat the operation.' : failure.message, !committed);
     } finally { button.disabled = false; button.textContent = original; }
@@ -764,17 +768,41 @@ $('#sso-setup-form').addEventListener('submit', async event => {
   catch (failure) { form.elements.clientSecret.value = ''; form.elements.directoryClientSecret.value = ''; notice(failure.message, true); }
 });
 
+const rfcStatus = $('#sap-connection-status');
 $('#sap-setup-form').addEventListener('submit', async event => {
-  event.preventDefault(); const form = event.currentTarget;
-  const data = Object.fromEntries(new FormData(form)); data.snc = form.elements.snc.checked;
-  try { await api('/api/admin/sap-setup', data); form.elements.password.value = ''; await refreshSetup(true); notice('SAP connection stored encrypted on the server. Discover the landscape and validate the standard RFC interfaces before enabling operations.'); }
-  catch (failure) { form.elements.password.value = ''; notice(failure.message, true); }
+  event.preventDefault();
+  const form = event.currentTarget;
+  const save = form.querySelector('button[type=submit]');
+  const test = $('#test-sap-connection');
+  if (save.disabled) return;
+  const data = Object.fromEntries(new FormData(form));
+  data.snc = form.elements.snc.checked;
+  save.disabled = test.disabled = true;
+  rfcStatus.textContent = 'Saving connection…';
+  try {
+    await api('/api/admin/sap-setup', data);
+    form.elements.password.value = '';
+    rfcStatus.textContent = 'Connection saved. Test it before continuing.';
+  } catch (failure) {
+    rfcStatus.textContent = failure.message;
+  } finally {
+    save.disabled = test.disabled = false;
+  }
 });
+
 $('#test-sap-connection').addEventListener('click', async event => {
-  const button = event.currentTarget; button.disabled = true;
-  try { const result = await api('/api/admin/test-sap', {}); $('#sap-connection-status').textContent = 'Genuine RFC ping verified: ' + result.sid + '/' + result.client + '. TMS imports are not validated by a ping.'; }
-  catch (failure) { $('#sap-connection-status').textContent = failure.message; }
-  finally { button.disabled = false; }
+  const test = event.currentTarget;
+  const save = $('#sap-setup-form button[type=submit]');
+  save.disabled = test.disabled = true;
+  rfcStatus.textContent = 'Testing connection…';
+  try {
+    const result = await api('/api/admin/test-sap', {});
+    rfcStatus.textContent = 'Connection verified · ' + result.sid + ' / ' + result.client;
+  } catch (failure) {
+    rfcStatus.textContent = failure.message;
+  } finally {
+    save.disabled = test.disabled = false;
+  }
 });
 
 function showSsoOptions() {

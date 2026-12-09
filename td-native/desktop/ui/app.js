@@ -13,13 +13,72 @@ $('simStop').addEventListener('click',async()=>{if(!confirm('Stop the laboratory
 async function serviceDefaults(){const d=await invoke('service-defaults'),f=$('serviceForm');f.elements.bind.replaceChildren(...d.addresses.map(x=>new Option(x.name+' — '+x.address,x.address)));for(const k of ['bind','publicOrigin','serverUrl','serverCaCert'])f.elements[k].value=d[k]||''}
 let serviceInfo;
 async function serviceStatus(){const s=await invoke('service-status');serviceInfo=s;$('serviceStatus').textContent=s.running?'Running — HTTPS health check passed':s.configured?'Configured — stopped':'Configuration required';$('serviceAddress').textContent=s.publicOrigin?'Browser address: '+s.publicOrigin:'';$('serviceStart').disabled=!s.configured||s.running;$('serviceStop').disabled=!s.running;const c=await window.__TAURI__.core.invoke('component');$('openOperations').hidden=c!=='client'||!s.running}
-$('serviceForm').addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget,b=f.querySelector('button');if(b.disabled)return;b.disabled=true;try{await invoke('service-configure',Object.fromEntries(new FormData(f)));await serviceStatus();notice('Configuration saved successfully.')}catch(e){notice(String(e),true)}finally{b.disabled=false}});
-$('serviceStart').onclick=async()=>{const b=$('serviceStart');b.disabled=true;try{notice('Starting and checking HTTPS…');await invoke('service-start');await serviceStatus();notice('Service started successfully.')}catch(e){notice(String(e),true);await serviceStatus()}};
-$('serviceRefresh').onclick=()=>serviceStatus().catch(e=>notice(String(e),true));
+function feedback(anchor, message, error = false) {
+  let region = anchor.nextElementSibling;
+  if (!region?.classList.contains('action-feedback')) {
+    region = document.createElement('p');
+    region.className = 'action-feedback';
+    region.setAttribute('role', 'status');
+    region.setAttribute('aria-atomic', 'true');
+    anchor.after(region);
+  }
+  region.classList.toggle('error', error);
+  region.textContent = message;
+}
 
-$('serviceStop').onclick=async()=>{if(!confirm('Stop this service?'))return;const b=$('serviceStop');b.disabled=true;try{await invoke('service-stop');await serviceStatus();notice('Service stopped successfully.')}catch(e){notice(String(e),true);await serviceStatus()}};
+$('serviceForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button');
+  if (button.disabled) return;
+  button.disabled = true;
+  feedback(button, 'Saving configuration…');
+  try {
+    await invoke('service-configure', Object.fromEntries(new FormData(form)));
+    feedback(button, 'Configuration saved. Start the background service when ready.');
+    await serviceStatus().catch(error => feedback(button, 'Configuration saved. Check status to refresh: ' + error, true));
+  } catch (error) {
+    feedback(button, String(error), true);
+  } finally {
+    button.disabled = false;
+  }
+});
 
-$('openOperations').onclick=()=>window.__TAURI__.core.invoke('open_operations',{url:serviceInfo.publicOrigin}).catch(e=>notice(String(e),true));
+const controls = $('serviceStart').parentElement;
+for (const [id, action, pending, success] of [
+  ['serviceStart', 'service-start', 'Starting and checking HTTPS…', 'Service started.'],
+  ['serviceStop', 'service-stop', 'Stopping service…', 'Service stopped.'],
+  ['serviceRefresh', null, 'Checking service status…', 'Status updated.']
+]) {
+  $(id).onclick = async () => {
+    const buttons = [...controls.querySelectorAll('button')];
+    for (const button of buttons) button.disabled = true;
+    feedback(controls, pending);
+    try {
+      if (action) await invoke(action);
+      await serviceStatus();
+      feedback(controls, success);
+    } catch (error) {
+      feedback(controls, String(error), true);
+      await serviceStatus().catch(() => {
+        $('serviceStatus').textContent = 'Service status unavailable.';
+      });
+    } finally {
+      $('serviceRefresh').disabled = false;
+    }
+  };
+}
+
+$('openOperations').onclick = async () => {
+  const button = $('openOperations');
+  feedback(button, 'Opening Transport Desk…');
+  try {
+    await window.__TAURI__.core.invoke('open_operations', {url: serviceInfo.publicOrigin});
+    feedback(button, 'Transport Desk opened.');
+  } catch (error) {
+    feedback(button, String(error), true);
+  }
+};
 
 let size=Number(localStorage.getItem("td-text-size")||1);function applySize(){document.documentElement.style.fontSize=[18,22,27][size]+"px";$("textSize").textContent=["A","A+","A++"][size]}applySize();$("textSize").onclick=()=>{size=(size+1)%3;localStorage.setItem("td-text-size",String(size));applySize()};
 
