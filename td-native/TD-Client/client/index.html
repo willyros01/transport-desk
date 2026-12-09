@@ -87,11 +87,11 @@
       </form>
       <div data-wizard-step="0"><form id="sap-setup-form">
         <h3 class="sub-heading">SAP RFC connection</h3>
-        <p>Uses the worker’s direct RFC runtime. No custom ABAP gateway or JCo installation is required. Enter the application server details supplied by SAP Basis.</p>
+        <p>Use the application server details supplied by SAP Basis.</p>
         <div class="rfc-fields"><label>SAP entry SID<input name="sid" required maxlength="3" pattern="[A-Z][A-Z0-9]{2}"></label>
         <label>RFC host<input name="host" required autocomplete="off"></label>
-        <input type="hidden" name="connectionType" value="application"><label>RFC TCP port (optional; default derives from system number)<input name="port" inputmode="numeric"></label><label>System number (two digits)<input name="sysnr" required pattern="[0-9]{2}" maxlength="2"></label>
-        <label>Entry client (three digits)<input name="client" required pattern="[0-9]{3}" maxlength="3"></label>
+        <input type="hidden" name="connectionType" value="application"><label title="Default derives from the system number">RFC TCP port (optional)<input name="port" inputmode="numeric"></label><label title="Enter two digits">System number<input name="sysnr" required pattern="[0-9]{2}" maxlength="2"></label>
+        <label title="Enter three digits">Entry client<input name="client" required pattern="[0-9]{3}" maxlength="3"></label>
         <label>SAP technical RFC user<input name="user" required autocomplete="off"></label>
         <label>SAP password<input name="password" type="password" autocomplete="off"></label>
         </div><details class="rfc-advanced"><summary>SNC encryption settings</summary><label class="check"><input name="snc" type="checkbox"> Use SAP SNC encryption</label>

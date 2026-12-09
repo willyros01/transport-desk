@@ -25,13 +25,21 @@ On Mac, use the universal disk image for each component. On Windows, use its ins
 4. Start the client service and choose **Open Transport Desk**. Use **A+** in the desktop control panel to enlarge text.
 5. Activate with the license key. Create the first administrator with the separate setup key and matching password confirmation. After success, the administrator is signed in.
 
-## 4. Commission a laboratory and try a move
+## 4. Commission the landscape
+
+### Lab with TD Simulator
 
 1. Open TD-Simulator. Enter a lab-only RFC password and select **Start DEV, QAS and PRD**. Generate sample transports. Open the Transport Organizer at `http://127.0.0.1:8780` on the simulator computer.
 2. In the administrator wizard, save the DEV connection, test the RFC connection, and discover the landscape. Confirm the routes and target clients. The standard lab uses DEV/100, QAS/200 and PRD/300.
 3. Configure users, permissions and the approval mailbox. Send and verify the test email. Perform the wizard’s authorized test imports in delivery order. Complete commissioning before admitting requesters.
 4. As a requester, select a released transport you own and request its move. The designated approver responds by email. A denial requires a reason.
 5. In the report, check the recorded decision, import result, date and transport number. Export the report if needed. Confirm the transport reached the expected target system. A simulated move establishes laboratory behavior. Production acceptance requires the actual SAP destinations and authorizations.
+
+### Real SAP deployment
+
+1. Start TD Server and TD Client. Connect TD Server directly to the approved SAP host and client supplied by Basis. Enter the authorized RFC account and required SNC settings, then save and test.
+2. Discover the active routes, confirm each route’s client mapping and RFC destinations, and set approvals according to the organization’s change process. Compare the results with STMS.
+3. Configure the named users and company mailbox, then run the mail round-trip check. Commission in an authorized SAP test environment using a dedicated transport and verify the actual SAP import record before enabling operations.
 
 ## 5. Recover from a credential-save failure
 

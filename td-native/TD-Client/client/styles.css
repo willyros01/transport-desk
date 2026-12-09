@@ -193,3 +193,24 @@ header .tagline{margin-bottom:.25rem}
  .operations-panes,.management-panes,#discovery-mappings > fieldset{grid-template-columns:minmax(0,1fr)}
  .operations-data,.operations-actions,.management-details,.management-panes > form{max-height:none}
 }
+
+/* Reserve the viewport for the active task at the largest text size. */
+main:has(#setup-view:not([hidden])) header > :is(h1,.tagline,#connection,#scheduler-status,p:has(#entry-system)){
+  display:none
+}
+main:has(#setup-view:not([hidden])) header{display:flex;align-items:center;gap:.5rem;justify-content:space-between}
+main:has(#setup-view:not([hidden])) header .brand{flex:1;flex-wrap:wrap}
+main:has(#setup-view:not([hidden])) header .session{margin:0}
+#setup-view :is(h2,h3){margin-block:0 .25rem}
+#setup-view p{margin-block:0 .3rem}
+#setup-view :is(#wizard-mode,.rfc-advanced){margin-block:.25rem}
+#setup-view .rfc-fields label{line-height:1.25}
+#setup-checks{max-height:27vh;overflow:auto}
+@media(min-width:990px){
+  #setup-view .rfc-fields{grid-template-columns:repeat(3,minmax(0,1fr))}
+  :root[data-text=extra] .wizard-layout:has(#setup-view:not([hidden])) #wizard-header{display:none}
+}
+@media(min-width:900px){
+  #work-view .operations-actions .workspace{display:flex;flex-direction:column;gap:0}
+  #work-view .operations-actions .workspace > *{width:100%}
+}

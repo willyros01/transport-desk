@@ -52,8 +52,13 @@ try{
  const setup=await api('/api/setup');assert.equal(setup.body.operational,false);assert.notEqual((await api('/api/dev')).status,200);
  console.log('06 Real RFC credentials, ping and landscape discovery');
  const cfg={sid:'DEV',host:'127.0.0.1',sysnr:'00',client:'100',port:'3300',user:'TDLAB',password:'test-only-pass'};
+ await page.setViewportSize({width:1175,height:806});
+ await page.evaluate(()=>document.documentElement.dataset.text='extra');
  const connection = page.locator('#sap-setup-form');
  await connection.waitFor({state:'visible'});
+ assert(await page.locator('.brand-mark img').evaluate(img=>img.complete&&img.naturalWidth>0));
+ fs.mkdirSync('test-results',{recursive:true});
+ await page.screenshot({path:path.join('test-results','wizard-large-text.png')});
  const sid = connection.locator('[name=sid]');
  assert.equal(await sid.inputValue(),'','initial RFC values remain blank');
  for(const [key,value] of Object.entries(cfg)) await connection.locator('[name='+key+']').fill(value);
@@ -139,6 +144,7 @@ try{
  await page.locator('#report-csv + .inline-action-feedback').getByText('Download started.').waitFor();
  await page.locator('#show-work').click();
  assert(await page.locator('.operations-panes').isVisible());
+ await page.screenshot({path:path.join('test-results','transport-operations.png')});
  const requester=await browser.newPage({ignoreHTTPSErrors:true});await requester.goto(origin);
  await requester.locator('#demo-sign-in [name=user]').fill('requester');await requester.locator('#demo-sign-in [name=password]').fill('Cedar!Mountain-92-Lab');await requester.locator('#demo-sign-in button').click();
  const requestApi=async(route,data)=>requester.evaluate(async({route,data})=>{const r=await fetch(route,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});return {status:r.status,body:await r.json()}},{route,data});
@@ -191,7 +197,7 @@ try{
  await page.locator('#demo-sign-in [name=user]').fill('admin');
  await page.locator('#demo-sign-in [name=password]').fill(password);
  await page.locator('#demo-sign-in button').click();
- await page.waitForFunction(() => document.querySelector('#message').textContent.includes('Invalid user ID or password'));
+ await page.locator('#demo-sign-in .inline-action-feedback.error').getByText('Invalid user ID or password.',{exact:false}).waitFor();
  await page.locator('#demo-sign-in [name=password]').fill(newPassword);
  await page.locator('#demo-sign-in button').click();
  await page.locator('#workspace').waitFor({state:'visible'});
