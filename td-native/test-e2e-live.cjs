@@ -1,3 +1,4 @@
+const docs = require('./guide-captures.cjs');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict'),{execFileSync,spawn}=require('node:child_process'),{chromium}=require('playwright');
 const {createConnection} = require('node:net');
 const {once} = require('node:events');
@@ -43,10 +44,21 @@ try{
  service(client,'configure',{bind:'127.0.0.1',publicOrigin:origin,serverUrl:server,serverCaCert:ca});assert(service(client,'start').running);
  console.log('04 Actual browser activation, invalid key, confirmation, bootstrap and login');
  browser=await chromium.launch({headless:true,executablePath:process.env.TD_CHROMIUM||undefined,args:['--no-sandbox']});const page=await browser.newPage({ignoreHTTPSErrors:true});page.on('pageerror',e=>errors.push(e.message));
- await page.goto(origin);const activation=page.locator('#activation-form textarea');await activation.fill(keys.license+'x');await page.locator('#activation-form button').click();await page.waitForTimeout(500);assert(await activation.isVisible(),'invalid key must not advance');
+ if(docs.enabled){
+  await docs.desktop(browser);
+  const organizer=await browser.newPage({viewport:{width:950,height:850}});
+  await organizer.goto('http://127.0.0.1:8780/');
+  await docs.shot(organizer,'organizer-login','body');
+  await organizer.close();
+ }
+ await page.goto(origin);
+ await docs.shot(page,'activation','#activation');
+ const activation=page.locator('#activation-form textarea');await activation.fill(keys.license+'x');await page.locator('#activation-form button').click();await page.waitForTimeout(500);assert(await activation.isVisible(),'invalid key must not advance');
  await activation.fill(keys.license);await page.locator('#activation-form button').click();await page.locator('#bootstrap').waitFor({state:'visible'});await page.waitForFunction(()=>document.querySelector('#bootstrap .inline-action-feedback')?.textContent.includes('activated successfully'));
+ await docs.shot(page,'administrator','#bootstrap');
  for(const [k,v] of Object.entries({setupKey:keys.admin,id:'admin',name:'Test Admin',email:'admin@example.test',password,confirmPassword:password}))await page.locator('#bootstrap-form [name='+k+']').fill(v);
  await page.locator('#bootstrap-form [name=password]').fill('admin-invalid-password-123');await page.locator('#bootstrap-form [name=confirmPassword]').fill('admin-invalid-password-123');await page.locator('#bootstrap-form button').click();await page.waitForFunction(()=>document.querySelector('#bootstrap-form .inline-action-feedback')?.textContent.includes('does not contain the user ID'));await page.locator('#bootstrap-form [name=password]').fill(password);await page.locator('#bootstrap-form [name=confirmPassword]').fill(password);await page.locator('#bootstrap-form button').click();await page.waitForFunction(()=>document.querySelector('#setup-view .inline-action-feedback')?.textContent.includes('Administrator created successfully'));await page.locator('#workspace').waitFor({state:'visible'});assert.equal(await page.locator('#sign-in').isVisible(),false,'bootstrap automatically signs in');await page.locator('#session').getByRole('button',{name:'Sign out'}).click();await page.locator('#sign-in').waitFor({state:'visible'});await page.locator('#sign-in .inline-action-feedback').getByText('Signed out.',{exact:true}).waitFor();assert.equal(await page.locator('#session button').count(),0);
+ await docs.shot(page,'signin','#sign-in');
  await page.locator('#demo-sign-in [name=user]').fill('admin');await page.locator('#demo-sign-in [name=password]').fill(password);await page.locator('#demo-sign-in button').click();
  const api=async(route,data)=>page.evaluate(async({route,data})=>{const r=await fetch(route,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});return {status:r.status,body:await r.json()}},{route,data});
  let session;for(let i=0;i<40;i++){session=await api('/api/session');if(session.body.user)break;await sleep(250)}assert(session.body.user,'authenticated session');
@@ -80,6 +92,7 @@ try{
  await page.locator('#wizard-next').click();
  await page.locator('#setup-discover').click();
  await page.locator('#discovery-route').waitFor({state:'visible'});
+ await docs.shot(page,'discovery-inventory','#discovery-results');
  await page.evaluate(()=>document.documentElement.dataset.text='extra');
  const routeConfirm=page.locator('#save-discovery-mappings');
  await routeConfirm.click();
@@ -117,12 +130,34 @@ try{
  await page.locator('#wizard-next').click();
  await page.locator('#setup-route-options input[name=routes]').first().waitFor();
  for(const box of await page.locator('#setup-route-options input[name=routes]').all()) await box.check();
+ await docs.shot(page,'routes','#setup-settings-form');
  await page.getByRole('button',{name:'Save setup choices'}).click();
  await page.locator('#setup-settings-form .inline-action-feedback').getByText('Setup choices saved.',{exact:false}).waitFor();
  await page.locator('#wizard-next').click();
+ if(docs.enabled){
+   const sso=page.locator('#sso-setup-form select[name=type]');
+   await docs.shot(page,'sso-local','#sso-setup-form');
+   for(const option of ['entra','oidc']){
+     await sso.selectOption(option);
+     await docs.shot(page,'sso-'+option,'#sso-setup-form');
+   }
+   await sso.selectOption('none');
+ }
  await page.locator('#sso-setup-form button').click();
  await page.locator('#sso-setup-form .inline-action-feedback').getByText('Company sign-in settings saved.',{exact:false}).waitFor();
  await page.locator('#wizard-next').click();
+ if(docs.enabled){
+   await docs.shot(page,'users-wizard','[data-wizard-step="4"]');
+   await page.locator('#setup-users').click();
+   await docs.shot(page,'policy','#approval-policy-form');
+   await docs.shot(page,'override-settings','#override-token-form');
+   const kind=page.locator('#access-form select[name=authType]');
+   for(const option of ['local','sso','email']){
+     await kind.selectOption(option);
+     await docs.shot(page,'account-'+option,'#access-form');
+   }
+   await page.evaluate(()=>refreshSetup(true));
+ }
  const catalog=await ok('/api/admin/transports');
  console.log('Catalog shape',Object.keys(catalog));
  const transports=Array.isArray(catalog)?catalog:catalog.transports||catalog.catalog||catalog.samples||catalog.requests;
@@ -132,6 +167,18 @@ try{
  await ok('/api/admin/users',{id:'requester',name:'Test requester',email:'requester@example.test',authType:'local',enabled:true,admin:false,sapUserId:ownerId,password:'Cedar!Mountain-92-Lab',confirmPassword:'Cedar!Mountain-92-Lab',permissions:Object.fromEntries(layout.routes.map(r=>[r.id,['request']]))});
  await ok('/api/admin/users',{id:'approver',name:'Test approver',email:'approver@example.test',authType:'email',enabled:true,admin:false,permissions:Object.fromEntries(layout.routes.map(r=>[r.id,r.approvers]))});
  await ok('/api/admin/approval-policy',{requirePrdMfa:false});await step(4);
+ if(docs.enabled){
+   await page.evaluate(()=>refreshSetup(true));
+   await docs.shot(page,'mail-wizard','[data-wizard-step="5"]');
+   await page.locator('#setup-mail').click();
+   const provider=page.locator('#mail-setup-form select[name=provider]');
+   for(const option of ['gmail','icloud','microsoft','custom','gateway','graph','workspace','disabled']){
+     await provider.selectOption(option);
+     await docs.shot(page,'mail-'+option,'#mail-setup-form');
+   }
+   await docs.shot(page,'mail-settings','#email-settings-form');
+   await page.evaluate(()=>refreshSetup(true));
+ }
  const token='test-only-gateway-token-'.padEnd(48,'X');
  const mailAddress='td@example.test';
  const messages=[];
@@ -143,15 +190,28 @@ try{
  await new Promise(r=>smtp.listen(18465,'127.0.0.1',r));smtp.unref();
  await ok('/api/admin/mail-setup',{provider:'gateway',smtpHost:'127.0.0.1',smtpPort:18465,smtpSecure:true,smtpFrom:mailAddress,imapAddress:mailAddress,gatewayToken:token});
  await ok('/api/setup/mail-test',{});for(let i=0;i<30;i++){if((await ok('/api/setup')).mailVerification.verified)break;await sleep(500)}assert((await ok('/api/setup')).mailVerification.verified,'round-trip mail verification');await step(5);
+ if(docs.enabled){
+   await page.evaluate(()=>refreshSetup(true));
+   await docs.shot(page,'commission','#setup-proof-form');
+ }
  console.log('08 Commission actual RFC imports and enable operations');
  const ordered=[...layout.routes].sort((a,b)=>['DEV','QAS','PRD'].indexOf(a.from.slice(0,3))-['DEV','QAS','PRD'].indexOf(b.from.slice(0,3)));
  let commissioningTransport;
  for(const route of ordered){console.log('Proving route',route.from,route.to);const candidates=commissioningTransport?[commissioningTransport]:released;let proven=false;for(const t of candidates){const r=await api('/api/setup/prove',{routeId:route.id,transportId:t.id,confirm:true});if(r.status===200){proven=true;commissioningTransport=t;break}console.log('Commissioning candidate rejected',t.id,r.body.error)}assert(proven,'commissioning import '+route.from+' → '+route.to)}
- await ok('/api/setup/validate',{});assert((await ok('/api/setup/complete',{})).operational);
+ await ok('/api/setup/validate',{});
+ if(docs.enabled){
+   await page.evaluate(()=>refreshSetup(true));
+   await page.locator('#setup-checks').evaluate(node=>{node.style.maxHeight='none';});
+   await docs.shot(page,'validation','#setup-checks');
+   await docs.shot(page,'enable','#setup-complete');
+ }
+ assert((await ok('/api/setup/complete',{})).operational);
  console.log('09 Requester login, ownership, email approval, import, report exports');
  await page.reload();
  await page.locator('#show-reports').click();
  await page.locator('#report-summary').getByText('matching records',{exact:false}).waitFor();
+ await docs.shot(page,'report-filters','#report-filters');
+ await docs.shot(page,'report-tools','#report-csv');
  const csvButton=page.locator('#report-csv');
  await page.route('**/api/reports?*format=csv*',route=>route.fulfill({status:503,json:{error:'Test export unavailable.'}}),{times:1});
  await csvButton.click();
@@ -173,6 +233,7 @@ try{
    await requester.locator('#work-view').waitFor({state:'visible'});
    await requester.locator('#work-view').screenshot({path:path.join('test-results','guide-operations.png')});
  }
+ await docs.shot(requester,'move-request','#request');
  const route=layout.routes.find(r=>r.from.startsWith('DEV/'));const eligible=state.body.eligibleByRoute[route.id];assert(eligible.length,'owner has eligible transports');
  const payload={routeId:route.id,transportId:eligible[0],reason:'E2E release request',runAt:new Date(Date.now()+15000).toISOString()};
  const record=await requestApi('/api/requests',payload);assert.equal(record.status,201,JSON.stringify(record.body));assert.notEqual((await requestApi('/api/requests',payload)).status,201);
@@ -196,6 +257,16 @@ try{
  assert([0,4,8].includes(imported.code));
  const reports=await ok('/api/reports');assert(reports.total>0);
  for(const format of ['csv','xlsx']){const res=await page.request.get(origin+'/api/reports?format='+format);assert(res.ok());const bytes=await res.body();assert(bytes.length>30);if(format==='xlsx')assert.equal(bytes.subarray(0,2).toString(),'PK');else assert(bytes.toString().includes(payload.transportId))}
+ if(docs.enabled){
+   await page.locator('#show-reports').click();
+   await page.locator('#report-summary').getByText('matching records',{exact:false}).waitFor();
+   await docs.shot(page,'report-register','#reports-view');
+   await page.locator('#show-transports').click();
+   await docs.shot(page,'management','#transports-view');
+   await docs.shot(page,'queue-add','#add-queue-form');
+   await page.locator('#show-work').click();
+   await docs.shot(page,'import-history','#history');
+ }
  console.log('PASS email approval, replay protection and downloadable reports');
 
  console.log('10 Restart server and client; check activation, setup and login persist');
