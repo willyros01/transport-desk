@@ -170,7 +170,7 @@ header .tagline{margin-bottom:.25rem}
 #setup-view .rfc-fields{gap:.35rem .65rem}
 #setup-view .rfc-fields input{min-height:1.8rem;padding:.23rem .4rem}
 .wizard-actions,.wizard-footer{gap:.4rem;margin-top:.5rem}
-.wizard-tile{block-size:2.85rem;inline-size:3.25rem}
+.wizard-tile{min-block-size:2.85rem;block-size:auto;inline-size:auto;min-inline-size:3.5rem;line-height:1.2;white-space:nowrap}
 .discovery-routes{display:grid;gap:.35rem}
 #discovery-mappings{margin:.4rem 0}
 #discovery-mappings > fieldset{margin:.45rem 0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.25rem .55rem}
@@ -201,6 +201,7 @@ main:has(#setup-view:not([hidden])) header > :is(h1,.tagline,#connection,#schedu
 main:has(#setup-view:not([hidden])) header{display:flex;align-items:center;gap:.5rem;justify-content:space-between}
 main:has(#setup-view:not([hidden])) header .brand{flex:1;flex-wrap:wrap}
 main:has(#setup-view:not([hidden])) header .session{margin:0}
+#workspace:has(#setup-view:not([hidden])) > nav:has(#show-setup:not([hidden])):not(:has(button:not(#show-setup):not([hidden]))){display:none}
 #setup-view :is(h2,h3){margin-block:0 .25rem}
 #setup-view p{margin-block:0 .3rem}
 #setup-view :is(#wizard-mode,.rfc-advanced){margin-block:.25rem}
