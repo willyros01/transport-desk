@@ -265,7 +265,7 @@ try{
    const myRequest=requester.locator('#request-'+record.body.id);
    await requester.reload();
    await docs.shot(requester,'requester-pending',myRequest);
-   await myRequest.getByText('Withdraw request',{exact:true}).click();
+   await myRequest.locator('summary').getByText('Withdraw request',{exact:true}).click();
    await docs.shot(requester,'requester-withdraw',myRequest);
    const appApprover=await browser.newPage({ignoreHTTPSErrors:true});
    await appApprover.goto(origin);
