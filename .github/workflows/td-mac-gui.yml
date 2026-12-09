@@ -97,6 +97,25 @@ jobs:
           chmod 600 "$HOME/.transportdesk-client/runtime.json"
           open -n "$target"
           sleep 6
+          osascript <<'APPLESCRIPT'
+          tell application "System Events"
+            tell (first application process whose bundle identifier is "com.cuberoot.transportdesk.client")
+              set frontmost to true
+              set position of window 1 to {30, 45}
+              set size of window 1 to {900, 650}
+            end tell
+          end tell
+          APPLESCRIPT
+          cat > "$RUNNER_TEMP/scroll-client.swift" <<'SWIFT'
+          import CoreGraphics
+          let point = CGPoint(x: 430, y: 320)
+          CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+          let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -1300, wheel2: 0, wheel3: 0)
+          scroll?.location = point
+          scroll?.post(tap: .cghidEventTap)
+          SWIFT
+          swift "$RUNNER_TEMP/scroll-client.swift"
+          sleep 1
           osascript "$script" "Confirm configuration" client
           if ! osascript "$script" "Start background service" client; then
             python3 - <<'PY'
@@ -110,6 +129,7 @@ jobs:
           if log.exists(): print(log.read_text()[-3500:])
           PY
             screencapture -x "$RUNNER_TEMP/client-window.png" || true
+            swift "$RUNNER_TEMP/read-client.swift" "$RUNNER_TEMP/client-window.png" || true
             payload="$target/Contents/Resources/payload"
             node="$payload/runtime/arm64/node"
             echo '{}' | "$node" "$payload/control.cjs" service-defaults || true
