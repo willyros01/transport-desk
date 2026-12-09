@@ -94,7 +94,7 @@ try{
  await page.locator('#wizard-next').click();
  await page.locator('#setup-route-options input[name=routes]').first().waitFor();
  for(const box of await page.locator('#setup-route-options input[name=routes]').all()) await box.check();
- await page.locator('#setup-settings-form button').click();
+ await page.getByRole('button',{name:'Save setup choices'}).click();
  await page.locator('#setup-settings-form .inline-action-feedback').getByText('Setup choices saved.',{exact:false}).waitFor();
  await page.locator('#wizard-next').click();
  await page.locator('#sso-setup-form button').click();
@@ -126,6 +126,19 @@ try{
  for(const route of ordered){console.log('Proving route',route.from,route.to);const candidates=commissioningTransport?[commissioningTransport]:released;let proven=false;for(const t of candidates){const r=await api('/api/setup/prove',{routeId:route.id,transportId:t.id,confirm:true});if(r.status===200){proven=true;commissioningTransport=t;break}console.log('Commissioning candidate rejected',t.id,r.body.error)}assert(proven,'commissioning import '+route.from+' → '+route.to)}
  await ok('/api/setup/validate',{});assert((await ok('/api/setup/complete',{})).operational);
  console.log('09 Requester login, ownership, email approval, import, report exports');
+ await page.reload();
+ await page.locator('#show-reports').click();
+ await page.locator('#report-summary').getByText('matching records',{exact:false}).waitFor();
+ const csvButton=page.locator('#report-csv');
+ await page.route('**/api/reports?*format=csv*',route=>route.fulfill({status:503,json:{error:'Test export unavailable.'}}),{times:1});
+ await csvButton.click();
+ await page.locator('#report-csv + .inline-action-feedback.error').getByText('Test export unavailable.').waitFor();
+ const downloadPromise=page.waitForEvent('download');
+ await csvButton.click();
+ assert.match((await downloadPromise).suggestedFilename(),/\.csv$/);
+ await page.locator('#report-csv + .inline-action-feedback').getByText('Download started.').waitFor();
+ await page.locator('#show-work').click();
+ assert(await page.locator('.operations-panes').isVisible());
  const requester=await browser.newPage({ignoreHTTPSErrors:true});await requester.goto(origin);
  await requester.locator('#demo-sign-in [name=user]').fill('requester');await requester.locator('#demo-sign-in [name=password]').fill('Cedar!Mountain-92-Lab');await requester.locator('#demo-sign-in button').click();
  const requestApi=async(route,data)=>requester.evaluate(async({route,data})=>{const r=await fetch(route,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});return {status:r.status,body:await r.json()}},{route,data});

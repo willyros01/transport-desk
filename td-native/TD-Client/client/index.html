@@ -81,9 +81,9 @@
       <h2 id="wizard-title"></h2>
       <p id="wizard-instructions"></p>
       <p id="wizard-mode"></p>
-      <form id="setup-settings-form">
-<div data-wizard-step="1"><p>Discover the transport landscape through the configured RFC connection.</p><button id="setup-discover" type="button" class="secondary">Discover transport landscape</button><div id="discovery-results" role="status"></div><label hidden>Discovered route<select id="discovery-route"></select></label><div id="discovery-mappings"></div><button id="save-discovery-mappings" type="button" hidden>Confirm discovered route clients</button></div><div data-wizard-step="2">        <fieldset><legend>Enable routes</legend><div id="setup-route-options"></div></fieldset>
-        <button>Save setup choices</button></div>
+      <div data-wizard-step="1"><p>Discover the transport landscape through the configured RFC connection.</p><button id="setup-discover" type="button" class="secondary">Discover transport landscape</button><div id="discovery-results" role="status"></div><label hidden>Discovered route<select id="discovery-route"></select></label><div id="discovery-mappings"></div><button id="save-discovery-mappings" type="button" hidden>Confirm discovered route clients</button></div><form id="setup-settings-form" data-wizard-step="2">
+        <fieldset><legend>Enable routes</legend><div id="setup-route-options"></div></fieldset>
+        <button type="submit">Save setup choices</button>
       </form>
       <div data-wizard-step="0"><form id="sap-setup-form">
         <h3 class="sub-heading">SAP RFC connection</h3>
