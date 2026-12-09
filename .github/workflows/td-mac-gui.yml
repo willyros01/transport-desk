@@ -79,7 +79,20 @@ jobs:
           chmod 600 "$HOME/.transportdesk-client/runtime.json"
           open -n "$target"
           osascript "$script" "Confirm configuration" client
-          osascript "$script" "Start background service" client
+          if ! osascript "$script" "Start background service" client; then
+            python3 - <<'PY'
+          import json, pathlib
+          p = pathlib.Path.home() / '.transportdesk-client'
+          runtime = p / 'runtime.json'
+          if runtime.exists():
+              state=json.loads(runtime.read_text())
+              print({k: state.get(k) for k in ('networkConfigured','component','clientBind','publicOrigin','serverUrl','serverCaCert')})
+          log = p / 'desktop-launch.log'
+          if log.exists(): print(log.read_text()[-3500:])
+          PY
+            screencapture -x "$RUNNER_TEMP/client-window.png" || true
+            exit 1
+          fi
           health() { curl --silent --fail --max-time 2 --cacert "$store/tls/root.crt" https://127.0.0.1:8765/api/health >/dev/null; }
           wait_for_health
           pid=$(jq -r .pid "$HOME/.transportdesk-client/processes/client.json")
@@ -97,3 +110,8 @@ jobs:
           osascript "$script" "Stop service" client
           osascript "$script" "Stop service"
           echo 'PASS: installed TD Client configured, started, stopped, and restarted via native graphical controls.'
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: mac-client-gui-diagnostic
+          path: ${{ runner.temp }}/client-window.png
