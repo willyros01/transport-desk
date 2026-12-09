@@ -195,12 +195,14 @@ header .tagline{margin-bottom:.25rem}
 }
 
 /* Reserve the viewport for the active task at the largest text size. */
-main:has(#setup-view:not([hidden])) header > :is(h1,.tagline,#connection,#scheduler-status,p:has(#entry-system)){
+main:has(:is(#setup-view,#work-view,#transports-view):not([hidden])) header > :is(h1,.tagline),
+main:has(#setup-view:not([hidden])) header > :is(#connection,#scheduler-status,p:has(#entry-system)){
   display:none
 }
-main:has(#setup-view:not([hidden])) header{display:flex;align-items:center;gap:.5rem;justify-content:space-between}
-main:has(#setup-view:not([hidden])) header .brand{flex:1;flex-wrap:wrap}
-main:has(#setup-view:not([hidden])) header .session{margin:0}
+main:has(:is(#setup-view,#work-view,#transports-view):not([hidden])) header{display:flex;align-items:center;gap:.5rem;justify-content:space-between;flex-wrap:wrap}
+main:has(:is(#setup-view,#work-view,#transports-view):not([hidden])) header .brand{flex:1;flex-wrap:wrap}
+main:has(:is(#setup-view,#work-view,#transports-view):not([hidden])) header .session{margin:0}
+main:has(:is(#work-view,#transports-view):not([hidden])) header > p{margin:0}
 #workspace:has(#setup-view:not([hidden])) > nav:has(#show-setup:not([hidden])):not(:has(button:not(#show-setup):not([hidden]))){display:none}
 #setup-view :is(h2,h3){margin-block:0 .25rem}
 #setup-view p{margin-block:0 .3rem}
