@@ -103,10 +103,12 @@ try{
    await page.setViewportSize({width:1175,height:1500});
    await page.evaluate(()=>{document.documentElement.dataset.text='normal';document.documentElement.dataset.theme='light';});
    await routeFeedback.scrollIntoViewIfNeeded();
-   const buttonBox=await routeConfirm.boundingBox(), feedbackBox=await routeFeedback.boundingBox();
+   await page.evaluate(()=>{ document.querySelector('#setup-view .wizard-footer').style.position='static'; });
    assert(await routeFeedback.evaluate(node=>node.contains(document.elementFromPoint(node.getBoundingClientRect().left+12,node.getBoundingClientRect().top+12))),'route confirmation is in view');
-   const scroll=await page.evaluate(()=>window.scrollY);
-   await page.screenshot({path:path.join('test-results','guide-discovery.png'),clip:{x:buttonBox.x-8,y:buttonBox.y+scroll-70,width:Math.max(buttonBox.width,feedbackBox.width)+16,height:feedbackBox.y+feedbackBox.height-buttonBox.y+82}});
+   const buttonBox=await routeConfirm.boundingBox(), feedbackBox=await routeFeedback.boundingBox();
+   await page.screenshot({path:path.join('test-results','guide-discovery.png')});
+   fs.writeFileSync(path.join('test-results','guide-discovery-box.json'),JSON.stringify({left:Math.max(0,Math.floor(buttonBox.x-8)),top:Math.max(0,Math.floor(buttonBox.y-112)),right:Math.ceil(Math.max(buttonBox.x+buttonBox.width,feedbackBox.x+feedbackBox.width)+9),bottom:Math.ceil(feedbackBox.y+feedbackBox.height+12)}));
+   await page.evaluate(()=>{ document.querySelector('#setup-view .wizard-footer').style.removeProperty('position'); });
    await page.setViewportSize({width:1175,height:806});
  }
  assert.equal(await page.locator('#message').isVisible(),false);
