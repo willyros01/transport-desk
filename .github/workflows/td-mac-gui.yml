@@ -1,0 +1,60 @@
+name: Installed Mac GUI server controls
+on:
+  push:
+    branches: [td-next-mac-gui-qa]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  gui:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48254959669
+          name: td-notarized-mac-server
+          path: ${{ runner.temp }}/server-dmg
+      - name: Install and click the notarized build
+        run: |
+          set -euo pipefail
+          dmg=$(find "$RUNNER_TEMP/server-dmg" -name '*.dmg')
+          xcrun stapler validate "$dmg"
+          mount=$(mktemp -d)
+          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+          app=$(find "$mount" -maxdepth 1 -name '*.app' -type d)
+          target="/Applications/$(basename "$app")"
+          ditto "$app" "$target"
+          hdiutil detach "$mount"
+          codesign --verify --deep --strict "$target"
+          open -n "$target"
+          script=td-native/desktop/scripts/mac-control-smoke.applescript
+          osascript "$script" "Confirm configuration"
+          osascript "$script" "Start background service"
+          store="$HOME/Library/Application Support/TransportDesk-CS"
+          health() { curl --silent --fail --max-time 2 --cacert "$store/tls/root.crt" https://127.0.0.1:8766/api/health >/dev/null; }
+          wait_for_health() {
+            for attempt in {1..35}; do
+              if health; then return; fi
+              sleep 1
+            done
+            return 1
+          }
+          wait_for_health
+          pid=$(jq -r .pid "$store/processes/server.json")
+          osascript "$script" "Stop service"
+          for attempt in {1..35}; do
+            if ! kill -0 "$pid" 2>/dev/null && ! health; then break; fi
+            sleep 1
+          done
+          if kill -0 "$pid" 2>/dev/null || health; then
+            echo "::error::The worker still exists or HTTPS still responds after clicking Stop service."
+            exit 1
+          fi
+          osascript "$script" "Start background service"
+          wait_for_health
+          osascript "$script" "Stop service"
+          echo 'PASS: the installed Mac app configured, started, stopped, and restarted the worker through native graphical controls.'
