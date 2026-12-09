@@ -23,7 +23,10 @@ on pressButton(buttonName, componentName, guiPid)
                 set uiElements to entire contents of item 1 of windowsAvailable
                 repeat with uiElement in uiElements
                     try
-                        if role of uiElement is "AXButton" and name of uiElement is buttonName and enabled of uiElement then
+                        set elementName to name of uiElement
+                        if role of uiElement is "AXButton" and elementName is not missing value and elementName starts with buttonName then
+                            log "Found " & elementName & ", accessibility enabled: " & (enabled of uiElement)
+                            if componentName is not "client" and not (enabled of uiElement) then error "Wait for enabled server control"
                             try
                                 set value of attribute "AXFocused" of uiElement to true
                             end try
