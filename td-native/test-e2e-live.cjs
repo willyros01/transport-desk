@@ -279,9 +279,10 @@ try{
    await appApprover.close();
  }
  assert.notEqual((await requestApi('/api/approve',{id:record.body.id,role:route.approvers[0],decision:'approve'})).status,200);
- let approval;for(let i=0;i<40;i++){const m=messages.find(m=>m.subject?.includes(payload.transportId)&&String(m.text).includes('APPROVE'));if(m){approval=decodeURIComponent(m.text).match(/TD-REPLY APPROVE [a-f0-9]{64}\.[a-f0-9]{64}/i)?.[0];if(approval)break}await sleep(500)}assert(approval,'actual approval email');
+ const mailForApprover=()=>messages.find(m=>m.subject?.includes(payload.transportId)&&String(m.text).includes('APPROVE')&&m.to?.value?.some(recipient=>recipient.address==='approver@example.test'));
+ let approval;for(let i=0;i<40;i++){const m=mailForApprover();if(m){approval=decodeURIComponent(m.text).match(/TD-REPLY APPROVE [a-f0-9]{64}\.[a-f0-9]{64}/i)?.[0];if(approval)break}await sleep(500)}assert(approval,'actual approval email');
  if(docs.enabled){
-   const message=messages.find(m=>m.subject?.includes(payload.transportId));
+   const message=mailForApprover();
    assert(message,'approval example email received');
    await docs.email(browser,message);
  }
