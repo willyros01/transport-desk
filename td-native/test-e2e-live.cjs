@@ -183,6 +183,7 @@ try{
  const groups=Object.groupBy(released,t=>t.owner);const ownerId=Object.keys(groups).sort((a,b)=>groups[b].length-groups[a].length)[0];
  await ok('/api/admin/users',{id:'requester',name:'Test requester',email:'requester@example.test',authType:'local',enabled:true,admin:false,sapUserId:ownerId,password:'Cedar!Mountain-92-Lab',confirmPassword:'Cedar!Mountain-92-Lab',permissions:Object.fromEntries(layout.routes.map(r=>[r.id,['request']]))});
  await ok('/api/admin/users',{id:'approver',name:'Test approver',email:'approver@example.test',authType:'email',enabled:true,admin:false,permissions:Object.fromEntries(layout.routes.map(r=>[r.id,r.approvers]))});
+ if(docs.enabled)await ok('/api/admin/users',{id:'appapprover',name:'Lab app approver',email:'appapprover@example.test',authType:'local',password:'Illustration-Approver-98!',confirmPassword:'Illustration-Approver-98!',enabled:true,admin:false,permissions:Object.fromEntries(layout.routes.map(r=>[r.id,r.approvers]))});
  await ok('/api/admin/approval-policy',{requirePrdMfa:false});await step(4);
  if(docs.enabled){
    await page.evaluate(()=>refreshSetup(true));
@@ -260,6 +261,23 @@ try{
  }
  const payload={routeId:route.id,transportId:eligible[0],reason:'E2E release request',runAt:new Date(Date.now()+15000).toISOString()};
  const record=await requestApi('/api/requests',payload);assert.equal(record.status,201,JSON.stringify(record.body));assert.notEqual((await requestApi('/api/requests',payload)).status,201);
+ if(docs.enabled){
+   const myRequest=requester.locator('#request-'+record.body.id);
+   await requester.reload();
+   await docs.shot(requester,'requester-pending',myRequest);
+   await myRequest.getByText('Withdraw request',{exact:true}).click();
+   await docs.shot(requester,'requester-withdraw',myRequest);
+   const appApprover=await browser.newPage({ignoreHTTPSErrors:true});
+   await appApprover.goto(origin);
+   await appApprover.locator('#demo-sign-in [name=user]').fill('appapprover');
+   await appApprover.locator('#demo-sign-in [name=password]').fill('Illustration-Approver-98!');
+   await appApprover.locator('#demo-sign-in button').click();
+   const review=appApprover.locator('#request-'+record.body.id+'-review');
+   await docs.shot(appApprover,'approver-review',review);
+   await review.locator('textarea').fill('Destination validation is incomplete.');
+   await docs.shot(appApprover,'approver-deny',review);
+   await appApprover.close();
+ }
  assert.notEqual((await requestApi('/api/approve',{id:record.body.id,role:route.approvers[0],decision:'approve'})).status,200);
  let approval;for(let i=0;i<40;i++){const m=messages.find(m=>m.subject?.includes(payload.transportId)&&String(m.text).includes('APPROVE'));if(m){approval=decodeURIComponent(m.text).match(/TD-REPLY APPROVE [a-f0-9]{64}\.[a-f0-9]{64}/i)?.[0];if(approval)break}await sleep(500)}assert(approval,'actual approval email');
  if(docs.enabled){
@@ -272,6 +290,12 @@ try{
  const updated=(await requestApi('/api/dev')).body.requests.find(r=>r.id===record.body.id);assert.equal(updated.approvals.length,1);
  assert.equal(await incoming(approval,'approver@example.test','replay'),202);
  assert.equal((await requestApi('/api/dev')).body.requests.find(r=>r.id===record.body.id).approvals.length,1);
+ if(docs.enabled){
+   await page.reload();
+   const implementation=page.locator('#request-'+record.body.id);
+   await docs.shot(page,'implementor-start',implementation);
+   await docs.shot(page,'implementor-queue',page.locator('#queues .queue').filter({hasText:'QAS/200'}).first());
+ }
  await sleep(Math.max(0, Date.parse(payload.runAt) - Date.now()) + 500);
  await ok('/api/run-worker',{});
  let imported;
@@ -283,6 +307,14 @@ try{
  }
  assert(imported,'approved transport imported');
  assert([0,4,8].includes(imported.code));
+ if(docs.enabled){
+   await requester.reload();
+   await docs.shot(requester,'requester-completed',requester.locator('#request-'+record.body.id));
+   await page.reload();
+   const evidence=page.locator('#history article').filter({hasText:payload.transportId}).first();
+   await evidence.getByText('View detailed log',{exact:true}).click();
+   await docs.shot(page,'implementor-log',evidence);
+ }
  const reports=await ok('/api/reports');assert(reports.total>0);
  for(const format of ['csv','xlsx']){const res=await page.request.get(origin+'/api/reports?format='+format);assert(res.ok());const bytes=await res.body();assert(bytes.length>30);if(format==='xlsx')assert.equal(bytes.subarray(0,2).toString(),'PK');else assert(bytes.toString().includes(payload.transportId))}
  if(docs.enabled){
