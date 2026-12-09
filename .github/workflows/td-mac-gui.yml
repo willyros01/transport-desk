@@ -101,6 +101,8 @@ jobs:
           sleep 6
           binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$target/Contents/Info.plist")
           client_gui=$(pgrep -fx "$target/Contents/MacOS/$binary")
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$target/Contents/Info.plist"
+          ps -p "$client_gui" -o pid,command
           osascript <<'APPLESCRIPT'
           tell application "System Events"
             tell (first application process whose bundle identifier is "com.cuberoot.transportdesk.client")

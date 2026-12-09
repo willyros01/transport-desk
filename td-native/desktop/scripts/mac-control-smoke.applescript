@@ -1,9 +1,17 @@
 on pressButton(buttonName, componentName, guiPid)
     set appIdentifier to "com.cuberoot.transportdesk." & componentName
     tell application "System Events"
-        set targetProcess to first application process whose unix id is guiPid
-        if bundle identifier of targetProcess is not appIdentifier then error "Wrong application for " & componentName
-        log "Target: " & name of targetProcess & ", PID " & guiPid
+        set targetProcess to missing value
+        repeat with candidate in application processes
+            if (unix id of candidate) is guiPid then
+                set targetProcess to candidate
+                exit repeat
+            end if
+        end repeat
+        if targetProcess is missing value then error "No graphical process for " & componentName & " with PID " & guiPid
+        set actualId to bundle identifier of targetProcess
+        log "Target: " & (name of targetProcess) & ", PID " & guiPid & ", bundle " & actualId & ", expected " & appIdentifier
+        if actualId is not appIdentifier then error "Wrong application for " & componentName
         set frontmost of targetProcess to true
         if componentName is "client" then
             delay 1
