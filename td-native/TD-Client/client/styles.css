@@ -143,3 +143,9 @@ summary{color:#125b64}
   .wizard-layout,.rfc-fields{grid-template-columns:minmax(0,1fr)}
   .wizard-progress li:not(.current){display:none}
 }
+
+.inline-action-feedback{padding:.5rem .75rem;border-left:.2rem solid var(--accent);overflow-wrap:anywhere}
+.inline-action-feedback.error{color:#962d36;border-color:#962d36}
+:root[data-theme=dark] .inline-action-feedback.error{color:#ffc2c8;border-color:#ffc2c8}
+:root[data-text=extra] .wizard-layout{grid-template-columns:minmax(0,1fr)}
+:root[data-text=extra] .wizard-progress li:not(.current){display:none}

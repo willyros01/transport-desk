@@ -27,11 +27,24 @@ async function api(path, data) {
   return result;
 }
 
-function notice(text, isError = false) {
+function notice(text, isError = false, anchor) {
   message.classList.toggle('error', isError);
   message.textContent = text;
-  message.hidden = false;
-  message.scrollIntoView({block: 'nearest'});
+  const showInline = anchor && anchor.getClientRects().length;
+  message.hidden = Boolean(showInline);
+  if (showInline) {
+    let feedback = anchor.nextElementSibling;
+    if (!feedback?.classList.contains('inline-action-feedback')) {
+      feedback = node('p', '', 'inline-action-feedback');
+      feedback.setAttribute('role', 'status');
+      feedback.setAttribute('aria-atomic', 'true');
+      anchor.after(feedback);
+    }
+    feedback.classList.toggle('error', isError);
+    feedback.textContent = text;
+  } else {
+    message.scrollIntoView({block: 'nearest'});
+  }
 }
 
 function action(label, handler) {
@@ -39,7 +52,7 @@ function action(label, handler) {
   button.type = 'button';
   button.addEventListener('click', async () => {
     button.disabled = true;
-    try { await handler(); } catch (error) { notice(error.message, true); }
+    try { await handler(); } catch (error) { notice(error.message, true, button); }
     finally { button.disabled = false; }
   });
   return button;
@@ -502,13 +515,21 @@ form.addEventListener('submit', async event => {
 });
 $('#demo-sign-in').addEventListener('submit', async event => {
   event.preventDefault();
+  const signInForm = event.currentTarget;
+  const button = signInForm.querySelector('button');
+  if (button.disabled) return;
+  button.disabled = true;
+  notice('Signing in…', false, button);
   try {
-    const signInForm = event.currentTarget;
     await api('/auth/local', Object.fromEntries(new FormData(signInForm)));
     signInForm.reset();
     message.hidden = true;
     await initialize();
-  } catch (error) { notice(error.message, true); }
+  } catch (error) {
+    notice(error.message, true, button);
+  } finally {
+    button.disabled = false;
+  }
 });
 $('#show-work').addEventListener('click', () => {
   $('#work-view').hidden = false;
@@ -638,7 +659,7 @@ for (const [formId, endpoint, pending, success] of [
     if (button.disabled) return;
     const original = button.textContent;
     button.disabled = true; button.textContent = pending;
-    notice(pending);
+    notice(pending, false, button);
     let committed = false;
     try {
       await api(endpoint, Object.fromEntries(new FormData(currentForm)));
@@ -653,7 +674,7 @@ for (const [formId, endpoint, pending, success] of [
         const completed = endpoint === '/api/license/activate' ? session.licensing.activated : !session.bootstrapRequired;
         if (completed) { currentForm.reset(); notice(typeof success === 'function' ? success() : success); return; }
       } catch {}
-      notice(committed ? 'Saved successfully, but the next screen could not load. Reload this page; do not repeat the operation.' : failure.message, !committed);
+      notice(committed ? 'Saved successfully, but the next screen could not load. Reload this page; do not repeat the operation.' : failure.message, !committed, button);
     } finally { button.disabled = false; button.textContent = original; }
   });
 }

@@ -52,7 +52,15 @@ try{
  const setup=await api('/api/setup');assert.equal(setup.body.operational,false);assert.notEqual((await api('/api/dev')).status,200);
  console.log('06 Real RFC credentials, ping and landscape discovery');
  const cfg={sid:'DEV',host:'127.0.0.1',sysnr:'00',client:'100',port:'3300',user:'TDLAB',password:'test-only-pass'};
- const saved=await api('/api/admin/sap-setup',cfg);assert.equal(saved.status,200,JSON.stringify(saved.body));const ping=await api('/api/admin/test-sap',{});assert.equal(ping.status,200,JSON.stringify(ping.body));assert.equal(ping.body.sid,'DEV');
+ const connection = page.locator('#sap-setup-form');
+ await connection.waitFor({state:'visible'});
+ const sid = connection.locator('[name=sid]');
+ assert.equal(await sid.inputValue(),'','initial RFC values remain blank');
+ for(const [key,value] of Object.entries(cfg)) await connection.locator('[name='+key+']').fill(value);
+ await connection.getByRole('button',{name:'Save protected SAP connection'}).click();
+ await page.locator('#sap-connection-status').getByText('Connection saved.',{exact:false}).waitFor();
+ await connection.getByRole('button',{name:'Test genuine SAP RFC connection'}).click();
+ await page.locator('#sap-connection-status').getByText('Connection verified · DEV / 100').waitFor();
  const discovery=await api('/api/setup/discover',{});assert.equal(discovery.status,200,JSON.stringify(discovery.body));assert(discovery.body.candidates.length>0,'RFC route candidates');
  
  console.log('07 Complete wizard, configure independent approver and verify actual email');
