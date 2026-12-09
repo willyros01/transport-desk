@@ -57,6 +57,7 @@ function action(label, handler, fallback) {
   button.type = 'button';
   button.addEventListener('click', async () => {
     button.disabled = true;
+    button.setAttribute('aria-busy','true');
     notice('Working…', false, button);
     const report = (text, error = false) => {
       const replacement = button.closest('article')?.id;
@@ -66,7 +67,7 @@ function action(label, handler, fallback) {
     };
     try { await handler(report); }
     catch (error) { report(error.message, true); }
-    finally { button.disabled = false; }
+    finally { button.disabled = false; button.removeAttribute('aria-busy'); }
   });
   return button;
 }
@@ -80,7 +81,7 @@ function showTransports() {
     (state.samples.find(item => item.id === id)?.description || id), id)));
   if (ready.includes(selected)) transportSelect.value = selected;
   if (!ready.length) transportSelect.append(new Option('No unrequested transports in this queue', ''));
-  form.querySelector('button').disabled = !ready.length;
+  form.querySelector('button').disabled = !ready.length || form.hasAttribute('aria-busy');
 }
 
 function requestCard(record, review = false) {
@@ -392,11 +393,19 @@ async function initialize() {
   $('#company-sign-in').hidden = !session.ssoConfigured;
   $('#company-interaction').hidden = !new URLSearchParams(location.search).has('sso');
   $('#company-interaction').textContent = 'Company sign-in needs attention. Use company sign-in, or your separate local account if you have one.';
-  if (!session.user) return;
+  if (!session.user) {
+    try {
+      if (sessionStorage.getItem('td-sign-out-result')) {
+        sessionStorage.removeItem('td-sign-out-result');
+        notice('Signed out.',false,$('#sign-in h2'));
+      }
+    } catch {}
+    return;
+  }
   $('#session').replaceChildren(node('span', session.user.name), action('Sign out', async () => {
     await api('/auth/logout', {});
-    await initialize();
-    notice('Signed out.',false,destinationAnchor());
+    try { sessionStorage.setItem('td-sign-out-result','1'); } catch {}
+    location.reload();
   }));
   $('#show-admin').hidden = !session.user.admin;
   $('#show-email').hidden = !session.user.admin;
@@ -523,6 +532,7 @@ form.addEventListener('submit', async event => {
   const button = event.submitter || form.querySelector('button');
   if (button.disabled) return;
   button.disabled = true;
+  form.setAttribute('aria-busy','true');
   notice('Submitting request…',false,button);
   try {
     const data = Object.fromEntries(new FormData(form));
@@ -533,7 +543,7 @@ form.addEventListener('submit', async event => {
     notice(data.transportId + ' submitted for approval.',false,button);
     await refresh();
   } catch (error) { notice(error.message, true,button); }
-  finally { showTransports(); }
+  finally { form.removeAttribute('aria-busy'); showTransports(); }
 });
 $('#demo-sign-in').addEventListener('submit', async event => {
   event.preventDefault();
@@ -687,7 +697,7 @@ $('#override-token-form').addEventListener('submit', async event => {
 });
 setInterval(() => {
   if (session?.user && !$('#work-view').hidden && !document.activeElement?.matches('input, textarea, select') &&
-      !document.querySelector('details[open]')) {
+      !document.querySelector('details[open], #work-view [aria-busy="true"]')) {
     refresh().catch(failure => notice(failure.message, true));
   }
 }, 5000);
