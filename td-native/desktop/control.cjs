@@ -18,6 +18,7 @@ async function main(){
    if(action==='service-configure')return service.configure(body);
    if(action==='service-start')return service.start();
    if(action==='service-stop')return service.stop();
+   if(action==='recover-administrator' && component==='server')return service.recoverAdministrator(body);
  }
  if(component!=='owner')throw Error('Native service control is not yet implemented for this component.');
  const owner=require('./application/issuer.cjs'),store=path.join(os.homedir(),'.transportdesk-owner');

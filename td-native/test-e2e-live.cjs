@@ -100,6 +100,32 @@ try{
  console.log('10 Restart server and client; check activation, setup and login persist');
  assert(!service(client,'stop').running);assert(!service(worker,'stop').running);assert(service(worker,'start').running);assert(service(client,'start').running);
  await page.reload();const persisted=await api('/api/session');assert(persisted.body.licensing.activated);assert.equal(persisted.body.bootstrapRequired,false);if(!persisted.body.user){await page.locator('#demo-sign-in [name=user]').fill('admin');await page.locator('#demo-sign-in [name=password]').fill(password);await page.locator('#demo-sign-in button').click();for(let i=0;i<40;i++){if((await api('/api/session')).body.user)break;await sleep(250)}assert((await api('/api/session')).body.user,'administrator can sign in after restart')}for(let i=0;i<60;i++){if((await ok('/api/setup')).operational)break;await sleep(500)}assert((await ok('/api/setup')).operational,'startup revalidation must restore operations');assert.deepEqual(errors,[]);
+ console.log('11 Recover the local administrator and retain activation and transport records');
+ const newPassword = 'Sunset!Gate-24-Lab';
+ const recovery = {userId:'admin', setupKey:keys.admin, password:newPassword, confirmPassword:newPassword};
+ assert(!service(client,'stop').running);
+ assert(!service(worker,'stop').running);
+ const recover = input => JSON.parse(execFileSync(nativeNode(worker), [path.join(worker,'control.cjs'),'recover-administrator'], {
+   input:JSON.stringify(input), env, encoding:'utf8', timeout:60000
+ }));
+ assert.throws(() => recover({...recovery,setupKey:'invalid'}), /valid|key/i);
+ assert.equal(recover(recovery).userId,'admin');
+ assert(service(worker,'start').running);
+ assert(service(client,'start').running);
+ await page.reload();
+ await page.locator('#demo-sign-in [name=user]').fill('admin');
+ await page.locator('#demo-sign-in [name=password]').fill(password);
+ await page.locator('#demo-sign-in button').click();
+ await page.waitForFunction(() => document.querySelector('#message').textContent.includes('Invalid user ID or password'));
+ await page.locator('#demo-sign-in [name=password]').fill(newPassword);
+ await page.locator('#demo-sign-in button').click();
+ await page.locator('#workspace').waitFor({state:'visible'});
+ const recovered = await api('/api/session');
+ assert(recovered.body.licensing.activated);
+ assert.equal(recovered.body.user.id,'admin');
+ for(let i=0;i<60;i++){if((await ok('/api/setup')).operational)break;await sleep(500)}
+ assert((await ok('/api/setup')).operational);
+ assert((await ok('/api/dev')).attempts.some(attempt => attempt.requestId === record.body.id));
  console.log('PASS live five-component onboarding, startup gate, RFC discovery and restart');
 }catch(e){if(browser){for(const context of browser.contexts())for(const page of context.pages()){console.error('UI message:',await page.locator('#message').textContent().catch(()=>''));await page.screenshot({path:path.join('test-results','failure.png'),fullPage:true}).catch(()=>{});}}throw e}finally{if(browser)await browser.close();for(const p of [client,worker])try{service(p,'stop')}catch{}if(smtp)smtp.close();await Promise.allSettled([...pending]);if(sim)sim.kill();fs.rmSync(tmp,{recursive:true,force:true})}
 })().catch(e=>{console.error(e);process.exitCode=1});

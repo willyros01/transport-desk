@@ -26,4 +26,21 @@ async function stop(){
  for(let i=0;i<30;i++){await new Promise(r=>setTimeout(r,200));const s=await status();if(!s.running)return s}
  throw Error('Service did not pass the shutdown check.');
 }
-module.exports={defaults,status,configure,start,stop};
+async function recoverAdministrator(input) {
+  if (component !== 'server') throw Error('Use TD Server on the server computer.');
+  if (!config()) throw Error('Configure TD Server first.');
+  if ((await status()).running) throw Error('Stop TD Server before resetting an administrator password.');
+
+  process.env.TRANSPORT_DESK_REQUEST_DIR = path.join(root, 'data');
+  const server = path.join(application, 'server');
+  require(path.join(server, 'licensing.cjs')).verifyAdmin(input.setupKey);
+  const access = require(path.join(server, 'access.cjs'));
+  const identity = access.accounts().find(user =>
+    user.id === input.userId && user.enabled && user.admin && user.authType === 'local');
+  if (!identity) throw Error('Enter the user ID of an enabled local administrator.');
+  if (input.password !== input.confirmPassword) throw Error('Enter the same new password twice.');
+
+  require(path.join(server, 'identities.cjs')).setPassword(identity.id, input.password);
+  return {userId: identity.id};
+}
+module.exports={defaults,status,configure,start,stop,recoverAdministrator};

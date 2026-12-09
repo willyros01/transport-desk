@@ -420,10 +420,21 @@ function paintWizard(setup, show) {
 }
 for(const [id,back] of [['wizard-next',false],['wizard-back',true]]) {
   $('#'+id).addEventListener('click',async()=>{
+    const buttons = [$('#wizard-back'), $('#wizard-next')];
+    const status = $('#wizard-feedback');
+    const previous = buttons.map(button => button.disabled);
+    buttons.forEach(button => { button.disabled = true; });
+    status.textContent = back ? 'Opening previous step…' : 'Checking this step…';
     try {
       await api('/api/setup/wizard',{step:wizardState.wizardStep,back,confirm:true});
       await refreshSetup(true);
-    } catch(e){notice(e.message,true);}
+      status.textContent = '';
+      $('#wizard-title').setAttribute('tabindex', '-1');
+      $('#wizard-title').focus();
+    } catch(error) {
+      status.textContent = error.message;
+      buttons.forEach((button, index) => { button.disabled = previous[index]; });
+    }
   });
 }
 $('#wizard-return').addEventListener('click',()=>refreshSetup(true).catch(e=>notice(e.message,true)));

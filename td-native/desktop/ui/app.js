@@ -12,7 +12,7 @@ $('simStop').addEventListener('click',async()=>{if(!confirm('Stop the laboratory
 
 async function serviceDefaults(){const d=await invoke('service-defaults'),f=$('serviceForm');f.elements.bind.replaceChildren(...d.addresses.map(x=>new Option(x.name+' — '+x.address,x.address)));for(const k of ['bind','publicOrigin','serverUrl','serverCaCert'])f.elements[k].value=d[k]||''}
 let serviceInfo;
-async function serviceStatus(){const s=await invoke('service-status');serviceInfo=s;$('serviceStatus').textContent=s.running?'Running — HTTPS health check passed':s.configured?'Configured — stopped':'Configuration required';$('serviceAddress').textContent=s.publicOrigin?'Browser address: '+s.publicOrigin:'';$('serviceStart').disabled=!s.configured||s.running;$('serviceStop').disabled=!s.running;const c=await window.__TAURI__.core.invoke('component');$('openOperations').hidden=c!=='client'||!s.running}
+async function serviceStatus(){const s=await invoke('service-status');serviceInfo=s;$('serviceStatus').textContent=s.running?'Running — HTTPS health check passed':s.configured?'Configured — stopped':'Configuration required';$('serviceAddress').textContent=s.publicOrigin?'Browser address: '+s.publicOrigin:'';$('serviceStart').disabled=!s.configured||s.running;$('serviceStop').disabled=!s.running;const c=await window.__TAURI__.core.invoke('component');$('openOperations').hidden=c!=='client'||!s.running;$('adminRecovery').hidden=c!=='server'||!s.configured}
 function feedback(anchor, message, error = false) {
   let region = anchor.nextElementSibling;
   if (!region?.classList.contains('action-feedback')) {
@@ -68,6 +68,24 @@ for (const [id, action, pending, success] of [
     }
   };
 }
+
+$('adminRecoveryForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button');
+  if (button.disabled) return;
+  button.disabled = true;
+  feedback(button, 'Resetting password…');
+  try {
+    const result = await invoke('recover-administrator', Object.fromEntries(new FormData(form)));
+    form.reset();
+    feedback(button, 'Password reset for ' + result.userId + '. Start TD Server, then sign in.');
+  } catch (error) {
+    feedback(button, String(error), true);
+  } finally {
+    button.disabled = false;
+  }
+});
 
 $('openOperations').onclick = async () => {
   const button = $('openOperations');

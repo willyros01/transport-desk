@@ -13,6 +13,17 @@
 <form id="simGenerate"><label>Random transports<input name="count" type="number" min="1" max="500" value="100" required></label><button>Generate transports</button></form><p>Transport Organizer: http://127.0.0.1:8780 on this computer.</p></section>
 <section id="service" hidden><h2>Network configuration</h2><p id="serviceStatus"></p>
 <form id="serviceForm"><label>Listening address<select name="bind"></select></label><label>Browser HTTPS address<input name="publicOrigin" required></label><label>TD Server HTTPS address<input name="serverUrl" required></label><label>Server public CA certificate file<input name="serverCaCert"></label><button>Confirm configuration</button></form>
-<div class="service-controls"><button id="serviceStart">Start background service</button><button id="serviceStop">Stop service</button><button id="serviceRefresh">Check status</button></div><p id="serviceAddress"></p><button id="openOperations" hidden>Open Transport Desk</button></section>
+<div class="service-controls"><button id="serviceStart">Start background service</button><button id="serviceStop">Stop service</button><button id="serviceRefresh">Check status</button></div><p id="serviceAddress"></p>
+<details id="adminRecovery" hidden>
+  <summary>Reset a local administrator password</summary>
+  <form id="adminRecoveryForm">
+    <p>Stop TD Server first. Use the administrator setup key issued with this installation’s license.</p>
+    <label>Administrator user ID<input name="userId" required autocomplete="off"></label>
+    <label>Administrator setup key<textarea name="setupKey" required rows="2" autocomplete="off"></textarea></label>
+    <label>New password<input name="password" type="password" minlength="12" maxlength="256" required autocomplete="new-password"></label>
+    <label>Confirm new password<input name="confirmPassword" type="password" minlength="12" maxlength="256" required autocomplete="new-password"></label>
+    <button type="submit">Reset password</button>
+  </form>
+</details><button id="openOperations" hidden>Open Transport Desk</button></section>
 <section id="pending" hidden><h2>Development preview</h2><p>The native service controls are not ready. Use the existing tested laboratory launchers for now.</p></section>
 </main></html>
