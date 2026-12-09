@@ -30,7 +30,16 @@ on pressButton(buttonName, componentName, guiPid)
                             try
                                 perform action "AXScrollToVisible" of uiElement
                             end try
-                            perform action "AXPress" of uiElement
+                            if componentName is "client" then
+                                set xy to position of uiElement
+                                set dimensions to size of uiElement
+                                set x to ((item 1 of xy) + (item 1 of dimensions) / 2) as integer
+                                set y to ((item 2 of xy) + (item 2 of dimensions) / 2) as integer
+                                log buttonName & " coordinates " & x & ", " & y
+                                my clickClientAt(x, y)
+                            else
+                                perform action "AXPress" of uiElement
+                            end if
                             return
                         end if
                     end try
@@ -45,3 +54,8 @@ end pressButton
 on run argv
     my pressButton(item 1 of argv, item 2 of argv, (item 3 of argv) as integer)
 end run
+
+on clickClientAt(x, y)
+    set mouseScript to system attribute "TD_NATIVE_MOUSE_SCRIPT"
+    do shell script "/usr/bin/swift " & quoted form of mouseScript & " " & x & " " & y
+end clickClientAt

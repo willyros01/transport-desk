@@ -120,6 +120,15 @@ jobs:
           scroll?.location = point
           scroll?.post(tap: .cghidEventTap)
           SWIFT
+          cat > "$RUNNER_TEMP/click-client.swift" <<'SWIFT'
+          import CoreGraphics
+          import Foundation
+          let p = CGPoint(x: Double(CommandLine.arguments[1])!, y: Double(CommandLine.arguments[2])!)
+          CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+          Thread.sleep(forTimeInterval: 0.15)
+          CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+          SWIFT
+          export TD_NATIVE_MOUSE_SCRIPT="$RUNNER_TEMP/click-client.swift"
           swift "$RUNNER_TEMP/scroll-client.swift"
           sleep 1
           osascript "$script" "Confirm configuration" client "$client_gui"
