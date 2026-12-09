@@ -250,8 +250,14 @@ try{
    await requester.locator('#work-view').waitFor({state:'visible'});
    await requester.locator('#work-view').screenshot({path:path.join('test-results','guide-operations.png')});
  }
- await docs.shot(requester,'move-request','#request');
  const route=layout.routes.find(r=>r.from.startsWith('DEV/'));const eligible=state.body.eligibleByRoute[route.id];assert(eligible.length,'owner has eligible transports');
+ if(docs.enabled){
+   const move=requester.locator('#request');
+   await move.locator('select[name=routeId]').selectOption(route.id);
+   await move.locator('select[name=transportId]').selectOption(eligible[0]);
+   await move.locator('textarea[name=reason]').fill('Lab acceptance test');
+   await docs.shot(requester,'move-request','#request');
+ }
  const payload={routeId:route.id,transportId:eligible[0],reason:'E2E release request',runAt:new Date(Date.now()+15000).toISOString()};
  const record=await requestApi('/api/requests',payload);assert.equal(record.status,201,JSON.stringify(record.body));assert.notEqual((await requestApi('/api/requests',payload)).status,201);
  assert.notEqual((await requestApi('/api/approve',{id:record.body.id,role:route.approvers[0],decision:'approve'})).status,200);
