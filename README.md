@@ -1,6 +1,6 @@
 # SAP Transport Desk
 
-For the native **0.5.3** applications, follow the [desktop installation and operations guide](td-client-server/docs/Desktop-0.5.3.md). It covers Owner licensing, server and client setup, laboratory commissioning, reports and credential recovery.
+For the native **0.5.3** applications, follow the [desktop installation and operations guide](td-client-server/docs/Desktop-0.5.3.md). [Download the large-print PDF](td-client-server/docs/TD-Desktop-0.5.3.pdf). It covers Owner licensing, server and client setup, laboratory commissioning, reports and credential recovery.
 
 ## Archived 0.3.0 engineering package
 
