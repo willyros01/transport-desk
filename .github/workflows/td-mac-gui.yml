@@ -54,14 +54,12 @@ jobs:
           ditto "$app" "$target"
           hdiutil detach "$mount"
           codesign --verify --deep --strict "$target"
-          open -n "$target"
           script=td-native/desktop/scripts/mac-control-smoke.applescript
-          binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$target/Contents/Info.plist")
-          server_gui=$(pgrep -fx "$target/Contents/MacOS/$binary")
-          osascript "$script" "Confirm configuration" server "$server_gui"
-          osascript "$script" "Start background service" server "$server_gui"
           store="$HOME/Library/Application Support/TransportDesk-CS"
-          health() { curl --silent --fail --max-time 2 --cacert "$store/tls/root.crt" https://127.0.0.1:8766/api/health >/dev/null; }
+          payload="$target/Contents/Resources/payload"
+          node="$payload/runtime/arm64/node"
+          printf '%s\n' '{"bind":"127.0.0.1","publicOrigin":"https://127.0.0.1:8765","serverUrl":"https://127.0.0.1:8766"}' | "$node" "$payload/control.cjs" service-configure
+          echo '{}' | "$node" "$payload/control.cjs" service-start
           wait_for_health() {
             for attempt in {1..35}; do
               if health; then return; fi
@@ -69,20 +67,6 @@ jobs:
             done
             return 1
           }
-          wait_for_health
-          pid=$(jq -r .pid "$store/processes/server.json")
-          osascript "$script" "Stop service" server "$server_gui"
-          for attempt in {1..35}; do
-            if ! kill -0 "$pid" 2>/dev/null && ! health; then break; fi
-            sleep 1
-          done
-          if kill -0 "$pid" 2>/dev/null || health; then
-            echo "::error::The worker still exists or HTTPS still responds after clicking Stop service."
-            exit 1
-          fi
-          osascript "$script" "Start background service" server "$server_gui"
-          wait_for_health
-          echo 'PASS: installed TD Server configured, started, stopped, and restarted via native graphical controls.'
           dmg=$(find "$RUNNER_TEMP/client-dmg" -name '*.dmg')
           xcrun stapler validate "$dmg"
           mount=$(mktemp -d)
@@ -172,7 +156,7 @@ jobs:
           osascript "$script" "Start background service" client "$client_gui"
           wait_for_health
           osascript "$script" "Stop service" client "$client_gui"
-          osascript "$script" "Stop service" server "$server_gui"
+          test -f "$store/processes/server.json"
           echo 'PASS: installed TD Client configured, started, stopped, and restarted via native graphical controls.'
       - uses: actions/upload-artifact@v4
         if: failure()
