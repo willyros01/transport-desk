@@ -7,7 +7,7 @@ async function shot(page,name,selector){
   if(!enabled)return;
   fs.mkdirSync('test-results',{recursive:true});
   if(selector){
-    const area=page.locator(selector).first();
+    const area=typeof selector==='string'?page.locator(selector).first():selector;
     await area.waitFor({state:'visible'});
     await area.screenshot({path:path.join('test-results',name+'.png'),animations:'disabled',timeout:10000});
   }else await page.screenshot({path:path.join('test-results',name+'.png'),animations:'disabled'});
@@ -55,4 +55,13 @@ async function desktop(browser){
     await page.close();
   }
 }
-module.exports={enabled,shot,desktop};
+async function email(browser,message){
+  if(!enabled)return;
+  const preview=await browser.newPage({viewport:{width:830,height:850}});
+  const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+  const body=String(message.text).replace(/mailto:[^\s]+/g,'[reply link]').replace(/[a-f0-9]{64}\.[a-f0-9]{64}/g,'[request-specific reply token]');
+  await preview.setContent('<style>body{background:#f4f7f8;color:#172638;font:19px/1.45 sans-serif;padding:22px}article{background:#fff;border:1px solid #bfd0d9;border-radius:8px;padding:20px}h1{font-size:22px}pre{white-space:pre-wrap;font:inherit}</style><article><h1>'+escape(message.subject)+'</h1><pre>'+escape(body)+'</pre></article>');
+  await shot(preview,'approval-email','article');
+  await preview.close();
+}
+module.exports={enabled,shot,desktop,email};

@@ -34,7 +34,15 @@ try{
  const keys=control('owner-issue',{passphrase,organization:'E2E lab',days:0});
  assert(keys.license.startsWith('TDL2.')&&keys.admin.startsWith('TDA2.'));
  console.log('02 Simulator starts independent RFC listeners and generates transports');
- sim=spawn(python,[installed?path.join(installed,'simulator','application','start_lab.py'):'TD-Simulator/start_lab.py','--state-file',path.join(tmp,'state.json')],{env:{...env,TD_LAB_TRANS_DIR:path.join(tmp,'trans'),TD_LAB_RFC_PASSWORD:'test-only-pass',TD_LAB_CONTROL_TOKEN:'test-only-control-token'},stdio:'inherit'});
+ let organizerPassword='';
+ sim=spawn(python,[installed?path.join(installed,'simulator','application','start_lab.py'):'TD-Simulator/start_lab.py','--state-file',path.join(tmp,'state.json')],{env:{...env,TD_LAB_TRANS_DIR:path.join(tmp,'trans'),TD_LAB_RFC_PASSWORD:'test-only-pass',TD_LAB_CONTROL_TOKEN:'test-only-control-token'},stdio:docs.enabled?['ignore','pipe','inherit']:'inherit'});
+ if(docs.enabled){
+   let output='';
+   sim.stdout.on('data',chunk=>{
+     output+=chunk;
+     organizerPassword=output.match(/Organizer login ALICE: ([A-Za-z0-9_-]+)/)?.[1]||organizerPassword;
+   });
+ }
  const call=async(route,body)=>fetch('http://127.0.0.1:8781/'+route,{method:body?'POST':'GET',headers:{Authorization:'Bearer test-only-control-token','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
  let ready=false;for(let i=0;i<80;i++){try{ready=(await call('status')).ok;if(ready)break}catch{}await sleep(250)}assert(ready,'simulator readiness');
  assert.equal((await (await call('generate',{count:50})).json()).generated,50);
@@ -49,6 +57,14 @@ try{
   const organizer=await browser.newPage({viewport:{width:950,height:850}});
   await organizer.goto('http://127.0.0.1:8780/');
   await docs.shot(organizer,'organizer-login','body');
+  assert(organizerPassword,'lab organizer started');
+  await organizer.locator('[name=user]').fill('ALICE');
+  await organizer.locator('[name=password]').fill(organizerPassword);
+  await organizer.getByRole('button',{name:'Sign in'}).click();
+  await organizer.getByRole('heading',{name:'Create transport'}).waitFor();
+  await docs.shot(organizer,'organizer-create','form:has([name=title])');
+  const release=organizer.locator('article:has(button)').first();
+  await docs.shot(organizer,'organizer-release',release);
   await organizer.close();
  }
  await page.goto(origin);
@@ -153,6 +169,7 @@ try{
    await docs.shot(page,'override-settings','#override-token-form');
    const kind=page.locator('#access-form select[name=authType]');
    for(const option of ['local','sso','email']){
+     if(option==='sso')await kind.locator('option[value=sso]').evaluate(node=>{node.disabled=false;});
      await kind.selectOption(option);
      await docs.shot(page,'account-'+option,'#access-form');
    }
@@ -211,7 +228,7 @@ try{
  await page.locator('#show-reports').click();
  await page.locator('#report-summary').getByText('matching records',{exact:false}).waitFor();
  await docs.shot(page,'report-filters','#report-filters');
- await docs.shot(page,'report-tools','#report-csv');
+ await docs.shot(page,'report-tools','.report-tools');
  const csvButton=page.locator('#report-csv');
  await page.route('**/api/reports?*format=csv*',route=>route.fulfill({status:503,json:{error:'Test export unavailable.'}}),{times:1});
  await csvButton.click();
@@ -239,6 +256,11 @@ try{
  const record=await requestApi('/api/requests',payload);assert.equal(record.status,201,JSON.stringify(record.body));assert.notEqual((await requestApi('/api/requests',payload)).status,201);
  assert.notEqual((await requestApi('/api/approve',{id:record.body.id,role:route.approvers[0],decision:'approve'})).status,200);
  let approval;for(let i=0;i<40;i++){const m=messages.find(m=>m.subject?.includes(payload.transportId)&&String(m.text).includes('APPROVE'));if(m){approval=decodeURIComponent(m.text).match(/TD-REPLY APPROVE [a-f0-9]{64}\.[a-f0-9]{64}/i)?.[0];if(approval)break}await sleep(500)}assert(approval,'actual approval email');
+ if(docs.enabled){
+   const message=messages.find(m=>m.subject?.includes(payload.transportId));
+   assert(message,'approval example email received');
+   await docs.email(browser,message);
+ }
  assert.equal(await incoming(approval,'approver@example.test','approved','invalid'),401);
  assert.equal(await incoming(approval,'approver@example.test','approved'),202);
  const updated=(await requestApi('/api/dev')).body.requests.find(r=>r.id===record.body.id);assert.equal(updated.approvals.length,1);
@@ -264,8 +286,10 @@ try{
    await page.locator('#show-transports').click();
    await docs.shot(page,'management','#transports-view');
    await docs.shot(page,'queue-add','#add-queue-form');
+   await page.evaluate(()=>document.querySelector('#show-override').click());
+   await docs.shot(page,'override-approval','#override-view');
    await page.locator('#show-work').click();
-   await docs.shot(page,'import-history','#history');
+   await docs.shot(page,'import-history','section:has(> #history)');
  }
  console.log('PASS email approval, replay protection and downloadable reports');
 
