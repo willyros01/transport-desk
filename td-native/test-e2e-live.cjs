@@ -206,5 +206,9 @@ try{
  assert.equal(recovered.body.user.id,'admin');
  for(const [index,file] of savedFiles.entries()) assert.deepEqual(fs.readFileSync(path.join(dataRoot,file)),originalFiles[index],file+' survives recovery');
  console.log('PASS live five-component onboarding, startup gate, RFC discovery and restart');
-}catch(e){if(browser){for(const context of browser.contexts())for(const page of context.pages()){console.error('UI message:',await page.locator('#message').textContent().catch(()=>''));await page.screenshot({path:path.join('test-results','failure.png'),fullPage:true}).catch(()=>{});}}throw e}finally{if(browser)await browser.close();for(const p of [client,worker])try{service(p,'stop')}catch{}if(smtp)smtp.close();await Promise.allSettled([...pending]);if(sim)sim.kill();fs.rmSync(tmp,{recursive:true,force:true})}
+}catch(e){if(browser){for(const context of browser.contexts())for(const page of context.pages()){console.error('UI feedback:',await page.locator('#message, .inline-action-feedback').allTextContents().catch(()=>[]));await page.screenshot({path:path.join('test-results','failure.png'),fullPage:true}).catch(()=>{});}}
+ for(const log of [path.join(home,'.transportdesk-client','desktop-launch.log'),path.join(home,process.platform==='darwin'?'Library/Application Support/TransportDesk-CS':'.transportdesk-cs','desktop-launch.log')]){
+  if(fs.existsSync(log))console.error(path.basename(path.dirname(log))+':',fs.readFileSync(log,'utf8').slice(-2600));
+ }
+ throw e}finally{if(browser)await browser.close();for(const p of [client,worker])try{service(p,'stop')}catch{}if(smtp)smtp.close();await Promise.allSettled([...pending]);if(sim)sim.kill();fs.rmSync(tmp,{recursive:true,force:true})}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -22,9 +22,18 @@ async function stop(){
  let command;
  try{command=process.platform==='linux'?fs.readFileSync('/proc/'+pid+'/cmdline','utf8').replaceAll('\0',' '):process.platform==='darwin'?execFileSync('/bin/ps',['-p',String(pid),'-o','command='],{encoding:'utf8'}):execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command','(Get-CimInstance Win32_Process -Filter "ProcessId = '+pid+'").CommandLine'],{encoding:'utf8',windowsHide:true});}catch{throw Error('Unable to verify the recorded service process. Nothing was stopped.')}
  if(!command.replaceAll('\\','/').includes(expected)||path.resolve(entry.entry)!==path.resolve(expected))throw Error('The recorded process does not belong to this installed application.');
- process.kill(pid,'SIGTERM');
- for(let i=0;i<30;i++){await new Promise(r=>setTimeout(r,200));const s=await status();if(!s.running)return s}
- throw Error('Service did not pass the shutdown check.');
+ const {alive}=require('./application/shared/launch-guard.cjs');
+ try { process.kill(pid,'SIGTERM'); } catch(error) { if(error.code!=='ESRCH')throw error; }
+ const deadline=Date.now()+35000;
+ while(Date.now()<deadline){
+  if(!alive(pid)){
+   const s=await status();
+   if(!s.running)return s;
+   throw Error('The recorded service stopped, but a different service is still responding at this address.');
+  }
+  await new Promise(resolve=>setTimeout(resolve,200));
+ }
+ throw Error('The service process is still shutting down. Check status before restarting.');
 }
 async function recoverAdministrator(input) {
   if (component !== 'server') throw Error('Use TD Server on the server computer.');
