@@ -1,4 +1,4 @@
-name: TD Mac and Windows runtime repair
+name: TD Mac universal 0.5.3 build (Windows is built and tested by the Windows acceptance workflow)
 on:
   push:
     branches: [td-mac-windows-repair]
@@ -43,103 +43,6 @@ jobs:
           node test-owner-desktop.cjs
           node test-simulator-control.cjs
           node test-desktop-service.cjs
-  windows:
-    name: windows
-    runs-on: windows-latest
-    needs: linux_amd64
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: bash
-        working-directory: td-native/desktop
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: astral-sh/setup-uv@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Stage native runtime
-        run: |
-          uv python install 3.12
-          arch=$(node -p process.arch)
-          uv run --no-project --python 3.12 python scripts/stage-runtime.py "runtime-stage/$arch" "$(node -p process.execPath)" "$(uv python find --managed-python 3.12)"
-      - name: Install build dependencies once
-        run: |
-          npm ci --prefix ../TD-Server/server
-          npm ci --prefix ../TD-Server/shared
-          npm ci --prefix ../TD-Client/shared
-          npm install --no-save @tauri-apps/cli@2
-          node scripts/icon.cjs
-          npx tauri icon td-icon.svg
-      - name: Build server
-        env:
-          TD_COMPONENT: server
-        run: |
-          set -euo pipefail
-          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
-          mkdir -p "release-stage/$TD_COMPONENT"
-          rm -rf src-tauri/target/release/bundle
-          npx tauri build --config src-tauri/component.conf.json
-          find src-tauri/target/release/bundle -type f -name '*.exe' -exec cp {} "release-stage/$TD_COMPONENT/" \;
-          test -n "$(ls -A "release-stage/$TD_COMPONENT")"
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows-install.ps1 -Component "$TD_COMPONENT"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: td-installer-windows-latest-server
-          path: td-native/desktop/release-stage/server/
-          if-no-files-found: error
-      - name: Build client
-        env:
-          TD_COMPONENT: client
-        run: |
-          set -euo pipefail
-          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
-          mkdir -p "release-stage/$TD_COMPONENT"
-          rm -rf src-tauri/target/release/bundle
-          npx tauri build --config src-tauri/component.conf.json
-          find src-tauri/target/release/bundle -type f -name '*.exe' -exec cp {} "release-stage/$TD_COMPONENT/" \;
-          test -n "$(ls -A "release-stage/$TD_COMPONENT")"
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows-install.ps1 -Component "$TD_COMPONENT"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: td-installer-windows-latest-client
-          path: td-native/desktop/release-stage/client/
-          if-no-files-found: error
-      - name: Build simulator
-        env:
-          TD_COMPONENT: simulator
-        run: |
-          set -euo pipefail
-          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
-          mkdir -p "release-stage/$TD_COMPONENT"
-          rm -rf src-tauri/target/release/bundle
-          npx tauri build --config src-tauri/component.conf.json
-          find src-tauri/target/release/bundle -type f -name '*.exe' -exec cp {} "release-stage/$TD_COMPONENT/" \;
-          test -n "$(ls -A "release-stage/$TD_COMPONENT")"
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows-install.ps1 -Component "$TD_COMPONENT"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: td-installer-windows-latest-simulator
-          path: td-native/desktop/release-stage/simulator/
-          if-no-files-found: error
-      - name: Build owner
-        env:
-          TD_COMPONENT: owner
-        run: |
-          set -euo pipefail
-          node scripts/stage.cjs "$TD_COMPONENT" runtime-stage
-          mkdir -p "release-stage/$TD_COMPONENT"
-          rm -rf src-tauri/target/release/bundle
-          npx tauri build --config src-tauri/component.conf.json
-          find src-tauri/target/release/bundle -type f -name '*.exe' -exec cp {} "release-stage/$TD_COMPONENT/" \;
-          test -n "$(ls -A "release-stage/$TD_COMPONENT")"
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-windows-install.ps1 -Component "$TD_COMPONENT"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: td-installer-windows-latest-owner
-          path: td-native/desktop/release-stage/owner/
-          if-no-files-found: error
   mac_universal:
     name: mac_universal
     runs-on: macos-26

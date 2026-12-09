@@ -1,0 +1,1 @@
+const {spawnSync}=require('node:child_process');const r=spawnSync(process.execPath,[process.argv[2],'inspect'],{input:Buffer.from('{}','utf8'),encoding:'utf8'});if(r.error)throw r.error;if(r.status!==0){console.error(r.stderr);process.exit(r.status||1)}process.stdout.write(r.stdout);
