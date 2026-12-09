@@ -1,4 +1,8 @@
-# SAP Transport Desk 0.3.0
+# SAP Transport Desk
+
+For the native **0.5.3** applications, follow the [desktop installation and operations guide](td-client-server/docs/Desktop-0.5.3.md). It covers Owner licensing, server and client setup, laboratory commissioning, reports and credential recovery.
+
+## Archived 0.3.0 engineering package
 
 Engineering review package: JavaScript client/server transport management with email approvals, configurable authentication, flat-file persistence, a real Java/JCo gateway path, SAP source delivery and independent DEV/QAS/PRD acceptance hosts.
 
