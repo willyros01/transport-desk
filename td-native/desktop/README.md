@@ -1,21 +1,42 @@
-# Transport Desk 0.5.0 — development checkpoint
-Not an installer or operational release.
+# Transport Desk 0.5.3 desktop guide
 
-## Architecture
-Four separate packages: server, client, RFC simulator and private owner licensing.
-Tauri 2 desktop shells share frontend technologies; the existing HTTPS browser UI remains available on mobile. No mobile binaries. Server retains business logic, secrets and authorization. The simulator stays independent and uses the existing RFC listeners; genuine SAP compatibility is not established by simulator tests.
+## 1. Choose the components
 
-## Implemented
-- Activation and administrator submission capture the form before awaiting a network request, disable repeat submission, confirm progress and success, refresh the session and recover already-committed state.
-- Owner desktop control IPC invokes only allowlisted licensing operations; passphrases travel via standard input, never command-line arguments. Private keys remain outside the product.
-- Tauri source and per-component resource staging skeleton.
-- Simulator control panel and authenticated loopback management backend: status, random generation, graceful stop; tested against running lab.
-- Existing separate legacy launchers and runtime migration are preserved.
-- Unit regression, native owner backend test and legacy local HTTPS smoke test.
+| Install | Where | Purpose |
+| --- | --- | --- |
+| TD-Server | Always-on company computer | Stores configuration and requests, checks permissions, processes approval mail and moves transports. |
+| TD-Client | Computer hosting the user interface | Connects to TD-Server and serves the HTTPS interface to authorized browsers. |
+| TD-Simulator | Laboratory only | Runs independent DEV, QAS and PRD listeners and generates sample transports. |
+| TD-Owner | Private issuer computer only | Issues the license and administrator setup keys. Keep this installer separate from customer packages. |
 
-## Release gates still open
-- Implement the graphical server/client configuration and service management, individual simulator instance management, distributed simulator bindings, local startup certificate trust workflow, graphical setup-key access, customer packaging and upgrade/rollback. Current desktop shell explicitly labels server/client controls as incomplete. Simulator and owner controls require native installation testing.
-- Build and test Tauri on macOS Intel and ARM64 (universal wrapper and helper architecture verification); sign/notarize; Windows x64 NSIS; Linux x64 and ARM64 Debian packages and standalone binaries. Bundle suitable runtime dependencies and verify licenses; staging assumes supplied native runtime and does not download one.
-- Finish real Chromium onboarding test (Playwright installed here but browser executable absent), full SAP workflow tests and real SAP RFC interoperability validation.
-- Validate fresh install, restart, OS service registration, same-host and distributed topology, iOS/Android browser access, owner key upgrade preservation, security and real screenshots.
-- Update illustrated installation/operations guide from the tested applications. Do not publish the current checkpoint as 0.5.0.
+On Mac, use the universal disk image for each component. On Windows, use its installer and component-specific shortcut. On Ubuntu 24.04, run `dpkg --print-architecture` to choose amd64 or arm64. Extract the matching artifact. In the directory containing the desired component’s Debian package, run `sudo apt install ./*.deb`. On an upgrade, stop the service first and install the new package under the same account. Preserve the runtime directory and its credential key together.
+
+## 2. Issue and use the two keys
+
+1. On the issuer computer, open TD-Owner. Use the existing authority paired with the server build. For a new product authority, initialize it once and supply its **public** verification key to the release builder.
+2. Enter the organization, validity in days and owner passphrase. Use **Generate both keys**. Zero days means no expiry.
+3. Give the license key to the installer and the administrator setup key to the designated first administrator. The private signing key stays with the issuer.
+
+## 3. Start the server and client
+
+1. Open TD-Server. Choose the listening address. For a single-computer lab, the default server address is `https://127.0.0.1:8766` and the default browser address is `https://127.0.0.1:8765`.
+2. Choose **Confirm configuration**, **Start background service**, then **Check status**. Look for **Running — HTTPS health check passed**.
+3. Open TD-Client. Confirm the server address and public CA certificate. A client on a second computer needs the server’s reachable company-network address and a copy of its public CA certificate. The browser address must reach the client host. Configure certificate trust on the device that will open the interface.
+4. Start the client service and choose **Open Transport Desk**. Use **A+** in the desktop control panel to enlarge text.
+5. Activate with the license key. Create the first administrator with the separate setup key and matching password confirmation. After success, the administrator is signed in.
+
+## 4. Commission a laboratory and try a move
+
+1. Open TD-Simulator. Enter a lab-only RFC password and select **Start DEV, QAS and PRD**. Generate sample transports. Open the Transport Organizer at `http://127.0.0.1:8780` on the simulator computer.
+2. In the administrator wizard, save the DEV connection, test the RFC connection, and discover the landscape. Confirm the routes and target clients. The standard lab uses DEV/100, QAS/200 and PRD/300.
+3. Configure users, permissions and the approval mailbox. Send and verify the test email. Perform the wizard’s authorized test imports in delivery order. Complete commissioning before admitting requesters.
+4. As a requester, select a released transport you own and request its move. The designated approver responds by email. A denial requires a reason.
+5. In the report, check the recorded decision, import result, date and transport number. Export the report if needed. Confirm the transport reached the expected target system. A simulated move establishes laboratory behavior. Production acceptance requires the actual SAP destinations and authorizations.
+
+## 5. Recover from a credential-save failure
+
+**Mac.** Version 0.5.3 limits each Keychain read or write to 25 seconds. If the timeout message appears while saving SAP settings, open **Keychain Access** under the account running TD-Server, unlock its **login** keychain, and retry the save. The failed operation leaves the settings unsaved. Reopen the settings and run the SAP connection test to confirm recovery.
+
+**Linux.** The worker encrypts saved credentials. By default its 32-byte key is in the service account’s private `vault-key` file inside the server store, with owner-only permissions. Keep that key with the encrypted store during backup and restore. A deployment supplying `TD_VAULT_KEY` must supply the same base64-encoded 32-byte key after restart.
+
+**Windows.** The credential key is protected by Windows DPAPI for the current user. Start the worker under the same Windows account after an upgrade. Version 0.5.3 also fixes the installer’s Finish page overwriting the component’s desktop shortcut.

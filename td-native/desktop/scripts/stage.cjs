@@ -26,6 +26,6 @@ if(process.platform==='win32'){
  config.mainBinaryName=names[component];
  config.bundle.windows={nsis:{installerHooks:'../scripts/windows-shortcuts.nsh',installMode:'currentUser'}};
 }
-if(process.platform==='win32'||process.platform==='darwin')config.version=process.platform==='win32'?'0.5.3':'0.5.2';
+if(process.platform==='linux') config.mainBinaryName=names[component].toLowerCase();
 fs.writeFileSync(path.join(desktop,'src-tauri','component.conf.json'),JSON.stringify(config,null,2));
 console.log('Staged '+component+'; set TD_COMPONENT='+component+' for compilation.');
