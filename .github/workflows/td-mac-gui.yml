@@ -78,6 +78,7 @@ jobs:
           printf '%s\n' '{"macTrusted":true}' > "$HOME/.transportdesk-client/runtime.json"
           chmod 600 "$HOME/.transportdesk-client/runtime.json"
           open -n "$target"
+          sleep 6
           osascript "$script" "Confirm configuration" client
           if ! osascript "$script" "Start background service" client; then
             python3 - <<'PY'
@@ -91,6 +92,10 @@ jobs:
           if log.exists(): print(log.read_text()[-3500:])
           PY
             screencapture -x "$RUNNER_TEMP/client-window.png" || true
+            payload="$target/Contents/Resources/payload"
+            node="$payload/runtime/arm64/node"
+            echo '{}' | "$node" "$payload/control.cjs" service-defaults || true
+            printf '%s\n' "{\"bind\":\"127.0.0.1\",\"publicOrigin\":\"https://127.0.0.1:8765\",\"serverUrl\":\"https://127.0.0.1:8766\",\"serverCaCert\":\"$store/tls/root.crt\"}" | "$node" "$payload/control.cjs" service-configure || true
             exit 1
           fi
           health() { curl --silent --fail --max-time 2 --cacert "$store/tls/root.crt" https://127.0.0.1:8765/api/health >/dev/null; }
