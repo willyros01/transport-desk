@@ -151,8 +151,14 @@ jobs:
             printf '%s\n' "{\"bind\":\"127.0.0.1\",\"publicOrigin\":\"https://127.0.0.1:8765\",\"serverUrl\":\"https://127.0.0.1:8766\",\"serverCaCert\":\"$store/tls/root.crt\"}" | "$node" "$payload/control.cjs" service-configure || true
             exit 1
           fi
-          health() { curl --silent --fail --max-time 2 --cacert "$store/tls/root.crt" https://127.0.0.1:8765/api/health >/dev/null; }
-          wait_for_health
+          health() { curl --silent --fail --max-time 2 --cacert "$HOME/.transportdesk-client/tls/root.crt" https://127.0.0.1:8765/api/health >/dev/null; }
+          if ! wait_for_health; then
+            echo '{}' | "$node" "$payload/control.cjs" service-status || true
+            cat "$HOME/.transportdesk-client/desktop-launch.log" || true
+            screencapture -x "$RUNNER_TEMP/client-window.png" || true
+            swift "$RUNNER_TEMP/read-client.swift" "$RUNNER_TEMP/client-window.png" || true
+            exit 1
+          fi
           pid=$(jq -r .pid "$HOME/.transportdesk-client/processes/client.json")
           osascript "$script" "Stop service" client "$client_gui"
           for attempt in {1..35}; do
