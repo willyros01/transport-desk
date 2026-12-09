@@ -1,4 +1,4 @@
-name: Linux 0.5.4 build and installed acceptance
+name: Linux 0.5.5 build and installed acceptance
 on:
   push:
     branches: [td-next-release]
@@ -57,7 +57,7 @@ jobs:
             packages=(src-tauri/target/release/bundle/deb/*.deb)
             test "${#packages[@]}" = 1
             deb=${packages[0]}
-            test "$(dpkg-deb -f "$deb" Version)" = 0.5.4
+            test "$(dpkg-deb -f "$deb" Version)" = 0.5.5
             test "$(dpkg-deb -f "$deb" Architecture)" = "$(dpkg --print-architecture)"
             sudo apt-get install -y "./$deb"
             package=$(dpkg-deb -f "$deb" Package)
@@ -65,7 +65,7 @@ jobs:
             marker=$(echo "$manifest" | grep '/payload/COMPONENT$')
             payload=$(dirname "$marker")
             test "$(cat "$marker")" = "$component"
-            "$payload/runtime/$arch/node" "$payload/control.cjs" inspect <<< '{}' | jq -e --arg c "$component" '.component == $c and .version == "0.5.4"'
+            "$payload/runtime/$arch/node" "$payload/control.cjs" inspect <<< '{}' | jq -e --arg c "$component" '.component == $c and .version == "0.5.5"'
             ln -s "$payload" "$RUNNER_TEMP/td-installed/$component"
             mkdir -p "release-stage/$component"
             cp "$deb" "release-stage/$component/"
@@ -76,7 +76,7 @@ jobs:
         run: TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" node test-e2e-live.cjs
       - uses: actions/upload-artifact@v4
         with:
-          name: td-linux-0.5.4-${{ matrix.runner }}-customer
+          name: td-linux-0.5.5-${{ matrix.runner }}-customer
           path: |
             td-native/desktop/release-stage/client/
             td-native/desktop/release-stage/server/
@@ -84,6 +84,6 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: td-linux-0.5.4-${{ matrix.runner }}-owner
+          name: td-linux-0.5.5-${{ matrix.runner }}-owner
           path: td-native/desktop/release-stage/owner/
           if-no-files-found: error

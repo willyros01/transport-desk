@@ -7,7 +7,7 @@ assert(start>=0&&end>start);
 (async()=>{
  let calls=0,refresh=0,messages=[],session={licensing:{activated:false},bootstrapRequired:true};
  const forms=Object.fromEntries(['#activation-form','#bootstrap-form'].map(id=>[id,{button:{disabled:false,textContent:'Submit'},querySelector(){return this.button},reset(){this.resetDone=true},addEventListener(_,fn){this.handler=fn}}]));
- const context={$:id=>forms[id],FormData:class{*[Symbol.iterator](){yield ['key','test']}},notice:(...args)=>messages.push(args),session,
+ const context={$:id=>forms[id],FormData:class{*[Symbol.iterator](){yield ['key','test']}},notice:(...args)=>messages.push(args),destinationAnchor:()=>({}),session,
  api:async endpoint=>{calls++;await Promise.resolve();if(endpoint.includes('activate'))session.licensing.activated=true;else session.bootstrapRequired=false;},
  initialize:async()=>{refresh++}};
  vm.runInNewContext(source.slice(start,end),context);

@@ -15,7 +15,8 @@ const ca=caFile?fs.readFileSync(caFile):undefined;
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
-  ['/styles.css', ['styles.css', 'text/css; charset=utf-8']]
+  ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
+  ['/td-approved-logo.png', ['td-approved-logo.png', 'image/png']]
 ]);
 const server = https.createServer({
   key: fs.readFileSync(process.env.TD_TLS_KEY), cert: fs.readFileSync(process.env.TD_TLS_CERT), minVersion: 'TLSv1.2'
@@ -82,5 +83,5 @@ function serve(pathname, response) {
 server.requestTimeout = 30_000;
 server.headersTimeout = 15_000;
 server.listen(Number(process.env.TD_CLIENT_PORT || publicOrigin.port || 443), process.env.TD_CLIENT_BIND || '0.0.0.0',
-  () => console.log('TD client 0.5.4 at ' + publicOrigin.origin));
+  () => console.log('TD client 0.5.5 at ' + publicOrigin.origin));
 for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => server.close(() => process.exit(0)));

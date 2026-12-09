@@ -42,9 +42,9 @@ try{
  console.log('04 Actual browser activation, invalid key, confirmation, bootstrap and login');
  browser=await chromium.launch({headless:true,executablePath:process.env.TD_CHROMIUM||undefined,args:['--no-sandbox']});const page=await browser.newPage({ignoreHTTPSErrors:true});page.on('pageerror',e=>errors.push(e.message));
  await page.goto(origin);const activation=page.locator('#activation-form textarea');await activation.fill(keys.license+'x');await page.locator('#activation-form button').click();await page.waitForTimeout(500);assert(await activation.isVisible(),'invalid key must not advance');
- await activation.fill(keys.license);await page.locator('#activation-form button').click();await page.locator('#bootstrap').waitFor({state:'visible'});await page.waitForFunction(()=>document.querySelector('#message').textContent.includes('activated successfully'));
+ await activation.fill(keys.license);await page.locator('#activation-form button').click();await page.locator('#bootstrap').waitFor({state:'visible'});await page.waitForFunction(()=>document.querySelector('#bootstrap .inline-action-feedback')?.textContent.includes('activated successfully'));
  for(const [k,v] of Object.entries({setupKey:keys.admin,id:'admin',name:'Test Admin',email:'admin@example.test',password,confirmPassword:password}))await page.locator('#bootstrap-form [name='+k+']').fill(v);
- await page.locator('#bootstrap-form [name=password]').fill('admin-invalid-password-123');await page.locator('#bootstrap-form [name=confirmPassword]').fill('admin-invalid-password-123');await page.locator('#bootstrap-form button').click();await page.waitForFunction(()=>document.querySelector('#message').textContent.includes('does not contain the user ID'));await page.locator('#bootstrap-form [name=password]').fill(password);await page.locator('#bootstrap-form [name=confirmPassword]').fill(password);await page.locator('#bootstrap-form button').click();await page.waitForFunction(()=>document.querySelector('#message').textContent.includes('Administrator created successfully'));await page.locator('#workspace').waitFor({state:'visible'});assert.equal(await page.locator('#sign-in').isVisible(),false,'bootstrap automatically signs in');await page.locator('#session').getByRole('button',{name:'Sign out'}).click();await page.locator('#sign-in').waitFor({state:'visible'});
+ await page.locator('#bootstrap-form [name=password]').fill('admin-invalid-password-123');await page.locator('#bootstrap-form [name=confirmPassword]').fill('admin-invalid-password-123');await page.locator('#bootstrap-form button').click();await page.waitForFunction(()=>document.querySelector('#bootstrap-form .inline-action-feedback')?.textContent.includes('does not contain the user ID'));await page.locator('#bootstrap-form [name=password]').fill(password);await page.locator('#bootstrap-form [name=confirmPassword]').fill(password);await page.locator('#bootstrap-form button').click();await page.waitForFunction(()=>document.querySelector('#setup-view .inline-action-feedback')?.textContent.includes('Administrator created successfully'));await page.locator('#workspace').waitFor({state:'visible'});assert.equal(await page.locator('#sign-in').isVisible(),false,'bootstrap automatically signs in');await page.locator('#session').getByRole('button',{name:'Sign out'}).click();await page.locator('#sign-in').waitFor({state:'visible'});
  await page.locator('#demo-sign-in [name=user]').fill('admin');await page.locator('#demo-sign-in [name=password]').fill(password);await page.locator('#demo-sign-in button').click();
  const api=async(route,data)=>page.evaluate(async({route,data})=>{const r=await fetch(route,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});return {status:r.status,body:await r.json()}},{route,data});
  let session;for(let i=0;i<40;i++){session=await api('/api/session');if(session.body.user)break;await sleep(250)}assert(session.body.user,'authenticated session');
@@ -66,12 +66,40 @@ try{
  console.log('07 Complete wizard, configure independent approver and verify actual email');
  const ok=async(route,data)=>{const r=await api(route,data);assert(r.status>=200&&r.status<300,route+' '+JSON.stringify(r));return r.body};
  const step=n=>ok('/api/setup/wizard',{step:n,confirm:true});
- await step(0);
+ await page.locator('#wizard-next').click();
+ await page.locator('#setup-discover').click();
+ await page.locator('#discovery-route').waitFor({state:'visible'});
+ await page.evaluate(()=>document.documentElement.dataset.text='extra');
+ const routeConfirm=page.locator('#save-discovery-mappings');
+ await routeConfirm.click();
+ const routeFeedback=page.locator('#save-discovery-mappings + .inline-action-feedback');
+ await routeFeedback.getByText('Enter three-digit SAP clients',{exact:false}).waitFor();
+ assert.equal(await page.locator('#message').isVisible(),false);
  const sidClients={DEV:'100',QAS:'200',PRD:'300'},sys={DEV:'00',QAS:'01',PRD:'02'};
- const mappings=discovery.body.candidates.map(c=>({key:c.key,sourceClient:c.sourceClient||sidClients[c.from],targetClient:c.targetClient||sidClients[c.to],isProduction:c.to==='PRD'}));
- const destinations=['QAS','PRD'].map(s=>({target:s+'/'+sidClients[s],host:'127.0.0.1',sysnr:sys[s],port:String(3300+Number(sys[s]))}));
- const layout=(await ok('/api/setup/route-mappings',{mappings,destinations})).landscape;
- await step(1);await ok('/api/setup/settings',{routes:layout.routes.map(r=>r.id)});await step(2);await step(3);
+ for(const [index,c] of discovery.body.candidates.entries()){
+   await page.locator('#discovery-route').selectOption(String(index));
+   const group=page.locator('#discovery-mappings > fieldset').nth(index);
+   for(const [side,system] of [['source',c.from],['target',c.to]]){
+     const client=group.locator('[name='+side+'Client]');
+     if(await client.isEditable())await client.fill(sidClients[system]);
+     for(const [name,value] of Object.entries({host:'127.0.0.1',sysnr:sys[system],port:String(3300+Number(sys[system]))}))await group.locator('[name='+side+name+']').fill(value);
+   }
+   await group.locator('[name=isProduction]').setChecked(c.to==='PRD');
+ }
+ await routeConfirm.click();
+ await routeFeedback.getByText('Route clients confirmed.',{exact:false}).waitFor();
+ assert.equal(await page.locator('#message').isVisible(),false);
+ const catalogResponse=await ok('/api/admin');
+ const layout={routes:catalogResponse.routes};
+ await page.locator('#wizard-next').click();
+ await page.locator('#setup-route-options input[name=routes]').first().waitFor();
+ for(const box of await page.locator('#setup-route-options input[name=routes]').all()) await box.check();
+ await page.locator('#setup-settings-form button').click();
+ await page.locator('#setup-settings-form .inline-action-feedback').getByText('Setup choices saved.',{exact:false}).waitFor();
+ await page.locator('#wizard-next').click();
+ await page.locator('#sso-setup-form button').click();
+ await page.locator('#sso-setup-form .inline-action-feedback').getByText('Company sign-in settings saved.',{exact:false}).waitFor();
+ await page.locator('#wizard-next').click();
  const catalog=await ok('/api/admin/transports');
  console.log('Catalog shape',Object.keys(catalog));
  const transports=Array.isArray(catalog)?catalog:catalog.transports||catalog.catalog||catalog.samples||catalog.requests;

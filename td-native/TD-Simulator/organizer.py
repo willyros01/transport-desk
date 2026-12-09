@@ -1,3 +1,4 @@
+from pathlib import Path
 """Loopback-only lab SAP organizer; separate from TD and its RFC client."""
 import html, secrets, hashlib, hmac, time, urllib.parse, threading, random
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
@@ -52,32 +53,42 @@ def serve(peer,port=8780):
             with lock:
                 item=sessions.get(cookie)
                 return (cookie,item) if item and item[2]>time.monotonic() else ("",None)
-        def render(self,msg="",cookie=None):
+        def render(self,msg="",cookie=None,action="",request=""):
             _,s=self.session()
+            def feedback():
+                return '<p class="action-feedback" role="status">'+esc(msg)+'</p>' if msg else ''
+            status = feedback()
             if not s:
-                form='<form method="post"><input type="hidden" name="action" value="login"><label>SAP user ID<input name="user" required></label><label>Password<input type="password" name="password" required></label><button>Sign in</button></form>'
+                form='<form method="post"><input type="hidden" name="action" value="login"><label>SAP user ID<input name="user" required></label><label>Password<input type="password" name="password" required></label><button>Sign in</button>'+status+'</form>'
             else:
                 u,csrf,_=s;token='<input name="csrf" type="hidden" value="'+csrf+'">'
-                form=f'<h2>My DEV transports · {esc(u)}</h2><form method="post">{token}<input type="hidden" name="action" value="logout"><button>Sign out</button></form><h2>Create transport</h2><form method="post">{token}<input name="action" type="hidden" value="create"><label>Description<input name="title" maxlength="60" required></label><label>Type<select name="kind"><option value="K">Workbench</option><option value="W">Customizing</option><option value="T">Transport of copies</option></select></label><button>Create request</button></form><h2>My requests</h2>'
+                form=f'<h2>My DEV transports · {esc(u)}</h2><form method="post">{token}<input type="hidden" name="action" value="logout"><button>Sign out</button></form><h2>Create transport</h2><form method="post">{token}<input name="action" type="hidden" value="create"><label>Description<input name="title" maxlength="60" required></label><label>Type<select name="kind"><option value="K">Workbench</option><option value="W">Customizing</option><option value="T">Transport of copies</option></select></label><button>Create request</button>{status if action=="create" else ''}</form><h2>My requests</h2>'
                 for rid,status,title in owned(peer,u):
-                    form+=f'<article><b>{esc(rid)}</b> · {("Released" if status=="R" else "Modifiable")}<p>{esc(title)}</p>'
-                    if status=="D":form+=f'<form method="post">{token}<input name="action" type="hidden" value="release"><input name="rid" type="hidden" value="{esc(rid)}"><button>Release my tasks and request</button></form>'
+                    form+=f'<article id="request-{esc(rid)}"><b>{esc(rid)}</b> · {("Released" if status=="R" else "Modifiable")}<p>{esc(title)}</p>'
+                    if status=="D":form+=f'<form method="post" action="/#request-{esc(rid)}">{token}<input name="action" type="hidden" value="release"><input name="rid" type="hidden" value="{esc(rid)}"><button>Release my tasks and request</button></form>'
+                    if request==rid:form+=feedback()
                     form+='</article>'
-            body=('<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lab SAP Transport Organizer</title><style>body{font:20px system-ui;background:#101c2b;color:#f4f7fb;margin:24px;max-width:900px}article,form{background:#20354b;padding:18px;border-radius:12px;margin:14px 0}label{display:block;margin:12px 0}input,select,button{font:inherit;padding:10px;max-width:95%;border-radius:8px}input,select{display:block}button{background:#2879bd;color:white;border:0}p{overflow-wrap:anywhere}</style><h1>Simulated SAP Transport Organizer</h1><p>DEV/100 · Isolated lab only · Release in SAP before using Transport Desk.</p><p role="status">'+esc(msg)+'</p>'+form+'</html>').encode()
-            self.send_response(200);self.send_header("Content-Type","text/html; charset=utf-8");self.send_header("Cache-Control","no-store");self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");self.send_header("X-Content-Type-Options","nosniff")
+            body=('<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lab SAP Transport Organizer</title><style>body{font:20px system-ui;background:#101c2b;color:#f4f7fb;margin:24px;max-width:900px}article,form{background:#20354b;padding:18px;border-radius:12px;margin:14px 0}label{display:block;margin:12px 0}input,select,button{font:inherit;padding:10px;max-width:95%;border-radius:8px}input,select{display:block}button{background:#2879bd;color:white;border:0}p{overflow-wrap:anywhere}.brand{display:flex;align-items:center;gap:.6em}.brand span{position:relative;display:block;flex:none;width:2.75em;height:1.38em;background:#f5f8ff;overflow:hidden;border-radius:.25em}.brand img{display:block;width:100%;height:100%;object-fit:contain}.action-feedback{padding:.5em;border-left:4px solid #61d3e5}</style><div class="brand"><span aria-hidden="true"><img src="/td-approved-logo.png" alt=""></span><strong>Transport Desk</strong></div><h1>Simulated SAP Transport Organizer</h1><p>DEV/100 · Isolated lab only · Release in SAP before using Transport Desk.</p>'+form+'</html>').encode()
+            self.send_response(200);self.send_header("Content-Type","text/html; charset=utf-8");self.send_header("Cache-Control","no-store");self.send_header("Content-Security-Policy","default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");self.send_header("X-Content-Type-Options","nosniff")
             if cookie is not None:self.send_header("Set-Cookie",f"lab={cookie}; HttpOnly; SameSite=Strict; Path=/"+("; Max-Age=0" if not cookie else ""))
             self.end_headers();self.wfile.write(body)
         def valid_host(self):return self.headers.get("Host")==f"127.0.0.1:{port}"
         def do_GET(self):
-            if not self.valid_host() or self.path!="/":self.send_error(403);return
+            if not self.valid_host():self.send_error(403);return
+            if self.path=="/td-approved-logo.png":
+                image=Path(__file__).with_name("td-approved-logo.png").read_bytes()
+                self.send_response(200);self.send_header("Content-Type","image/png");self.send_header("X-Content-Type-Options","nosniff")
+                self.end_headers();self.wfile.write(image);return
+            if self.path!="/":self.send_error(403);return
             self.render()
         def do_POST(self):
             if not self.valid_host() or self.path!="/" or self.headers.get("Origin")!=f"http://127.0.0.1:{port}":self.send_error(403);return
+            action="";request=""
             try:
                 size=int(self.headers.get("Content-Length","0"))
                 if not 0<size<=4096:raise ValueError("Invalid request.")
                 d={k:v[0] for k,v in urllib.parse.parse_qs(self.rfile.read(size).decode()).items()}
-                action=d.get("action")
+                action=d.get("action");request=d.get("rid","")
                 if action=="login":
                     u=d.get("user","").upper();pw=d.get("password","")
                     with lock:
@@ -102,8 +113,8 @@ def serve(peer,port=8780):
                 if action=="create":message="Created "+create(peer,s[0],d.get("title",""),d.get("kind",""))
                 elif action=="release":release(peer,s[0],d.get("rid",""));message="Released "+d["rid"]+" and queued for QAS."
                 else:raise ValueError("Unknown action.")
-                self.render(message)
-            except (ValueError,KeyError) as e:self.render(str(e))
+                self.render(message,action=action,request=request)
+            except (ValueError,KeyError) as e:self.render(str(e),action=action,request=request)
     server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     print(f"Simulated SAP Transport Organizer: http://127.0.0.1:{port} (server host only)",flush=True)

@@ -64,7 +64,32 @@ function control(action, input = {}) {
     assert.throws(() => process.kill(pid, 0), {code: 'ESRCH'});
     await page.getByRole('button', {name: 'Start background service'}).click();
     await feedback.getByText('Service started.', {exact: true}).waitFor();
-    console.log('PASS desktop form Save, actual service Stop and restart, and all three dropdown text sizes');
+    const simulator = await browser.newPage({viewport: {width: 1100, height: 750}});
+    let running = false, stopFails = true;
+    await simulator.exposeFunction('tdSimulator', action => {
+      if (action === 'inspect') return {component:'simulator'};
+      if (action === 'sim-start') running = true;
+      if (action === 'sim-stop') {
+        if (stopFails) throw new Error('Shutdown check failed.');
+        running = false;
+      }
+      return {running};
+    });
+    await simulator.addInitScript(() => {window.__TAURI__ = {core:{invoke:(_,args)=>window.tdSimulator(args.action)}};});
+    await simulator.goto(pathToFileURL(path.resolve('desktop/ui/index.html')).href);
+    await simulator.locator('#simStart input').fill('test-only-pass');
+    await simulator.locator('#simStart button').click();
+    const stop = simulator.locator('#simStop');
+    await simulator.locator('#simStop + .action-feedback').getByText('Landscape started successfully.').waitFor();
+    await stop.click();
+    await simulator.locator('#simStop + .action-feedback.error').getByText('Shutdown check failed.',{exact:false}).waitFor();
+    assert(await stop.isEnabled());
+    stopFails = false;
+    await stop.click();
+    await simulator.locator('#simStop + .action-feedback').getByText('Landscape stopped.',{exact:true}).waitFor();
+    await simulator.locator('#simStart').waitFor();
+    assert.equal(await simulator.getByText('Working…',{exact:true}).count(),0);
+    console.log('PASS adjacent service and simulator feedback, actual service restart, and all three dropdown text sizes');
   } finally {
     await browser?.close();
     await control('service-stop').catch(() => {});

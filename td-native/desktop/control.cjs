@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const component=fs.readFileSync(path.join(__dirname,'COMPONENT'),'utf8').trim();
 async function main(){
  const action=process.argv[2],body=JSON.parse(fs.readFileSync(0,'utf8')||'{}');
- if(action==='inspect')return {component,home:os.homedir(),version:'0.5.4'};
+ if(action==='inspect')return {component,home:os.homedir(),version:'0.5.5'};
  if(component==='simulator'){
    const sim=require('./simulator.cjs');
    if(action==='sim-status')return sim.status();

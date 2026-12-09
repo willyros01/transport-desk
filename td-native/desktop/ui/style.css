@@ -4,3 +4,18 @@
 .action-feedback:empty{display:none}
 .action-feedback.error{background:#782e3c}
 .service-controls{display:flex;flex-wrap:wrap;gap:.5rem}
+
+main{padding:16px 24px}
+header{padding:.6rem .85rem;margin:.3rem 0}
+header h1{font-size:1.4rem;margin:.3rem 0 0}
+#textSize{float:right}
+.brand{display:flex;align-items:center;gap:.5rem;min-height:1.38rem}
+.brand-mark{position:relative;flex:none;display:block;width:2.75rem;height:1.38rem;background:#f5f8ff;overflow:hidden;border-radius:.25rem}
+.brand-mark img{display:block;width:100%;height:100%;object-fit:contain}
+form,section>p,#notice{padding:.6rem .85rem;margin:.4rem 0}
+label{margin:.4rem 0}
+input,textarea,select{padding:.3rem .42rem}
+button{padding:.38rem .58rem}
+#serviceForm{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 .6rem}
+#serviceForm button,#serviceForm .action-feedback{grid-column:1/-1;justify-self:start}
+@media(max-width:650px){#serviceForm{grid-template-columns:minmax(0,1fr)}}

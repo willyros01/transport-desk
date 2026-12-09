@@ -1,7 +1,7 @@
 name: TD current-version validation (no build)
 on:
   push:
-    branches: [td-e2e-validation, td-next-release]
+    branches: [td-e2e-validation, td-e2e-validation-055, td-next-release]
     paths: ['td-native/**', '.github/workflows/td-e2e.yml']
   workflow_dispatch:
     inputs:
@@ -44,7 +44,7 @@ jobs:
           mkdir -p test-results
           failed=0
           tests='test-e2e-live'
-          if [ "${{ inputs.full_regression }}" = true ] || [ "$GITHUB_REF_NAME" = td-next-release ]; then tests='test-install test-tls test-onboarding-handler test-onboarding test-owner-desktop test-simulator-control test-desktop-service test-desktop-ui test-e2e-live'; fi
+          if [ "${{ inputs.full_regression }}" = true ] || [ "$GITHUB_REF_NAME" = td-next-release ] || [ "$GITHUB_REF_NAME" = td-e2e-validation-055 ]; then tests='test-install test-tls test-onboarding-handler test-onboarding test-owner-desktop test-simulator-control test-desktop-service test-desktop-ui test-e2e-live'; fi
           for t in $tests; do
             if node "$t.cjs" > "test-results/$t.log" 2>&1; then echo "PASS $t"; else echo "FAIL $t"; failed=1; fi
             cat "test-results/$t.log"

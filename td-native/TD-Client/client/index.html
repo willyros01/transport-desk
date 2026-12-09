@@ -10,7 +10,7 @@
 <body>
   <main>
     <header>
-      <p class="brand"><span class="brand-mark" aria-hidden="true">TD</span> TRANSPORT DESK <span class="version">0.5.4</span><span id="theme-toggle" class="appearance" aria-live="polite">Auto</span><button type="button" id="text-toggle" class="appearance" aria-label="Change text size">A+</button></p>
+      <p class="brand"><span class="brand-mark" aria-hidden="true"><img src="td-approved-logo.png" alt=""></span><span>Transport Desk</span> <span class="version">0.5.5</span><span id="theme-toggle" class="appearance" aria-live="polite">Auto</span><button type="button" id="text-toggle" class="appearance" aria-label="Change text size">A+</button></p>
       <h1>Transport management</h1>
       <p class="tagline">SAP landscape · Change control · Approval workflow</p>
       <p>Worker entry point <strong id="entry-system">Not yet discovered</strong></p>
@@ -82,7 +82,7 @@
       <p id="wizard-instructions"></p>
       <p id="wizard-mode"></p>
       <form id="setup-settings-form">
-<div data-wizard-step="1"><p>Discover the transport landscape through the configured RFC connection.</p><button id="setup-discover" type="button" class="secondary">Discover transport landscape</button><div id="discovery-results" role="status"></div><div id="discovery-mappings"></div><button id="save-discovery-mappings" type="button" hidden>Confirm discovered route clients</button></div><div data-wizard-step="2">        <fieldset><legend>Enable routes</legend><div id="setup-route-options"></div></fieldset>
+<div data-wizard-step="1"><p>Discover the transport landscape through the configured RFC connection.</p><button id="setup-discover" type="button" class="secondary">Discover transport landscape</button><div id="discovery-results" role="status"></div><label hidden>Discovered route<select id="discovery-route"></select></label><div id="discovery-mappings"></div><button id="save-discovery-mappings" type="button" hidden>Confirm discovered route clients</button></div><div data-wizard-step="2">        <fieldset><legend>Enable routes</legend><div id="setup-route-options"></div></fieldset>
         <button>Save setup choices</button></div>
       </form>
       <div data-wizard-step="0"><form id="sap-setup-form">
@@ -154,6 +154,7 @@
     <section id="transports-view" class="card" hidden>
       <h2 id="transports-heading">Transport management</h2>
       <p id="transports-description">Transport requests and queues are read from the configured SAP RFC destinations.</p>
+      <div class="management-panes"><div class="management-details" tabindex="0" aria-label="Selected transport and details">
       <form id="transport-assignment-form">
         <label>Transport<select name="transportId" required></select></label>
         <label id="transport-creator-label" hidden>Creator<select name="creatorId"></select></label>
@@ -161,7 +162,7 @@
         <label>Exception reason (mandatory)<input name="reason" maxlength="500"></label><button id="save-transport-assignment" type="button">Authorize ownership exception</button><button id="revoke-ownership-exception" type="button" class="secondary">Revoke exception</button>
       </form>
       <p>Transport owners release their own requests in SAP. Use the exception controls only for authorized reassignment.</p>
-      <div id="transport-metadata"></div>
+      <div id="transport-metadata"></div></div>
       <form id="add-queue-form">
         <h3>Manually add a released transport to a queue</h3>
         <label>Transport number<input name="transportId" pattern="[A-Z][A-Z0-9]{2}K[A-Z0-9]{6}" maxlength="10" required></label>
@@ -169,9 +170,9 @@
         <label class="check"><input name="force" type="checkbox"><span>Force this addition (requires a force-only route).</span></label>
         <label>Reason<textarea name="reason" maxlength="500" required></textarea></label>
         <button>Add to target queue</button>
-      </form>
+      </form></div>
     </section>
-    <div id="work-view">
+    <div id="work-view"><h2 id="work-title">Transport operations</h2><div class="operations-panes"><div class="operations-data" tabindex="0" aria-label="Landscape, queues and history">
       <div id="overview" class="overview" aria-label="Operational overview">
         <section class="metric"><h2><span class="metric-icon blue">↔</span> Transport landscape</h2><strong id="metric-systems" class="metric-value">—</strong><p>Queue entries across discovered systems</p><div id="metric-queues"></div></section>
         <section class="metric"><h2><span class="metric-icon amber">◷</span> Change requests</h2><div class="metric-pair"><div><strong id="metric-requests" class="metric-value">—</strong><p>Visible requests</p></div><div><strong id="metric-approvals" class="metric-value">—</strong><p>Your approvals</p></div></div><div id="metric-request-status"></div></section>
@@ -182,6 +183,7 @@
       <h2 id="queues-heading">Transport queues</h2>
       <div id="queues" class="grid"></div>
     </section>
+    <section class="card" aria-labelledby="history-heading"><h2 id="history-heading">Import history</h2><div id="history"></div></section></div><div class="operations-actions" tabindex="0" aria-label="Transport actions and requests">
     <section class="card" id="my-transport-panel"><h2>My transports</h2><p id="my-sap-id"></p><div id="my-transport-list"></div></section><div class="grid workspace">
       <section id="new-request" class="card" aria-labelledby="new-heading">
         <h2 id="new-heading">Request a move</h2>
@@ -202,10 +204,7 @@
         <button id="worker" class="secondary" type="button" hidden>Run one scheduler cycle</button>
       </section>
     </div>
-    <section class="card" aria-labelledby="history-heading">
-      <h2 id="history-heading">Import history</h2>
-      <div id="history"></div>
-    </section>
+    </div></div>
     </div>
     <section id="reports-view" class="card" hidden>
       <h2>Transport register &amp; audit reports</h2>

@@ -7,7 +7,13 @@ async function call(action,body){
  if(!r.ok)throw Error('Simulator control rejected the operation.');
  return r.json();
 }
-async function status(){try{return await call('status')}catch{return {running:false}}}
+async function status(){
+ try{return await call('status')}
+ catch(error){
+  if(error.code==='ENOENT'||error.cause?.code==='ECONNREFUSED')return {running:false};
+  throw Error('Could not verify simulator status: '+error.message);
+ }
+}
 function prepareTransportDirectory(){
  const target=process.platform==='win32'?'C:\\usr\\sap\\trans':process.platform==='darwin'?'/usr/local/sap/trans':'/usr/sap/trans';
  if(fs.existsSync(target))return target;

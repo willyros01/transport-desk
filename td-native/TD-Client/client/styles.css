@@ -149,3 +149,47 @@ summary{color:#125b64}
 :root[data-theme=dark] .inline-action-feedback.error{color:#ffc2c8;border-color:#ffc2c8}
 :root[data-text=extra] .wizard-layout{grid-template-columns:minmax(0,1fr)}
 :root[data-text=extra] .wizard-progress li:not(.current){display:none}
+
+/* Keep the approved mark by live brand text at every text size. */
+.brand{letter-spacing:0;font-size:1rem}
+.brand-mark{position:relative;display:block;flex:none;width:2.75rem;height:1.38rem;background:#f5f8ff;overflow:hidden;border-radius:.25rem}
+.brand-mark img{display:block;width:100%;height:100%;object-fit:contain}
+main{padding-block:.65rem}
+header{padding:.58rem .85rem;box-shadow:none}
+header h1{font-size:1.4rem;margin:.27rem 0}
+header .tagline{margin-bottom:.25rem}
+#workspace nav{margin-top:.35rem;padding:.35rem}
+.card{padding:.7rem}
+#wizard-header{padding:.55rem}
+.wizard-layout{gap:.6rem;margin-top:.45rem}
+.wizard-progress{margin:.2rem 0}
+#wizard-instructions{margin-bottom:.35rem}
+#setup-view .wizard-footer{position:sticky;bottom:0;z-index:1;background:inherit;padding:.35rem 0;margin:.4rem 0 0}
+#setup-view{background:#fff}
+:root[data-theme=dark] #setup-view{background:#182434}
+#setup-view .rfc-fields{gap:.35rem .65rem}
+#setup-view .rfc-fields input{min-height:1.8rem;padding:.23rem .4rem}
+.wizard-actions,.wizard-footer{gap:.4rem;margin-top:.5rem}
+.wizard-tile{block-size:2.85rem;inline-size:3.25rem}
+.discovery-routes{display:grid;gap:.35rem}
+#discovery-mappings{margin:.4rem 0}
+#discovery-mappings > fieldset{margin:.45rem 0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.25rem .55rem}
+#discovery-mappings > fieldset[hidden]{display:none}
+#discovery-mappings > fieldset > fieldset{min-width:0;margin:0;padding:.4rem}
+#discovery-mappings label{margin:.2rem 0;font-size:.9rem}
+#discovery-mappings > fieldset > label:has(input[type=checkbox]){grid-column:1/-1;margin:0}
+#discovery-mappings input:not([type=checkbox]){min-height:1.65rem;padding:.15rem .38rem}
+.operations-panes,.management-panes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:.65rem}
+.operations-data,.operations-actions,.management-details,.management-panes > form{overflow:auto;overscroll-behavior:contain;min-width:0;max-height:calc(100dvh - 10.8rem)}
+.operations-panes .card{margin-top:.35rem}
+.operations-actions .workspace,.operations-data .grid{grid-template-columns:minmax(0,1fr)}
+.operations-data .overview{margin:0;gap:.4rem}
+.operations-data .metric{padding:.55rem}
+.operations-panes .card>h2{margin-bottom:.35rem}
+:root[data-text=extra] .wizard-layout:not(:has(> [hidden])){grid-template-columns:minmax(0,1fr)}
+:root[data-text=extra] #wizard-header h2{display:none}
+:root[data-text=extra] #wizard-progress{margin:0}
+@media(max-width:720px){
+ .operations-panes,.management-panes,#discovery-mappings > fieldset{grid-template-columns:minmax(0,1fr)}
+ .operations-data,.operations-actions,.management-details,.management-panes > form{max-height:none}
+}

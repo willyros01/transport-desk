@@ -27,32 +27,45 @@ async function api(path, data) {
   return result;
 }
 
-function notice(text, isError = false, anchor) {
-  message.classList.toggle('error', isError);
-  message.textContent = text;
-  const showInline = anchor && anchor.getClientRects().length;
-  message.hidden = Boolean(showInline);
-  if (showInline) {
-    let feedback = anchor.nextElementSibling;
-    if (!feedback?.classList.contains('inline-action-feedback')) {
-      feedback = node('p', '', 'inline-action-feedback');
-      feedback.setAttribute('role', 'status');
-      feedback.setAttribute('aria-atomic', 'true');
-      anchor.after(feedback);
-    }
-    feedback.classList.toggle('error', isError);
-    feedback.textContent = text;
-  } else {
-    message.scrollIntoView({block: 'nearest'});
+function notice(text, isError = false, anchor, fallback) {
+  const target = [anchor, fallback].find(element => element?.isConnected && element.getClientRects().length);
+  if (!target) {
+    message.classList.toggle('error', isError);
+    message.textContent = text;
+    message.hidden = false;
+    return;
   }
+  message.hidden = true;
+  let feedback = target.nextElementSibling;
+  if (!feedback?.classList.contains('inline-action-feedback')) {
+    feedback = node('p', '', 'inline-action-feedback');
+    feedback.setAttribute('role', 'status');
+    feedback.setAttribute('aria-atomic', 'true');
+    target.after(feedback);
+  }
+  feedback.classList.toggle('error', isError);
+  feedback.textContent = text;
 }
 
-function action(label, handler) {
+function destinationAnchor() {
+  return ['#setup-view #wizard-title','#work-view #work-title','#bootstrap h2','#sign-in h2','#session']
+    .map(selector=>$(selector)).find(element=>element?.getClientRects().length);
+}
+
+function action(label, handler, fallback) {
   const button = node('button', label, 'secondary');
   button.type = 'button';
   button.addEventListener('click', async () => {
     button.disabled = true;
-    try { await handler(); } catch (error) { notice(error.message, true, button); }
+    notice('Working…', false, button);
+    const report = (text, error = false) => {
+      const replacement = button.closest('article')?.id;
+      const updated = replacement && document.getElementById(replacement);
+      const newAction = updated && [...updated.querySelectorAll('button')].find(item => item.textContent === label);
+      notice(text, error, button, newAction || updated?.querySelector('h3') || fallback);
+    };
+    try { await handler(report); }
+    catch (error) { report(error.message, true); }
     finally { button.disabled = false; }
   });
   return button;
@@ -80,7 +93,7 @@ function requestCard(record, review = false) {
   const scheduled = Date.parse(record.runAt) > Date.now();
   card.append(node('h3', record.transportId + ' → ' + record.route.to),
     node('p', (record.force?.enabled?'FORCED TRANSPORT · ':'')+'Requested by ' + record.requesterName), node('p', record.reason));
-  const reference=action('Copy request reference',async()=>{try{await navigator.clipboard.writeText(record.id);notice('Request reference copied.');}catch{notice('Request reference: '+record.id);}});card.append(reference);
+  const reference=action('Copy request reference',async report=>{try{await navigator.clipboard.writeText(record.id);report('Request reference copied.');}catch{report('Copy manually: '+record.id);}});card.append(reference);
   for (const approval of record.approvals) {
     card.append(node('p', approval.role + ' approved by ' + approval.actorName + (approval.reason ? ' · ' + approval.reason : '')));
   }
@@ -103,11 +116,11 @@ function requestCard(record, review = false) {
     reasonLabel.append(reason);
     card.append(reasonLabel);
     for (const [label, decision] of [['Approve', 'approve'], ['Deny', 'reject']]) {
-      actions.append(action(label, async () => {
+      actions.append(action(label, async report => {
         await api('/api/approve', {id: record.id, role: next, decision, reason: reason.value});
-        notice(record.transportId + (decision === 'approve' ? ' approved.' : ' denied.'));
         await refresh();
-      }));
+        report(record.transportId + (decision === 'approve' ? ' approved.' : ' denied.'));
+      }, $('#review-heading')));
     }
     if (session.ssoConfigured && (typeof record.route.isProduction==='boolean'?record.route.isProduction:record.route.id==='qa-prd') && state.approvalPolicy.requirePrdMfa) {
       const verify = node('a', 'Verify for PRD', 'button');
@@ -116,11 +129,11 @@ function requestCard(record, review = false) {
     }
     card.append(actions);
   } else if (!record.cancellation && (!record.rejection || record.override) && !imported && !next && session.user.admin) {
-    const button = action(operation ? 'Check import status' : 'Start import', async () => {
+    const button = action(operation ? 'Check import status' : 'Start import', async report => {
       const attempt = await api('/api/dev/import', {id: record.id});
-      notice(attempt.transportId + ' · ' + attempt.result + ' · RC ' + attempt.code, attempt.code >= 8);
       await refresh();
-    });
+      report(attempt.transportId + ' · ' + attempt.result + ' · RC ' + attempt.code, attempt.code >= 8);
+    }, $('#review-heading'));
     button.disabled = scheduled;
     card.append(button);
   }
@@ -144,12 +157,13 @@ function requestCard(record, review = false) {
     overrideForm.addEventListener('submit', async event => {
       event.preventDefault();
       submit.disabled = true;
+      notice('Submitting approval…', false, submit);
       try {
         await api('/api/override', {id: record.id, token: token.value, reason: reason.value});
         token.value = '';
-        notice('Request approved by token override. Your identity and reason were recorded.');
         await refresh();
-      } catch (failure) { token.value = ''; notice(failure.message, true); }
+        notice('Request approved by token override. Your identity and reason were recorded.',false,submit,document.getElementById(card.id)?.querySelector('h3') || $('#review-heading'));
+      } catch (failure) { token.value = ''; notice(failure.message, true, submit); }
       finally { submit.disabled = false; }
     });
     details.append(overrideForm);
@@ -159,7 +173,7 @@ function requestCard(record, review = false) {
     const details = node('details'); details.append(node('summary', 'Withdraw request'));
     const form = node('form'), label = node('label', 'Withdrawal reason'), reason = node('textarea'); reason.required = true; reason.maxLength = 500; label.append(reason);
     const button = node('button', 'Withdraw request'); form.append(label, button);
-    form.addEventListener('submit', async event => { event.preventDefault(); button.disabled = true; try { await api('/api/cancel', {id: record.id, reason: reason.value}); await refresh(); notice('Request withdrawn. Its audit record was retained.'); } catch (failure) { notice(failure.message, true); button.disabled = false; } });
+    form.addEventListener('submit', async event => { event.preventDefault(); button.disabled = true; notice('Withdrawing request…',false,button); try { await api('/api/cancel', {id: record.id, reason: reason.value}); await refresh(); notice('Request withdrawn. Its audit record was retained.',false,button,document.getElementById(card.id)?.querySelector('h3') || $('#review-heading')); } catch (failure) { notice(failure.message, true,button); } finally { button.disabled = false; } });
     details.append(form); card.append(details);
   }
   return card;
@@ -253,8 +267,9 @@ async function refresh() {
       const output = node('pre'); output.className = 'host-log'; output.hidden = true;
       load.addEventListener('click', async () => {
         load.disabled = true;
-        try { const result = await api('/api/transport-log?request=' + encodeURIComponent(attempt.requestId)); output.textContent = result.log?.text || result.job.steps.map(step => step.at + ' RC=' + step.code + ' ' + step.message).join('\n'); output.hidden = false; }
-        catch (error) { notice(error.message, true); }
+        notice('Reading host log…',false,load);
+        try { const result = await api('/api/transport-log?request=' + encodeURIComponent(attempt.requestId)); output.textContent = result.log?.text || result.job.steps.map(step => step.at + ' RC=' + step.code + ' ' + step.message).join('\n'); output.hidden = false; notice('Host log loaded.',false,load); }
+        catch (error) { notice(error.message, true, load); }
         finally { load.disabled = false; }
       });
       details.append(load, output);
@@ -379,7 +394,9 @@ async function initialize() {
   $('#company-interaction').textContent = 'Company sign-in needs attention. Use company sign-in, or your separate local account if you have one.';
   if (!session.user) return;
   $('#session').replaceChildren(node('span', session.user.name), action('Sign out', async () => {
-    await api('/auth/logout', {}); location.reload();
+    await api('/auth/logout', {});
+    await initialize();
+    notice('Signed out.',false,destinationAnchor());
   }));
   $('#show-admin').hidden = !session.user.admin;
   $('#show-email').hidden = !session.user.admin;
@@ -450,7 +467,7 @@ for(const [id,back] of [['wizard-next',false],['wizard-back',true]]) {
     }
   });
 }
-$('#wizard-return').addEventListener('click',()=>refreshSetup(true).catch(e=>notice(e.message,true)));
+$('#wizard-return').addEventListener('click',event=>refreshSetup(true).catch(e=>notice(e.message,true,$('#wizard-return'))));
 async function refreshSetup(show = false) {
   const setup = await api('/api/setup');
   $('#show-work').disabled = !setup.operational;
@@ -503,15 +520,20 @@ async function refreshSetup(show = false) {
 routeSelect.addEventListener('change', showTransports);
 form.addEventListener('submit', async event => {
   event.preventDefault();
+  const button = event.submitter || form.querySelector('button');
+  if (button.disabled) return;
+  button.disabled = true;
+  notice('Submitting request…',false,button);
   try {
     const data = Object.fromEntries(new FormData(form));
     data.force=form.elements.force.checked;
     if (data.runAt) data.runAt = new Date(data.runAt).toISOString();
     await api('/api/requests', data);
     form.reset();
-    notice(data.transportId + ' submitted for approval.');
+    notice(data.transportId + ' submitted for approval.',false,button);
     await refresh();
-  } catch (error) { notice(error.message, true); }
+  } catch (error) { notice(error.message, true,button); }
+  finally { showTransports(); }
 });
 $('#demo-sign-in').addEventListener('submit', async event => {
   event.preventDefault();
@@ -525,6 +547,7 @@ $('#demo-sign-in').addEventListener('submit', async event => {
     signInForm.reset();
     message.hidden = true;
     await initialize();
+    notice('Signed in.',false,destinationAnchor());
   } catch (error) {
     notice(error.message, true, button);
   } finally {
@@ -536,24 +559,28 @@ $('#show-work').addEventListener('click', () => {
   $('#admin-view').hidden = true;
   $('#email-view').hidden = true;
   $('#setup-view').hidden = true; $('#transports-view').hidden = true;
-  refresh().catch(error => notice(error.message, true));
+  refresh().catch(error => notice(error.message, true,$('#show-work')));
 });
-$('#show-admin').addEventListener('click', () => showAdmin(undefined, 'access').catch(error => notice(error.message, true)));
-$('#show-email').addEventListener('click', () => showAdmin(undefined, 'email').catch(error => notice(error.message, true)));
+$('#show-admin').addEventListener('click', event => showAdmin(undefined, 'access').catch(error => notice(error.message, true,$('#show-admin'))));
+$('#show-email').addEventListener('click', event => showAdmin(undefined, 'email').catch(error => notice(error.message, true,$('#show-email'))));
 $('#mail-setup-form').elements.provider.addEventListener('change', showMailFields);
 $('#open-graph').addEventListener('click',()=>{ $('#mail-setup-form').elements.provider.value='graph'; showMailFields(); });
-$('#microsoft-begin').addEventListener('click',async()=>{try{
+$('#microsoft-begin').addEventListener('click',async event=>{const button=event.currentTarget;button.disabled=true;notice('Preparing Microsoft sign-in…',false,button);try{
  const r=await api('/api/admin/microsoft-start',{address:$('#microsoft-address').value,clientId:$('#microsoft-app-id').value});
  const link=node('a','Open Microsoft sign-in','button');link.href=r.url;link.target='_blank';link.rel='noopener noreferrer';
- $('#microsoft-code').replaceChildren(node('p','Enter this one-time code on the Microsoft page: '+r.code),link);$('#microsoft-code').hidden=false;$('#microsoft-finish').hidden=false;
-}catch(e){notice(e.message,true)}});
-$('#microsoft-finish').addEventListener('click',async()=>{try{
- const r=await api('/api/admin/microsoft-finish',{});if(r.pending){notice('Waiting for Microsoft sign-in. Complete it and try Check sign-in again.');return;}
- $('#microsoft-code').hidden=true;$('#microsoft-finish').hidden=true;await showAdmin();notice('Microsoft mailbox connected. Run the signed mail round-trip test.');
-}catch(e){notice(e.message,true)}});
+ $('#microsoft-code').replaceChildren(node('p','Enter this one-time code on the Microsoft page: '+r.code),link);$('#microsoft-code').hidden=false;$('#microsoft-finish').hidden=false;notice('Microsoft sign-in is ready.',false,button);
+}catch(e){notice(e.message,true,button)}finally{button.disabled=false}});
+$('#microsoft-finish').addEventListener('click',async event=>{const button=event.currentTarget;button.disabled=true;notice('Checking Microsoft sign-in…',false,button);try{
+ const r=await api('/api/admin/microsoft-finish',{});if(r.pending){notice('Waiting for Microsoft sign-in. Complete it and try Check sign-in again.',false,button);return;}
+ $('#microsoft-code').hidden=true;$('#microsoft-finish').hidden=true;await showAdmin();notice('Microsoft mailbox connected. Run the signed mail round-trip test.',false,button,$('#microsoft-begin'));
+}catch(e){notice(e.message,true,button)}finally{button.disabled=false}});
 
 $('#mail-setup-form').addEventListener('submit', async event => {
   event.preventDefault();
+  const anchor = event.submitter || event.currentTarget.querySelector('button[type=submit], button:not([type])');
+  if (anchor.disabled) return;
+  anchor.disabled = true;
+  notice('Saving…', false, anchor);
   const fields = event.currentTarget.elements;
   const data = Object.fromEntries(new FormData(event.currentTarget));
   data.smtpSecure = fields.smtpSecure.checked;
@@ -568,43 +595,56 @@ $('#mail-setup-form').addEventListener('submit', async event => {
   try {
     await api('/api/admin/mail-setup', data);
     await showAdmin();
-    notice(data.provider === 'disabled' ? 'Approval email disabled.' : 'Email settings saved. Checking the inbox.');
+    notice(data.provider === 'disabled' ? 'Approval email disabled.' : 'Email settings saved. Checking the inbox.',false,anchor);
   } catch (error) {
     for (const name of ['icloudPassword', 'imapPassword', 'smtpPassword', 'gatewayToken', 'clientSecret', 'privateKey']) fields[name].value = '';
-    notice(error.message, true);
-  }
+    notice(error.message, true, anchor);
+  } finally { anchor.disabled = false; }
 });
 $('#check-inbox').addEventListener('click', async event => {
   const button = event.currentTarget;
   button.disabled = true;
+  notice('Working…',false,button);
   try {
     const inbox = await api('/api/admin/check-inbox', {});
     await showAdmin();
-    notice(inbox?.error || 'Inbox checked.', Boolean(inbox?.error));
-  } catch (error) { notice(error.message, true); }
+    notice(inbox?.error || 'Inbox checked.', Boolean(inbox?.error),button);
+  } catch (error) { notice(error.message, true,button); }
   finally { button.disabled = false; }
 });
-$('#refresh-outbox').addEventListener('click', () => showAdmin().catch(error => notice(error.message, true)));
+$('#refresh-outbox').addEventListener('click', event => {const button=event.currentTarget;notice('Refreshing outbox…',false,button);showAdmin().then(()=>notice('Outbox refreshed.',false,button)).catch(error=>notice(error.message,true,button));});
 $('#account').addEventListener('change', displayAccount);
 $('#access-form').elements.authType.addEventListener('change', showAccountMethod);
 $('#email-settings-form').addEventListener('submit', async event => {
   event.preventDefault();
+  const anchor = event.submitter || event.currentTarget.querySelector('button[type=submit], button:not([type])');
+  if (anchor.disabled) return;
+  anchor.disabled = true;
+  notice('Saving…', false, anchor);
   try {
     await api('/api/admin/email-settings', Object.fromEntries(new FormData(event.currentTarget)));
-    notice('Email settings saved for future notifications.');
-  } catch (error) { notice(error.message, true); }
+    notice('Email settings saved for future notifications.', false, anchor);
+  } catch (error) { notice(error.message, true, anchor); } finally { anchor.disabled = false; }
 });
 $('#approval-policy-form').addEventListener('submit', async event => {
   event.preventDefault();
+  const anchor = event.submitter || event.currentTarget.querySelector('button[type=submit], button:not([type])');
+  if (anchor.disabled) return;
+  anchor.disabled = true;
+  notice('Saving…', false, anchor);
   const requirePrdMfa = event.currentTarget.elements.requirePrdMfa.checked;
   try {
     await api('/api/admin/approval-policy', {requirePrdMfa});
-    notice('Production approval settings saved.');
+    notice('Production approval settings saved.', false, anchor);
     await showAdmin();
-  } catch (error) { notice(error.message, true); }
+  } catch (error) { notice(error.message, true, anchor); } finally { anchor.disabled = false; }
 });
 $('#access-form').addEventListener('submit', async event => {
   event.preventDefault();
+  const anchor = event.submitter || event.currentTarget.querySelector('button[type=submit], button:not([type])');
+  if (anchor.disabled) return;
+  anchor.disabled = true;
+  notice('Saving…', false, anchor);
   const fields = new FormData(event.currentTarget);
   const data = Object.fromEntries(['id', 'name', 'email', 'login', 'sapUserId', 'password', 'confirmPassword'].map(field => [field, fields.get(field)]));
   data.enabled = fields.has('enabled');
@@ -613,32 +653,37 @@ $('#access-form').addEventListener('submit', async event => {
   data.permissions = Object.fromEntries(config.routes.map(route => [route.id, fields.getAll('permission:' + route.id)]));
   try {
     await api('/api/admin/users', data);
-    notice('Account saved for ' + data.name + '.');
-    if (data.id === session.user.id) { location.reload(); return; }
+    notice('Account saved for ' + data.name + '.', false, anchor);
+    if (data.id === session.user.id) { session = await api('/api/session'); }
     await showAdmin(data.id);
-  } catch (error) { notice(error.message, true); }
+  } catch (error) { notice(error.message, true, anchor); } finally { anchor.disabled = false; }
 });
 $('#worker').addEventListener('click', async event => {
   const button = event.currentTarget;
   button.disabled = true;
+  notice('Working…',false,button);
   try {
     const result = await api('/api/run-worker', {});
-    notice(result.output.trim(), result.code !== 0);
+    notice(result.output.trim(), result.code !== 0,button);
     await refresh();
-  } catch (error) { notice(error.message, true); }
+  } catch (error) { notice(error.message, true,button); }
   finally { button.disabled = false; }
 });
 initialize().catch(error => notice(error.message, true));
 
 $('#override-token-form').addEventListener('submit', async event => {
   event.preventDefault();
+  const anchor = event.submitter || event.currentTarget.querySelector('button[type=submit], button:not([type])');
+  if (anchor.disabled) return;
+  anchor.disabled = true;
+  notice('Saving…', false, anchor);
   const input = event.currentTarget.elements.token;
   try {
     await api('/api/admin/override-token', {token: input.value});
     input.value = '';
     await showAdmin();
-    notice('Workflow override token saved.');
-  } catch (failure) { input.value = ''; notice(failure.message, true); }
+    notice('Workflow override token saved.', false, anchor);
+  } catch (failure) { input.value = ''; notice(failure.message, true, anchor); } finally { anchor.disabled = false; }
 });
 setInterval(() => {
   if (session?.user && !$('#work-view').hidden && !document.activeElement?.matches('input, textarea, select') &&
@@ -666,38 +711,46 @@ for (const [formId, endpoint, pending, success] of [
       committed = true;
       currentForm.reset();
       await initialize();
-      notice(typeof success === 'function' ? success() : success);
+      notice(typeof success === 'function' ? success() : success,false,destinationAnchor());
     } catch (failure) {
       // A previous submission or interrupted response may already have committed.
       try {
         await initialize();
         const completed = endpoint === '/api/license/activate' ? session.licensing.activated : !session.bootstrapRequired;
-        if (completed) { currentForm.reset(); notice(typeof success === 'function' ? success() : success); return; }
+        if (completed) { currentForm.reset(); notice(typeof success === 'function' ? success() : success,false,destinationAnchor()); return; }
       } catch {}
       notice(committed ? 'Saved successfully, but the next screen could not load. Reload this page; do not repeat the operation.' : failure.message, !committed, button);
     } finally { button.disabled = false; button.textContent = original; }
   });
 }
-$('#show-setup').addEventListener('click', async () => {try {if(wizardState?.operational){if(!window.confirm('Reconfiguration locks transport operations until validated again. Continue?'))return;await api('/api/setup/wizard',{step:6,back:true});}await refreshSetup(true);}catch(error){notice(error.message,true);}});
-$('#setup-users').addEventListener('click', () => showAdmin('', 'access').catch(error => notice(error.message, true)));
-$('#setup-mail').addEventListener('click', () => showAdmin(undefined, 'email').catch(error => notice(error.message, true)));
+$('#show-setup').addEventListener('click', async () => {try {if(wizardState?.operational){if(!window.confirm('Reconfiguration locks transport operations until validated again. Continue?'))return;await api('/api/setup/wizard',{step:6,back:true});}await refreshSetup(true);}catch(error){notice(error.message,true,$('#show-setup'));}});
+$('#setup-users').addEventListener('click', event => showAdmin('', 'access').catch(error => notice(error.message, true,$('#setup-users'))));
+$('#setup-mail').addEventListener('click', event => showAdmin(undefined, 'email').catch(error => notice(error.message, true,$('#setup-mail'))));
 $('#setup-settings-form').addEventListener('submit', async event => {
-  event.preventDefault(); const form = new FormData(event.currentTarget);
-  try { await api('/api/setup/settings', {routes: form.getAll('routes'), approvalRequired: Object.fromEntries([...document.querySelectorAll('#setup-route-options input[name^="approval:"]')].map(input => [input.name.slice(9), input.checked]))}); await refreshSetup(true); notice('Setup choices saved. Complete the remaining steps.'); }
-  catch (failure) { notice(failure.message, true); }
+  event.preventDefault();
+  const anchor = event.submitter || event.currentTarget.querySelector('button[type=submit], button:not([type])');
+  if (anchor.disabled) return;
+  anchor.disabled = true;
+  notice('Saving…', false, anchor); const form = new FormData(event.currentTarget);
+  try { await api('/api/setup/settings', {routes: form.getAll('routes'), approvalRequired: Object.fromEntries([...document.querySelectorAll('#setup-route-options input[name^="approval:"]')].map(input => [input.name.slice(9), input.checked]))}); await refreshSetup(true); notice('Setup choices saved. Complete the remaining steps.', false, anchor); }
+  catch (failure) { notice(failure.message, true, anchor); } finally { anchor.disabled = false; }
 });
 for (const [id, endpoint] of [['#setup-discover', '/api/setup/discover'], ['#setup-mail-test', '/api/setup/mail-test'], ['#setup-mail-check', '/api/admin/check-inbox'], ['#setup-validate', '/api/setup/validate'], ['#setup-complete', '/api/setup/complete']]) {
   $(id).addEventListener('click', async event => {
     const button = event.currentTarget; button.disabled = true;
+    notice('Working…',false,button);
     try { const result=await api(endpoint, {}); await refreshSetup(true);
       if(result.discovery){
         const d=result.discovery, inv=d.routeInventory;
-        const el=$('#discovery-results');
-        el.replaceChildren(node('h3','Discovered SAP systems'),node('p',d.systems.join(', ')),node('h3','Active route configuration '+inv.version));
-        for(const r of inv.consolidation)el.append(node('p',r.INTSYS+' → '+r.CONSYS+' · '+r.TRANSLAYER));
-        for(const r of inv.delivery)el.append(node('p',r.FROMSYSTEM+(r.FROMCLIENT?'/'+r.FROMCLIENT:'')+' → '+r.TOSYSTEM));
-        el.append(node('p','Confirm the clients for the discovered routes. Production classification defaults to protected.'));
+        const el=$('#discovery-results'), summary=node('details');
+        summary.append(node('summary','Discovered systems: '+d.systems.join(', ')+' · Configuration '+inv.version));
+        for(const r of inv.consolidation)summary.append(node('p',r.INTSYS+' → '+r.CONSYS+' · '+r.TRANSLAYER));
+        for(const r of inv.delivery)summary.append(node('p',r.FROMSYSTEM+(r.FROMCLIENT?'/'+r.FROMCLIENT:'')+' → '+r.TOSYSTEM));
+        el.replaceChildren(summary);
         const mappingEl=$('#discovery-mappings');mappingEl.replaceChildren();
+        const picker=$('#discovery-route');
+        picker.replaceChildren(...result.candidates.map((route,index)=>new Option(route.from+' → '+route.to,String(index))));
+        picker.parentElement.hidden=result.candidates.length<2;
         for(const c of result.candidates){
           const group=node('fieldset');group.dataset.key=c.key;
           const selected=node('input');selected.type='checkbox';selected.checked=true;selected.name='selected';
@@ -720,17 +773,45 @@ for (const [id, endpoint] of [['#setup-discover', '/api/setup/discover'], ['#set
           const returnLabel=node('label');returnLabel.append(allowReturn,node('span','Allow protected forced return '+c.to+' → '+c.from));group.append(returnLabel);
           mappingEl.append(group);
         }
+        showDiscoveredRoute();
         $('#save-discovery-mappings').hidden=!result.candidates.length;
-      } if (endpoint.endsWith('/complete')) await refresh(); }
-    catch (failure) { notice(failure.message, true); }
-    finally { if (id !== '#setup-complete') button.disabled = false; }
+      }
+      if (endpoint.endsWith('/complete')) {
+        await refresh();
+        notice('Setup complete. Operations enabled.',false,button,destinationAnchor());
+      } else {
+        const messages = {
+          '#setup-discover': 'Landscape discovered. Review the systems and routes.',
+          '#setup-mail-test': $('#setup-mail-status').textContent,
+          '#setup-mail-check': $('#setup-mail-status').textContent || 'Inbox checked.',
+          '#setup-validate': 'Setup checks finished. Review the results below.'
+        };
+        notice(messages[id],false,button);
+      }
+    }
+    catch (failure) { notice(failure.message, true,button); }
+    finally { if (id !== '#setup-complete' || (!wizardState?.operational && wizardState?.validationCurrent && wizardState?.checks?.every(check=>check.passed))) button.disabled = false; }
   });
 }
+function showDiscoveredRoute() {
+  const index=Number($('#discovery-route').value);
+  [...$('#discovery-mappings').children].forEach((group,i)=>{group.hidden=i!==index;});
+}
+$('#discovery-route').addEventListener('change',showDiscoveredRoute);
 $('#save-discovery-mappings').addEventListener('click',async event=>{
   const button=event.currentTarget;button.disabled=true;
+  notice('Confirming route clients…',false,button);
   try{
     const mappings=[...document.querySelectorAll('#discovery-mappings > fieldset')].filter(el=>el.querySelector('[name=selected]').checked).map(el=>({key:el.dataset.key,sourceClient:el.querySelector('[name=sourceClient]').value,targetClient:el.querySelector('[name=targetClient]').value,isProduction:el.querySelector('[name=isProduction]').checked,allowReturn:el.querySelector('[name=allowReturn]').checked}));
-    if(!mappings.length||mappings.some(m=>!/^\d{3}$/.test(m.sourceClient)||!/^\d{3}$/.test(m.targetClient)))throw Error('Select routes and enter three-digit SAP clients.');
+    if(!mappings.length)throw Error('Select at least one route.');
+    const invalid=mappings.find(m=>!/^\d{3}$/.test(m.sourceClient)||!/^\d{3}$/.test(m.targetClient));
+    if(invalid){
+      const groups=[...$('#discovery-mappings').children];
+      const index=groups.findIndex(group=>group.dataset.key===invalid.key);
+      $('#discovery-route').value=String(index);
+      showDiscoveredRoute();
+      throw Error('Enter three-digit SAP clients for '+groups[index].querySelector('legend').textContent+'.');
+    }
     const destinations=[];
     for(const el of document.querySelectorAll('#discovery-mappings > fieldset')){
       if(!el.querySelector('[name=selected]').checked)continue;
@@ -740,8 +821,8 @@ $('#save-discovery-mappings').addEventListener('click',async event=>{
         if(get('host'))destinations.push({target,host:get('host'),sysnr:get('sysnr'),port:get('port'),sncPartner:get('sncPartner')});
       }
     }
-    await api('/api/setup/route-mappings',{mappings,destinations});await refreshSetup(true);notice('Route clients confirmed. Remaining RFC interface checks must pass before operations.');
-  }catch(e){notice(e.message,true);}finally{button.disabled=false;}
+    await api('/api/setup/route-mappings',{mappings,destinations});await refreshSetup(true);notice('Route clients confirmed. Remaining RFC interface checks must pass before operations.',false,button);
+  }catch(e){notice(e.message,true,button);}finally{button.disabled=false;}
 });
 $('#check-directory').addEventListener('click', async event => {
   const button = event.currentTarget; button.disabled = true;
@@ -773,7 +854,7 @@ async function showSimulatorTransports() {
 async function displayTransportMetadata() {
   const fields = $('#transport-assignment-form').elements;
   let record = transportCatalog?.catalog.find(item => item.id === fields.transportId.value);
-  if(record&&true){try{const selected=record.id;const detail=await api('/api/admin/transport-detail?transport='+encodeURIComponent(selected));if(fields.transportId.value!==selected)return;record=detail.request;}catch(error){notice(error.message,true);return;}}
+  if(record&&true){try{const selected=record.id;const detail=await api('/api/admin/transport-detail?transport='+encodeURIComponent(selected));if(fields.transportId.value!==selected)return;record=detail.request;}catch(error){notice(error.message,true,fields.transportId);return;}}
   if (!record) { $('#transport-metadata').replaceChildren(node('p', 'No transports discovered. Check the RFC connection and SAP catalog.')); return; }
   fields.creatorId.value = record.creatorId || ''; fields.requesterId.value = record.requesterId || '';
   const details = node('div');
@@ -783,21 +864,26 @@ async function displayTransportMetadata() {
   details.append(node('h3', 'Object list'), objects, node('h3', 'Tasks'), tasks, node('p', 'Dependencies: ' + (record.dependenciesVerified===false ? 'Not yet verified' : record.dependencies.join(', ') || 'None')));
   $('#transport-metadata').replaceChildren(details);
 }
-$('#show-transports').addEventListener('click', () => showSimulatorTransports().catch(error => notice(error.message, true)));
-$('#transport-assignment-form').elements.transportId.addEventListener('change',()=>displayTransportMetadata().catch(error=>notice(error.message,true)));
+$('#show-transports').addEventListener('click', event => showSimulatorTransports().catch(error => notice(error.message, true,$('#show-transports'))));
+$('#transport-assignment-form').elements.transportId.addEventListener('change',event=>{const anchor=event.currentTarget;displayTransportMetadata().catch(error=>notice(error.message,true,anchor));});
 $('#transport-assignment-form').addEventListener('submit',event=>event.preventDefault());
-async function ownershipException(revoke){
+async function ownershipException(revoke, button){
+ button.disabled=true;notice('Saving ownership exception…',false,button);
  const data=Object.fromEntries(new FormData($('#transport-assignment-form')));data.revoke=revoke;
- try {await api('/api/admin/ownership-exception',data);notice(revoke?'Exception revoked.':'Ownership exception saved and audited.');}
- catch(error){notice(error.message,true);}
+ try {await api('/api/admin/ownership-exception',data);notice(revoke?'Exception revoked.':'Ownership exception saved and audited.',false,button);}
+ catch(error){notice(error.message,true,button);}finally{button.disabled=false;}
 }
-$('#save-transport-assignment').addEventListener('click',()=>ownershipException(false));
-$('#revoke-ownership-exception').addEventListener('click',()=>ownershipException(true));
+$('#save-transport-assignment').addEventListener('click',event=>ownershipException(false,event.currentTarget));
+$('#revoke-ownership-exception').addEventListener('click',event=>ownershipException(true,event.currentTarget));
 
 $('#sso-setup-form').addEventListener('submit', async event => {
-  event.preventDefault(); const form = event.currentTarget;
-  try { await api('/api/admin/sso-setup', Object.fromEntries(new FormData(form))); form.elements.clientSecret.value = ''; form.elements.directoryClientSecret.value = ''; session = await api('/api/session'); await refreshSetup(true); notice('Company sign-in settings saved. Local accounts remain separate.'); }
-  catch (failure) { form.elements.clientSecret.value = ''; form.elements.directoryClientSecret.value = ''; notice(failure.message, true); }
+  event.preventDefault();
+  const anchor = event.submitter || event.currentTarget.querySelector('button[type=submit], button:not([type])');
+  if (anchor.disabled) return;
+  anchor.disabled = true;
+  notice('Saving…', false, anchor); const form = event.currentTarget;
+  try { await api('/api/admin/sso-setup', Object.fromEntries(new FormData(form))); form.elements.clientSecret.value = ''; form.elements.directoryClientSecret.value = ''; session = await api('/api/session'); await refreshSetup(true); notice('Company sign-in settings saved. Local accounts remain separate.', false, anchor); }
+  catch (failure) { form.elements.clientSecret.value = ''; form.elements.directoryClientSecret.value = ''; notice(failure.message, true, anchor); } finally { anchor.disabled = false; }
 });
 
 const rfcStatus = $('#sap-connection-status');
@@ -848,9 +934,13 @@ $('#sso-setup-form').elements.type.addEventListener('change', showSsoOptions);
 
 
 $('#add-queue-form').addEventListener('submit',async event=>{
- event.preventDefault();const fields=new FormData(event.currentTarget),data=Object.fromEntries(fields);data.force=event.currentTarget.elements.force.checked;
- try{await api('/api/admin/add-queue',data);await showSimulatorTransports();notice('Queue addition processed and audited. Submit the transport request for its configured approval.');}
- catch(error){notice(error.message,true);}
+ event.preventDefault();
+  const anchor = event.submitter || event.currentTarget.querySelector('button[type=submit], button:not([type])');
+  if (anchor.disabled) return;
+  anchor.disabled = true;
+  notice('Saving…', false, anchor);const fields=new FormData(event.currentTarget),data=Object.fromEntries(fields);data.force=event.currentTarget.elements.force.checked;
+ try{await api('/api/admin/add-queue',data);await showSimulatorTransports();notice('Queue addition processed and audited. Submit the transport request for its configured approval.', false, anchor);}
+ catch(error){notice(error.message, true, anchor);} finally { anchor.disabled = false; }
 });
 
 $('#show-override').addEventListener('click',()=>{
@@ -859,22 +949,28 @@ $('#show-override').addEventListener('click',()=>{
 });
 for(const button of document.querySelectorAll('nav button:not(#show-override)'))button.addEventListener('click',()=>{$('#override-view').hidden=true;$('#global-override-form').elements.token.value='';});
 $('#global-override-form').addEventListener('submit',async event=>{
- event.preventDefault();const current=event.currentTarget;
- try{const result=await api('/api/override',Object.fromEntries(new FormData(current)));current.elements.token.value='';notice(result.transportId+' approved by '+result.override.actorName+'. The mandatory reason was recorded.');}
- catch(error){current.elements.token.value='';notice(error.message,true);}
+ event.preventDefault();
+  const anchor = event.submitter || event.currentTarget.querySelector('button[type=submit], button:not([type])');
+  if (anchor.disabled) return;
+  anchor.disabled = true;
+  notice('Saving…', false, anchor);const current=event.currentTarget;
+ try{const result=await api('/api/override',Object.fromEntries(new FormData(current)));current.elements.token.value='';notice(result.transportId+' approved by '+result.override.actorName+'. The mandatory reason was recorded.',false,anchor);}
+ catch(error){current.elements.token.value='';notice(error.message, true, anchor);} finally { anchor.disabled = false; }
 });
 
 $('#setup-proof-form').addEventListener('submit',async event=>{
  event.preventDefault();const form=event.currentTarget,button=form.querySelector('button');button.disabled=true;
- try{await api('/api/setup/prove',{routeId:form.elements.routeId.value,transportId:form.elements.transportId.value.trim().toUpperCase(),confirm:form.elements.confirm.checked});form.reset();await refreshSetup(true);notice('Commissioning transport test recorded.');}
- catch(e){notice(e.message,true);}finally{button.disabled=false;}
+ notice('Testing transport…',false,button);
+ try{await api('/api/setup/prove',{routeId:form.elements.routeId.value,transportId:form.elements.transportId.value.trim().toUpperCase(),confirm:form.elements.confirm.checked});form.reset();await refreshSetup(true);notice('Commissioning transport test recorded.',false,button);}
+ catch(e){notice(e.message,true,button);}finally{button.disabled=false;}
 });
 
 let reportPage=1,reportQuery=new URLSearchParams(),reportSequence=0;
-async function loadReport(page=1,apply=false){
+async function loadReport(page=1,apply=false,anchor){
  if(apply){reportQuery=new URLSearchParams(new FormData($('#report-filters')));}
  const seq=++reportSequence, query=new URLSearchParams(reportQuery);query.set('page',String(page));
  $('#report-summary').textContent='Loading report…';
+ if(anchor)notice('Loading report…',false,anchor);
  $('#report-prev').disabled=$('#report-next').disabled=true;
  $('#report-excel').disabled=$('#report-csv').disabled=true;
  try{
@@ -887,17 +983,20 @@ async function loadReport(page=1,apply=false){
   $('#report-summary').textContent=result.total+' matching records · Page '+result.page+' of '+Math.max(1,Math.ceil(result.total/result.pageSize));
   $('#report-prev').disabled=result.page<=1;$('#report-next').disabled=result.page*result.pageSize>=result.total;
   $('#report-excel').disabled=$('#report-csv').disabled=false;
- }catch(e){if(seq===reportSequence){$('#report-table tbody').replaceChildren();$('#report-summary').textContent=e.message;notice(e.message,true);}}
+  if(anchor)notice($('#report-summary').textContent,false,anchor);
+ }catch(e){if(seq===reportSequence){$('#report-table tbody').replaceChildren();$('#report-summary').textContent=e.message;notice(e.message,true,anchor,$('#report-summary'));
+  $('#report-prev').disabled=reportPage<=1;$('#report-next').disabled=false;}}
 }
 $('#show-reports').addEventListener('click',()=>{
  for(const v of ['work','admin','email','setup','transports','override'])$('#'+v+'-view').hidden=true;
  $('#reports-view').hidden=false;loadReport(1,true);
 });
 for(const b of document.querySelectorAll('nav button:not(#show-reports)'))b.addEventListener('click',()=>{$('#reports-view').hidden=true;});
-$('#report-filters').addEventListener('submit',e=>{e.preventDefault();loadReport(1,true);});
-$('#report-filters').addEventListener('reset',()=>setTimeout(()=>loadReport(1,true),0));
-$('#report-prev').addEventListener('click',()=>loadReport(reportPage-1));
-$('#report-next').addEventListener('click',()=>loadReport(reportPage+1));
-for(const format of ['csv','xlsx'])$('#report-'+(format==='csv'?'csv':'excel')).addEventListener('click',async()=>{
- try{const q=new URLSearchParams(reportQuery);q.set('format',format);const res=await fetch('/api/reports?'+q);if(!res.ok)throw new Error((await res.json()).error);const blob=await res.blob();const url=URL.createObjectURL(blob);const a=node('a');a.href=url;a.download='TD-Transport-Register.'+format;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}catch(e){notice(e.message,true);}
+$('#report-filters').addEventListener('submit',e=>{e.preventDefault();loadReport(1,true,e.submitter);});
+$('#report-filters').addEventListener('reset',()=>setTimeout(()=>loadReport(1,true,$('#report-filters button[type=reset]')),0));
+$('#report-prev').addEventListener('click',e=>loadReport(reportPage-1,false,e.currentTarget));
+$('#report-next').addEventListener('click',e=>loadReport(reportPage+1,false,e.currentTarget));
+for(const format of ['csv','xlsx'])$('#report-'+(format==='csv'?'csv':'excel')).addEventListener('click',async event=>{
+ const button=event.currentTarget;button.disabled=true;notice('Preparing download…',false,button);
+ try{const q=new URLSearchParams(reportQuery);q.set('format',format);const res=await fetch('/api/reports?'+q);if(!res.ok)throw new Error((await res.json()).error);const blob=await res.blob();const url=URL.createObjectURL(blob);const a=node('a');a.href=url;a.download='TD-Transport-Register.'+format;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);notice('Download started.',false,button);}catch(e){notice(e.message,true,button);}finally{button.disabled=false;}
 });
