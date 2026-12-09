@@ -1,10 +1,10 @@
-name: TD Mac and Windows runtime repair
+name: TD Mac and Windows candidate build
 on:
   push:
-    branches: [td-mac-windows-repair]
+    branches: [td-next-release]
   workflow_dispatch:
 concurrency:
-  group: td-mac-windows-repair-build
+  group: td-next-release-desktop
   cancel-in-progress: true
 permissions:
   contents: read
@@ -43,6 +43,8 @@ jobs:
           node test-owner-desktop.cjs
           node test-simulator-control.cjs
           node test-desktop-service.cjs
+          node test-desktop-ui.cjs
+          node test-e2e-live.cjs
   windows:
     name: windows
     runs-on: windows-latest
@@ -140,6 +142,13 @@ jobs:
           name: td-installer-windows-latest-owner
           path: td-native/desktop/release-stage/owner/
           if-no-files-found: error
+      - name: Exercise all four Windows installed payloads
+        working-directory: td-native
+        run: |
+          npm install --no-save playwright
+          npx playwright install chromium
+          mkdir -p test-results
+          TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" node test-e2e-live.cjs
   mac_universal:
     name: mac_universal
     runs-on: macos-26
@@ -681,3 +690,35 @@ jobs:
           name: td-notarized-mac-owner
           path: td-native/desktop/signed-owner/
           if-no-files-found: error
+      - name: Install notarized universal candidates and validate together
+        working-directory: td-native
+        run: |
+          mkdir -p "$RUNNER_TEMP/td-installed" test-results
+          for component in server client simulator owner; do
+            dmg=$(find "desktop/signed-$component" -name '*.dmg')
+            xcrun stapler validate "$dmg"
+            mount=$(mktemp -d)
+            hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+            app=$(find "$mount" -maxdepth 1 -name '*.app' -type d)
+            target="/Applications/$(basename "$app")"
+            ditto "$app" "$target"
+            hdiutil detach "$mount"
+            codesign --verify --deep --strict "$target"
+            bash desktop/scripts/test-mac-runtime.sh "$target" "$component"
+            open -n "$target"
+            executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$target/Contents/Info.plist")
+            sleep 4
+            pgrep -f "$target/Contents/MacOS/$executable"
+            pkill -f "$target/Contents/MacOS/$executable"
+            ditto "$target/Contents/Resources/payload" "$RUNNER_TEMP/td-installed/$component"
+          done
+          keychain="$RUNNER_TEMP/td-acceptance.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
+          npm install --no-save playwright
+          npx playwright install chromium
+          TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" TD_NATIVE_MAC_CI=1 node test-e2e-live.cjs

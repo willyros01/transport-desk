@@ -1,5 +1,18 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),assert=require('node:assert/strict'),{execFileSync,spawn}=require('node:child_process'),{chromium}=require('playwright');
-const tmp=fs.mkdtempSync(path.join(fs.realpathSync.native(process.env.RUNNER_TEMP||os.tmpdir()),'td-e2e-')),home=path.join(tmp,'home');fs.mkdirSync(home);
+const tmp=fs.mkdtempSync(path.join(fs.realpathSync.native(process.env.RUNNER_TEMP||os.tmpdir()),'td-e2e-'));
+const macCi = process.platform === 'darwin' && process.env.GITHUB_ACTIONS === 'true' &&
+  process.env.TD_NATIVE_MAC_CI === '1' && Boolean(process.env.TD_INSTALLED_ROOT);
+const home = macCi ? os.homedir() : path.join(tmp, 'home');
+if (macCi) {
+  for (const dir of ['Library/Application Support/TransportDesk-CS','.transportdesk-client','.transportdesk-owner']) {
+    assert(!fs.existsSync(path.join(home, dir)), 'Native CI requires a fresh account: ' + dir);
+  }
+  // Hosted Mac Keychain access needs the real login home. Certificate approval
+  // is handled by the runner; the browser test explicitly trusts the lab TLS.
+  const clientRoot = path.join(home, '.transportdesk-client');
+  fs.mkdirSync(clientRoot, {mode: 0o700});
+  fs.writeFileSync(path.join(clientRoot, 'runtime.json'), JSON.stringify({macTrusted:true}), {mode: 0o600});
+} else fs.mkdirSync(home);
 const installed=process.env.TD_INSTALLED_ROOT?path.resolve(process.env.TD_INSTALLED_ROOT):null;
 const nativeNode=p=>installed?path.join(p,'runtime',process.arch,process.platform==='win32'?'node.exe':'node'):process.execPath;
 const python=installed?path.join(installed,'simulator','runtime',process.arch,'python',process.platform==='win32'?'python.exe':'bin/python3'):path.resolve('TD-Simulator/.venv/bin/python'),env={...process.env,HOME:home,USERPROFILE:home,TD_PYTHON:python};
@@ -27,7 +40,7 @@ try{
  const ca=service(client,'defaults').serverCaCert;assert(ca,'server CA discovery');
  service(client,'configure',{bind:'127.0.0.1',publicOrigin:origin,serverUrl:server,serverCaCert:ca});assert(service(client,'start').running);
  console.log('04 Actual browser activation, invalid key, confirmation, bootstrap and login');
- browser=await chromium.launch({headless:true,args:['--no-sandbox']});const page=await browser.newPage({ignoreHTTPSErrors:true});page.on('pageerror',e=>errors.push(e.message));
+ browser=await chromium.launch({headless:true,executablePath:process.env.TD_CHROMIUM||undefined,args:['--no-sandbox']});const page=await browser.newPage({ignoreHTTPSErrors:true});page.on('pageerror',e=>errors.push(e.message));
  await page.goto(origin);const activation=page.locator('#activation-form textarea');await activation.fill(keys.license+'x');await page.locator('#activation-form button').click();await page.waitForTimeout(500);assert(await activation.isVisible(),'invalid key must not advance');
  await activation.fill(keys.license);await page.locator('#activation-form button').click();await page.locator('#bootstrap').waitFor({state:'visible'});await page.waitForFunction(()=>document.querySelector('#message').textContent.includes('activated successfully'));
  for(const [k,v] of Object.entries({setupKey:keys.admin,id:'admin',name:'Test Admin',email:'admin@example.test',password,confirmPassword:password}))await page.locator('#bootstrap-form [name='+k+']').fill(v);
@@ -92,7 +105,17 @@ try{
  const updated=(await requestApi('/api/dev')).body.requests.find(r=>r.id===record.body.id);assert.equal(updated.approvals.length,1);
  assert.equal(await incoming(approval,'approver@example.test','replay'),202);
  assert.equal((await requestApi('/api/dev')).body.requests.find(r=>r.id===record.body.id).approvals.length,1);
- await sleep(16000);await ok('/api/run-worker',{});const imported=(await ok('/api/dev')).attempts.find(a=>a.requestId===record.body.id);assert(imported,'approved transport imported');assert([0,4,8].includes(imported.code));
+ await sleep(Math.max(0, Date.parse(payload.runAt) - Date.now()) + 500);
+ await ok('/api/run-worker',{});
+ let imported;
+ for (let i=0;i<80;i++) {
+   const state = await ok('/api/dev');
+   imported = state.attempts.find(attempt => attempt.requestId === record.body.id);
+   if (imported) break;
+   await sleep(500);
+ }
+ assert(imported,'approved transport imported');
+ assert([0,4,8].includes(imported.code));
  const reports=await ok('/api/reports');assert(reports.total>0);
  for(const format of ['csv','xlsx']){const res=await page.request.get(origin+'/api/reports?format='+format);assert(res.ok());const bytes=await res.body();assert(bytes.length>30);if(format==='xlsx')assert.equal(bytes.subarray(0,2).toString(),'PK');else assert(bytes.toString().includes(payload.transportId))}
  console.log('PASS email approval, replay protection and downloadable reports');
@@ -101,6 +124,9 @@ try{
  assert(!service(client,'stop').running);assert(!service(worker,'stop').running);assert(service(worker,'start').running);assert(service(client,'start').running);
  await page.reload();const persisted=await api('/api/session');assert(persisted.body.licensing.activated);assert.equal(persisted.body.bootstrapRequired,false);if(!persisted.body.user){await page.locator('#demo-sign-in [name=user]').fill('admin');await page.locator('#demo-sign-in [name=password]').fill(password);await page.locator('#demo-sign-in button').click();for(let i=0;i<40;i++){if((await api('/api/session')).body.user)break;await sleep(250)}assert((await api('/api/session')).body.user,'administrator can sign in after restart')}for(let i=0;i<60;i++){if((await ok('/api/setup')).operational)break;await sleep(500)}assert((await ok('/api/setup')).operational,'startup revalidation must restore operations');assert.deepEqual(errors,[]);
  console.log('11 Recover the local administrator and retain activation and transport records');
+ const dataRoot = path.join(home,process.platform === 'darwin' ? 'Library/Application Support/TransportDesk-CS/data' : '.transportdesk-cs/data');
+ const savedFiles = ['activation.json','access.json','commissioning.json',path.join('requests',record.body.id+'.json')];
+ const originalFiles = savedFiles.map(file => fs.readFileSync(path.join(dataRoot,file)));
  const newPassword = 'Sunset!Gate-24-Lab';
  const recovery = {userId:'admin', setupKey:keys.admin, password:newPassword, confirmPassword:newPassword};
  assert(!service(client,'stop').running);
@@ -123,9 +149,7 @@ try{
  const recovered = await api('/api/session');
  assert(recovered.body.licensing.activated);
  assert.equal(recovered.body.user.id,'admin');
- for(let i=0;i<60;i++){if((await ok('/api/setup')).operational)break;await sleep(500)}
- assert((await ok('/api/setup')).operational);
- assert((await ok('/api/dev')).attempts.some(attempt => attempt.requestId === record.body.id));
+ for(const [index,file] of savedFiles.entries()) assert.deepEqual(fs.readFileSync(path.join(dataRoot,file)),originalFiles[index],file+' survives recovery');
  console.log('PASS live five-component onboarding, startup gate, RFC discovery and restart');
 }catch(e){if(browser){for(const context of browser.contexts())for(const page of context.pages()){console.error('UI message:',await page.locator('#message').textContent().catch(()=>''));await page.screenshot({path:path.join('test-results','failure.png'),fullPage:true}).catch(()=>{});}}throw e}finally{if(browser)await browser.close();for(const p of [client,worker])try{service(p,'stop')}catch{}if(smtp)smtp.close();await Promise.allSettled([...pending]);if(sim)sim.kill();fs.rmSync(tmp,{recursive:true,force:true})}
 })().catch(e=>{console.error(e);process.exitCode=1});

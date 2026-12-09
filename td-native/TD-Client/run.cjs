@@ -68,7 +68,7 @@ process.on('SIGINT', () => stop());
 process.on('SIGTERM', () => stop());
 console.log('Open ' + configuration.publicOrigin + ' on this computer or a device on the same trusted network.');
 
-if (process.platform === 'darwin' && component !== 'server') {
+if (process.platform === 'darwin' && component !== 'server' && process.env.TD_DESKTOP_LAUNCH !== '1') {
   const https = require('node:https');
   const ca = fs.readFileSync(configuration.caCert);
   let attempts = 0;

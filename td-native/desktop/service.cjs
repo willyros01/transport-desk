@@ -4,7 +4,7 @@ const application=path.join(__dirname,'application');
 const component=fs.readFileSync(path.join(__dirname,'COMPONENT'),'utf8').trim();
 const root=component==='client'?path.join(os.homedir(),'.transportdesk-client'):path.join(os.homedir(),process.platform==='darwin'?'Library/Application Support/TransportDesk-CS':'.transportdesk-cs');
 const file=path.join(root,'runtime.json');
-const env={...process.env,TD_RUNTIME_DIR:root};
+const env={...process.env,TD_RUNTIME_DIR:root,TD_DESKTOP_LAUNCH:'1'};
 const bundledPython=path.join(path.dirname(process.execPath),'python',process.platform==='win32'?'python.exe':'bin/python3');
 if(component==='server'&&fs.existsSync(bundledPython))env.TD_PYTHON=bundledPython;
 function config(){try{return JSON.parse(fs.readFileSync(file))}catch(e){if(e.code==='ENOENT')return null;throw e}}

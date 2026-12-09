@@ -44,7 +44,7 @@ jobs:
           mkdir -p test-results
           failed=0
           tests='test-e2e-live'
-          if [ "${{ inputs.full_regression }}" = true ] || [ "$GITHUB_REF_NAME" = td-next-release ]; then tests='test-install test-tls test-onboarding-handler test-onboarding test-owner-desktop test-simulator-control test-desktop-service test-e2e-live'; fi
+          if [ "${{ inputs.full_regression }}" = true ] || [ "$GITHUB_REF_NAME" = td-next-release ]; then tests='test-install test-tls test-onboarding-handler test-onboarding test-owner-desktop test-simulator-control test-desktop-service test-desktop-ui test-e2e-live'; fi
           for t in $tests; do
             if node "$t.cjs" > "test-results/$t.log" 2>&1; then echo "PASS $t"; else echo "FAIL $t"; failed=1; fi
             cat "test-results/$t.log"

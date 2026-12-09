@@ -1,4 +1,4 @@
-# Transport Desk 0.5.3 desktop guide
+# Transport Desk 0.5.4 desktop guide
 
 ## 1. Choose the components
 
@@ -40,3 +40,9 @@ On Mac, use the universal disk image for each component. On Windows, use its ins
 **Linux.** The worker encrypts saved credentials. By default its 32-byte key is in the service account’s private `vault-key` file inside the server store, with owner-only permissions. Keep that key with the encrypted store during backup and restore. A deployment supplying `TD_VAULT_KEY` must supply the same base64-encoded 32-byte key after restart.
 
 **Windows.** The credential key is protected by Windows DPAPI for the current user. Start the worker under the same Windows account after an upgrade. Version 0.5.3 also fixes the installer’s Finish page overwriting the component’s desktop shortcut.
+
+## Reset a local administrator password
+
+1. On the server computer, open TD Server and stop the service.
+2. Open **Reset a local administrator password**. Enter the existing local administrator ID, the matching Administrator Setup Key and your new password twice. Select **Reset password**.
+3. Start the server and sign in from **Open Transport Desk** in TD Client. The original license, account and transport history continue to apply. For an already commissioned installation, follow the setup validation prompts after changing credentials.
