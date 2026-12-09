@@ -26,4 +26,4 @@ Use a left panel for the seven named steps and their status, with the current st
 
 Use compact square action tiles with a clear icon and short visible label, drawing on Cuberoot Restricted Downloads. Keep Save and Test together with their feedback. Keep Back and Next in the wizard footer. Test keyboard focus, icon contrast and readable labels at A++.
 
-On Connect to SAP, offer a **Local simulator** choice that fills the non-secret DEV connection values (SID DEV, host 127.0.0.1, system 00, client 100, port 3300, RFC user TDLAB). Keep real SAP connection fields available for manual entry. Require the simulator password and verify that browser autofill does not substitute the TD administrator username or password into the RFC form. Verify the choice and subsequent connection test in the installed Mac flow.
+On Connect to SAP, leave connection fields blank on first setup, including for a local simulator. Keep saved values available on later visits. Explain that discovery runs after the user enters and tests the DEV connection. Verify that browser autofill does not substitute the TD administrator username or password into the RFC form.
