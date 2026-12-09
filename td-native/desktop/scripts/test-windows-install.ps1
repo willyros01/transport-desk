@@ -1,6 +1,9 @@
 param([Parameter(Mandatory=$true)][ValidateSet('server','client','simulator','owner')][string]$Component)
 $ErrorActionPreference='Stop'
 $name='TD-'+$Component.Substring(0,1).ToUpper()+$Component.Substring(1)
+$nsi=@(Get-ChildItem 'src-tauri/target/release/nsis' -Recurse -Filter 'installer.nsi')
+if($nsi.Count -lt 1 -or !(Select-String -LiteralPath $nsi[0].FullName -Pattern 'NSIS_HOOK_PREFINISHPAGE' -SimpleMatch -Quiet)){throw "Installer for $name lacks the hook that stops the Finish page rewriting the desktop shortcut"}
+Write-Host "PASS: $name installer has no second (Finish page) desktop shortcut write"
 $installer=@(Get-ChildItem "release-stage/$Component" -Filter '*.exe')
 if($installer.Count -ne 1){throw "Expected one installer for $name"}
 $p=Start-Process -FilePath $installer[0].FullName -ArgumentList '/S' -Wait -PassThru
