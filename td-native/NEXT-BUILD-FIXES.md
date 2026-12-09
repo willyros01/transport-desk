@@ -17,3 +17,9 @@
 Show rendered Mac screens for activation, administrator sign-in and recovery, network configuration, and the setup wizard. Review the screens together as one product. Use an aligned grid, consistent large type, clear labels, predictable primary actions, and readable local feedback. Keep every required setting, including the public CA certificate file, available in the flow. Check screen order, keyboard focus, and clipping at A, A+, and A++ on a small Mac window. Use the reviewed design as the reference for the installed-app acceptance run.
 
 For setup screens, use a consistent top-to-bottom order: screen title and current state, related information and editable settings, one primary action below the form, then its result immediately below the action. Keep secondary actions visually subordinate in a consistent location. For TD Server, group listening address, server HTTPS address, browser HTTPS address, and the public CA certificate file together. In edit mode, put Save configuration below those fields. After saving, make Start service the primary action in the same location. Verify that keyboard order follows the visual order.
+
+### Two-panel configuration wizard
+
+Mac setup screenshot, Step 1 of 7: a wide strip of numbered buttons takes the top of the screen while the connection fields begin below the fold. Back and Next appear before the work for the current step.
+
+Use a left panel for the seven named steps and their status, with the current step clearly marked. Use a wider right panel for the current step's instructions, fields and actions. For Connect to SAP, group the RFC connection fields together, then place Save and Test with their results. Put Back and Next at the foot of the active form, with Next gated by the required checks. At narrow widths or A++, stack the panels with a compact current-step summary. Verify keyboard order, readability and no horizontal clipping in the installed Mac flow.
