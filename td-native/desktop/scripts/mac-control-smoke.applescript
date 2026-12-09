@@ -1,14 +1,16 @@
-on pressButton(buttonName, componentName)
+on pressButton(buttonName, componentName, guiPid)
     set appIdentifier to "com.cuberoot.transportdesk." & componentName
     tell application "System Events"
-        set targetProcess to first application process whose bundle identifier is appIdentifier
+        set targetProcess to first application process whose unix id is guiPid
+        if bundle identifier of targetProcess is not appIdentifier then error "Wrong application for " & componentName
+        log "Target: " & name of targetProcess & ", PID " & guiPid
         set frontmost of targetProcess to true
         if componentName is "client" then
             delay 1
             key code 125 using {command down}
         end if
         repeat 30 times
-            set windowsAvailable to windows of (first application process whose bundle identifier is appIdentifier)
+            set windowsAvailable to windows of targetProcess
             if (count of windowsAvailable) > 0 then
                 set uiElements to entire contents of item 1 of windowsAvailable
                 repeat with uiElement in uiElements
@@ -33,7 +35,5 @@ on pressButton(buttonName, componentName)
 end pressButton
 
 on run argv
-    set componentName to "server"
-    if (count of argv) > 1 then set componentName to item 2 of argv
-    my pressButton(item 1 of argv, componentName)
+    my pressButton(item 1 of argv, item 2 of argv, (item 3 of argv) as integer)
 end run
