@@ -68,6 +68,10 @@ try{
  await page.locator('#sap-connection-status').getByText('Connection saved.',{exact:false}).waitFor();
  await connection.getByRole('button',{name:'Test genuine SAP RFC connection'}).click();
  await page.locator('#sap-connection-status').getByText('Connection verified · DEV / 100').waitFor();
+ if(process.env.GITHUB_REF_NAME==='td-e2e-validation-055'){
+   await page.evaluate(()=>{document.documentElement.dataset.text='normal';document.documentElement.dataset.theme='light';});
+   await connection.screenshot({path:path.join('test-results','guide-rfc.png')});
+ }
  const discovery=await api('/api/setup/discover',{});assert.equal(discovery.status,200,JSON.stringify(discovery.body));assert(discovery.body.candidates.length>0,'RFC route candidates');
  
  console.log('07 Complete wizard, configure independent approver and verify actual email');
@@ -95,6 +99,10 @@ try{
  }
  await routeConfirm.click();
  await routeFeedback.getByText('Route clients confirmed.',{exact:false}).waitFor();
+ if(process.env.GITHUB_REF_NAME==='td-e2e-validation-055'){
+   await page.evaluate(()=>{document.documentElement.dataset.text='normal';document.documentElement.dataset.theme='light';});
+   await page.locator('[data-wizard-step="1"]').screenshot({path:path.join('test-results','guide-discovery.png')});
+ }
  assert.equal(await page.locator('#message').isVisible(),false);
  const catalogResponse=await ok('/api/admin');
  const layout={routes:catalogResponse.routes};
@@ -152,6 +160,11 @@ try{
  const requestApi=async(route,data)=>requester.evaluate(async({route,data})=>{const r=await fetch(route,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});return {status:r.status,body:await r.json()}},{route,data});
  let state;for(let i=0;i<30;i++){state=await requestApi('/api/dev');if(state.status===200)break;await sleep(500)}
  assert.equal(state.status,200,JSON.stringify(state.body));
+ if(process.env.GITHUB_REF_NAME==='td-e2e-validation-055'){
+   await requester.evaluate(()=>{document.documentElement.dataset.text='normal';document.documentElement.dataset.theme='light';});
+   await requester.locator('#work-view').waitFor({state:'visible'});
+   await requester.locator('#work-view').screenshot({path:path.join('test-results','guide-operations.png')});
+ }
  const route=layout.routes.find(r=>r.from.startsWith('DEV/'));const eligible=state.body.eligibleByRoute[route.id];assert(eligible.length,'owner has eligible transports');
  const payload={routeId:route.id,transportId:eligible[0],reason:'E2E release request',runAt:new Date(Date.now()+15000).toISOString()};
  const record=await requestApi('/api/requests',payload);assert.equal(record.status,201,JSON.stringify(record.body));assert.notEqual((await requestApi('/api/requests',payload)).status,201);

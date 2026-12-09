@@ -53,6 +53,7 @@ function control(action, input = {}) {
     await page.locator('#serviceForm [name=serverUrl]').fill('https://127.0.0.1:19766');
     await page.getByRole('button', {name: 'Confirm configuration'}).click();
     await page.locator('#serviceForm .action-feedback').getByText('Configuration saved.', {exact: false}).waitFor();
+    if(process.env.GITHUB_REF_NAME==='td-e2e-validation-055')await page.screenshot({path:'test-results/guide-server.png',fullPage:true});
     const feedback = page.locator('.service-controls + .action-feedback');
     await page.getByRole('button', {name: 'Start background service'}).click();
     await feedback.getByText('Service started.', {exact: true}).waitFor();
@@ -89,6 +90,7 @@ function control(action, input = {}) {
     await simulator.locator('#simStop + .action-feedback').getByText('Landscape stopped.',{exact:true}).waitFor();
     await simulator.locator('#simStart').waitFor();
     assert.equal(await simulator.getByText('Working…',{exact:true}).count(),0);
+    if(process.env.GITHUB_REF_NAME==='td-e2e-validation-055')await simulator.screenshot({path:'test-results/guide-simulator.png',fullPage:true});
     console.log('PASS adjacent service and simulator feedback, actual service restart, and all three dropdown text sizes');
   } finally {
     await browser?.close();
