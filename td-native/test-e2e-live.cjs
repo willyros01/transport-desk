@@ -100,8 +100,14 @@ try{
  await routeConfirm.click();
  await routeFeedback.getByText('Route clients confirmed.',{exact:false}).waitFor();
  if(process.env.GITHUB_REF_NAME==='td-e2e-validation-055'){
+   await page.setViewportSize({width:1175,height:1500});
    await page.evaluate(()=>{document.documentElement.dataset.text='normal';document.documentElement.dataset.theme='light';});
-   await page.locator('[data-wizard-step="1"]').screenshot({path:path.join('test-results','guide-discovery.png')});
+   await routeFeedback.scrollIntoViewIfNeeded();
+   const buttonBox=await routeConfirm.boundingBox(), feedbackBox=await routeFeedback.boundingBox();
+   assert(await routeFeedback.evaluate(node=>node.contains(document.elementFromPoint(node.getBoundingClientRect().left+12,node.getBoundingClientRect().top+12))),'route confirmation is in view');
+   const scroll=await page.evaluate(()=>window.scrollY);
+   await page.screenshot({path:path.join('test-results','guide-discovery.png'),clip:{x:buttonBox.x-8,y:buttonBox.y+scroll-70,width:Math.max(buttonBox.width,feedbackBox.width)+16,height:feedbackBox.y+feedbackBox.height-buttonBox.y+82}});
+   await page.setViewportSize({width:1175,height:806});
  }
  assert.equal(await page.locator('#message').isVisible(),false);
  const catalogResponse=await ok('/api/admin');
