@@ -16,8 +16,15 @@ function vaultKey() {
   if (process.platform === 'darwin' && process.env.TD_VAULT_BACKEND !== 'file') {
     const account = createHash('sha256').update(storeRoot).digest('hex');
     const service = 'com.cuberoot.transportdesk';
+    // The Keychain can stop and wait for a person (for example when it is
+    // locked). Never let that freeze the server: give up after 25 seconds,
+    // before the client's 30-second limit, and show a clear message. Nothing
+    // is saved unless the key was really read or stored.
+    const keychainWait = 25000;
+    const keychainBusy = 'The Mac Keychain did not answer within 25 seconds. Open Keychain Access, make sure the login keychain is unlocked, then try again. Nothing was saved.';
     const result = require('node:child_process').spawnSync('/usr/bin/security',
-      ['find-generic-password', '-s', service, '-a', account, '-w'], {encoding: 'utf8'});
+      ['find-generic-password', '-s', service, '-a', account, '-w'], {encoding: 'utf8', timeout: keychainWait, killSignal: 'SIGKILL'});
+    if (result.error?.code === 'ETIMEDOUT' || result.signal) throw new Error(keychainBusy);
     if (result.status === 0) {
       const key = Buffer.from(result.stdout.trim(), 'base64');
       if (key.length !== 32) throw new Error('The Transport Desk Keychain key is invalid.');
@@ -27,8 +34,11 @@ function vaultKey() {
     const key = randomBytes(32);
     try {
       execFileSync('/usr/bin/security', ['add-generic-password', '-s', service, '-a', account, '-w', key.toString('base64')],
-        {stdio: ['ignore', 'ignore', 'pipe']});
-    } catch { throw new Error('Allow Transport Desk to save its encryption key in the Mac login Keychain.'); }
+        {stdio: ['ignore', 'ignore', 'pipe'], timeout: keychainWait, killSignal: 'SIGKILL'});
+    } catch (failure) {
+      if (failure.code === 'ETIMEDOUT' || failure.signal) throw new Error(keychainBusy);
+      throw new Error('Allow Transport Desk to save its encryption key in the Mac login Keychain.');
+    }
     return key;
   }
   const keyFile = path.join(storeRoot, 'vault-key');
