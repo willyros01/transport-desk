@@ -8,11 +8,11 @@ const {simpleParser} = require('mailparser');
 const {read, write, storeRoot} = require('./model.cjs');
 
 const maxReplyBytes = 1024 * 1024;
-// Two reply forms: the prefilled Approve/Deny email (verb in the subject), and a plain reply to the
-// approval email itself (reference in the subject, APPROVE or DENY as the first words of the reply).
+// Two reply forms: the prefilled Approve/Reject email (verb in the subject), and a plain reply to the
+// approval email itself (reference in the subject, APPROVE or REJECT (DENY also counts) as the first words of the reply).
 // Mail apps add reply prefixes in many languages (Re:, RE:, AW:, SV:, Antw:, R:) and sometimes repeat them.
 const replyPrefix = String.raw`^(?:(?:re|aw|sv|antw|vs|r|odp|tr|wg)\s*(?:\[\d+\])?\s*:\s*)*`;
-const signedSubject = new RegExp(replyPrefix + String.raw`TD-REPLY (APPROVE|DENY|VERIFY) ([a-f0-9]{64})\.([a-f0-9]{64})\s*$`, 'i');
+const signedSubject = new RegExp(replyPrefix + String.raw`TD-REPLY (APPROVE|REJECT|DENY|VERIFY) ([a-f0-9]{64})\.([a-f0-9]{64})\s*$`, 'i');
 const referenceSubject = /\[Ref TD-REPLY-([a-f0-9]{32})\]\s*$/i;
 const replySubject = {test: subject => signedSubject.test(String(subject || '').trim()) || referenceSubject.test(String(subject || '').trim())};
 
@@ -30,14 +30,14 @@ function replyReason(text) {
   const end = lines.findIndex(line => endOfReply.test(line));
   return lines.slice(0, end === -1 ? undefined : end).join('\n').trim();
 }
-/** A plain reply: the first words decide (APPROVE or DENY); the reason is the rest of that paragraph. */
+/** A plain reply: the first words decide (APPROVE, or REJECT/DENY); the reason is the rest of that paragraph. */
 function plainDecision(text) {
   const lines = ownWords(text);
   const first = lines.findIndex(line => line.trim());
   if (first < 0) return null;
   const match = lines[first].trim().replace(/^[*_"'\s]+/, '').match(/^(approved?|deny|denied|reject(?:ed)?)\b[\s*_:.,;!\-–—]*(.*)$/i);
   if (!match) return null;
-  const verb = /^appr/i.test(match[1]) ? 'APPROVE' : 'DENY';
+  const verb = /^appr/i.test(match[1]) ? 'APPROVE' : 'REJECT';
   const reason = [match[2]];
   let index = first + 1;
   if (!match[2].trim()) while (index < lines.length && !lines[index].trim()) index++;

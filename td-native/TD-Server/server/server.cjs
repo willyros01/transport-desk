@@ -98,6 +98,7 @@ async function start() {
   commission = createCommission({mail, auth, publicOrigin, serverOrigin, certificate: () => tls.cert, legacyCertificate: startCertificate, backend: rfc,
     beforeStartupAttempt: () => refreshBackend(true)});
   const setupSteps = require('./setup-steps.cjs').createSetupSteps({commission, refreshBackend: force => refreshBackend(force), mail});
+  const people = require('./people.cjs').createPeople({commission, mail, publicOrigin});
   let importTail = Promise.resolve();
   const interval = Number(process.env.TD_SCHEDULER_MS || 10_000);
   if (!Number.isInteger(interval) || interval < 1000) throw new Error('Use a scheduler interval of at least 1000 milliseconds.');
@@ -150,16 +151,16 @@ async function start() {
     return state.requests.filter(record => !processed.has(record.id) && approved(record) && Date.parse(record.runAt) <= now &&
       (!operations.has(record.id) || ['Prepared', 'EvidenceReceived'].includes(operations.get(record.id).status)));
   }
-  // Group by target and put each group in the target's import-queue order.
+  // When a request was approved (its last approval, an override, or its creation when no approval is needed).
+  const approvedAt = record => record.override?.at || record.approvals.at(-1)?.at || record.createdAt;
+  const byApproval = (a, b) => approvedAt(a).localeCompare(approvedAt(b)) || a.createdAt.localeCompare(b.createdAt);
+  // Group by target, each group in the order the transports were approved. TD does not re-sort them by queue:
+  // they go to SAP together and SAP's transport system (STMS/tp) decides the import order.
   function importGroups(records) {
-    const queues = model.snapshot().queues || {}, groups = new Map();
-    for (const record of records) {
+    const groups = new Map();
+    for (const record of [...records].sort(byApproval)) {
       if (!groups.has(record.route.to)) groups.set(record.route.to, []);
       groups.get(record.route.to).push(record);
-    }
-    for (const [target, list] of groups) {
-      const queue = queues[target] || [], position = id => { const at = queue.indexOf(id); return at < 0 ? Infinity : at; };
-      list.sort((a, b) => position(a.transportId) - position(b.transportId) || a.createdAt.localeCompare(b.createdAt));
     }
     return groups;
   }
@@ -169,7 +170,7 @@ async function start() {
     if (!record.override && JSON.stringify(currentRoute.approvers) !== JSON.stringify(record.route.approvers)) throw model.error(409, record.transportId + ': approval requirements changed after submission. Review this request before import.');
   }
 
-  // Import several approved transports for ONE target in one CTS call, in queue order. Each operation is
+  // Import several approved transports for ONE target in one CTS call, in approval order. Each operation is
   // recorded Prepared → Dispatching before the call; anything uncertain becomes Unknown and is never sent again.
   async function importBatch(target, records, trigger, actor) {
     const results = [], toSend = [];
@@ -227,43 +228,55 @@ async function start() {
     return work;
   }
 
-  async function runWorker(actor, {target: onlyTarget, expected} = {}) {
+  // The automatic import run (every interval): every approved, due transport, one call per target.
+  async function runWorker() {
     if (!commission.operational()) return {code: 0, output: 'Operations are locked: ' + commission.lockReason().reason, results: []};
     if (scheduler.running) return {code: 0, output: 'An import run is already in progress.', results: []};
     scheduler.running = true;
-    const output = [], all = [];
-    let code = 0;
     try {
       return await serialized(async () => {
         await refreshBackend();
         commission.assertOperational();
-        const groups = importGroups(dueRequests());
-        if (onlyTarget) {
-          const list = groups.get(onlyTarget) || [];
-          // The administrator confirmed a specific list; refuse if what is due has changed since.
-          const ids = list.map(record => record.id), transports = list.map(record => record.transportId);
-          if (JSON.stringify([...ids].sort()) !== JSON.stringify([...expected.requestIds].sort()) ||
-              JSON.stringify([...transports].sort()) !== JSON.stringify([...expected.transportIds].sort()))
-            throw model.error(409, 'What is due for ' + onlyTarget + ' changed since you confirmed it. Review the list and confirm again.');
-          for (const key of [...groups.keys()]) if (key !== onlyTarget) groups.delete(key);
-        }
-        for (const [target, list] of groups) {
-          const results = await importBatch(target, list, actor ? 'Import now by administrator' : 'Scheduled', actor);
-          for (const result of results) {
-            all.push(result);
-            if (result.error) { if (!result.retry) code = 1; output.push(result.error); }
-            else { output.push(result.transportId + ' · ' + plain.resultText({...result, to: target})); if (result.code >= 8) code = 1; }
-          }
-        }
-        scheduler.lastError = code ? output.join('\n') : null;
-        mail.tick();
-        return {code, output: output.join('\n') || 'No approved transports are due.', results: all};
+        const outcome = await importGroupsNow(importGroups(dueRequests()), 'Scheduled');
+        scheduler.lastError = outcome.code ? outcome.output : null;
+        return outcome;
       });
     } finally {
       scheduler.lastRun = new Date().toISOString();
       scheduler.nextRun = new Date(Date.now() + interval).toISOString();
       scheduler.running = false;
     }
+  }
+  async function importGroupsNow(groups, trigger, actor) {
+    const output = [], all = [];
+    let code = 0;
+    for (const [target, list] of groups) {
+      for (const result of await importBatch(target, list, trigger, actor)) {
+        all.push(result);
+        if (result.error) { if (!result.retry) code = 1; output.push(result.error); }
+        else { output.push(result.transportId + ' · ' + plain.resultText({...result, to: target})); if (result.code >= 8) code = 1; }
+      }
+    }
+    mail.tick();
+    return {code, output: output.join('\n') || 'No approved transports are due.', results: all};
+  }
+  const mayImport = (user, record) => user.admin || access.permitted(user, record.route.id, 'import');
+  // Import All / Import Selected (movers and administrators): the chosen approved transports of one target go to SAP
+  // together in ONE call, in the order they were approved. Anything no longer approved and due is refused by name.
+  async function importChosen(user, input) {
+    const target = input.target, ids = Array.isArray(input.requestIds) ? input.requestIds : [];
+    if (typeof target !== 'string' || !/^[A-Z][A-Z0-9]{2}\/\d{3}$/.test(target) || !ids.length || ids.length > 50 || new Set(ids).size !== ids.length) throw model.error(400, 'Choose the transports to import.');
+    return serialized(async () => {
+      await refreshBackend();
+      commission.assertOperational();
+      // The automatic import may have taken some of them meanwhile: those are reported as they finished.
+      const due = new Map(dueRequests().map(record => [record.id, record])), finished = new Map(model.snapshot().attempts.map(item => [item.requestId, item]));
+      const records = ids.filter(id => !finished.has(id)).map(id => due.get(id) || (() => { throw model.error(409, 'One of the chosen transports is no longer approved and waiting. Look at the list again.'); })());
+      if (records.some(record => record.route.to !== target || !mayImport(user, record))) throw model.error(403, 'You may not import these transports into ' + target + '.');
+      const outcome = records.length ? await importGroupsNow(importGroups(records), records.length > 1 ? 'Import All by ' + user.name : 'Import by ' + user.name, user) : {code: 0, output: '', results: []};
+      outcome.results.push(...ids.filter(id => finished.has(id)).map(id => finished.get(id)));
+      return outcome;
+    });
   }
 
   // What the next import run will do, in plain words, grouped by target in queue order.
@@ -274,14 +287,10 @@ async function start() {
       (user.admin || access.canSee(user, record)));
     const groups = importGroups(pending.filter(record => Date.parse(record.runAt) <= Date.parse(next)));
     const later = pending.filter(record => Date.parse(record.runAt) > Date.parse(next)).sort((a, b) => a.runAt.localeCompare(b.runAt));
-    const dueNow = importGroups(dueRequests());
     return {
-      nextRunAt: next, nextRunText: plain.when(next), intervalSeconds: interval / 1000, running: scheduler.running,
+      nextRunAt: next, nextRunText: plain.when(next), nextRunClock: plain.clock(next), intervalSeconds: interval / 1000, running: scheduler.running,
       nextRun: [...groups].map(([target, list]) => ({target, transports: list.map(record => ({requestId: record.id, transportId: record.transportId, route: plain.routeLabel(record.route)}))})),
       later: later.map(record => ({requestId: record.id, transportId: record.transportId, target: record.route.to, route: plain.routeLabel(record.route), runAt: record.runAt, runAtText: plain.when(record.runAt)})),
-      // What "Import now" would send for each target right now; an administrator confirms exactly this list.
-      importNow: user.admin ? [...dueNow].map(([target, list]) => ({target, requestIds: list.map(record => record.id), transportIds: list.map(record => record.transportId),
-        confirmText: 'Import ' + list.map(record => record.transportId).join(', ') + ' into ' + target + ' now, in this order?'})) : [],
       text: groups.size ? 'Next import run at ' + plain.when(next) + ': ' + [...groups].map(([target, list]) => list.map(record => record.transportId).join(', ') + ' into ' + target).join('; ') + '.' :
         later.length ? 'Nothing is due at the next run (' + plain.when(next) + '). Next scheduled: ' + later[0].transportId + ' into ' + later[0].target + ' at ' + plain.when(later[0].runAt) + '.' :
         'Nothing approved is waiting to be imported. TD checks every ' + interval / 1000 + ' seconds.'
@@ -348,22 +357,36 @@ async function start() {
     const attempts = new Map(state.attempts.map(item => [item.requestId, item])), operations = new Map((state.operations || []).map(item => [item.requestId, item]));
     const nextRunAt = scheduler.nextRun || new Date(Date.now() + interval).toISOString();
     return records.map(record => ({...record, routeLabel: plain.routeLabel(record.route), ...plain.requestStatus(record, {attempt: attempts.get(record.id), operation: operations.get(record.id),
-      approverNames: users.filter(user => access.canReview(user, record)).map(user => user.name), nextRunAt})}));
+      approverNames: users.filter(user => access.mayApprove(user, record)).map(user => user.name), nextRunAt})}));
   }
-  function summary(described, plan) {
-    const today = new Date().toISOString().slice(0, 10);
-    const count = status => described.filter(record => (Array.isArray(status) ? status : [status]).includes(record.status)).length;
-    const waiting = count('waiting'), approvedCount = count(['due', 'scheduled']), importing = count('importing');
-    const importedToday = described.filter(record => ['imported', 'warnings'].includes(record.status) && String(record.statusAt).slice(0, 10) === today).length;
-    const problems = count(['failed', 'uncertain']);
-    const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
-    return {waitingForApproval: waiting, approvedWaiting: approvedCount, importing, importedToday, needsAttention: problems,
-      tiles: [
-        {key: 'waiting', label: 'Waiting for approval', value: waiting, text: waiting ? plural(waiting, 'request waits', 'requests wait') + ' for an approver.' : 'Nothing is waiting for approval.'},
-        {key: 'approved', label: 'Approved, not yet imported', value: approvedCount + importing, text: importing ? 'Importing now.' : approvedCount ? plan.text : 'Nothing approved is waiting.'},
-        {key: 'imported', label: 'Imported today', value: importedToday, text: importedToday ? plural(importedToday, 'transport', 'transports') + ' imported today.' : 'No imports yet today.'},
-        {key: 'attention', label: 'Needs attention', value: problems, text: problems ? plural(problems, 'import failed or is uncertain', 'imports failed or are uncertain') + '. Open it to see what to do.' : 'No failed imports.'}
-      ]};
+  // Mover view: one import queue per target system the user may import into, with ONLY the approved transports
+  // that are not imported yet, in the order they were approved.
+  function importQueues(user, state, described) {
+    const targets = [...new Set(model.landscape.routes.filter(route => commission.routeEnabled(route.id) && (user.admin || access.permitted(user, route.id, 'import'))).map(route => route.to))];
+    const attempted = new Set(state.attempts.map(item => item.requestId));
+    const operations = new Map((state.operations || []).map(item => [item.requestId, item]));
+    const waiting = described.filter(record => approved(record) && !attempted.has(record.id) && mayImport(user, record)).sort(byApproval);
+    const order = target => model.landscape.systems.indexOf(target);
+    return targets.sort((a, b) => order(a) - order(b)).map(target => ({
+      target, sid: target.split('/')[0], client: target.split('/')[1], online: state.systemStatus?.[target]?.online !== false,
+      production: model.landscape.routes.some(route => route.to === target && require('./policy.cjs').isProductionRoute(route)),
+      transports: waiting.filter(record => record.route.to === target).map(record => ({
+        requestId: record.id, transportId: record.transportId, description: record.transportDescription || '', requesterName: record.requesterName,
+        routeLabel: record.routeLabel, approvedAt: approvedAt(record), approvedClock: plain.clock(approvedAt(record)), approvedBy: (record.override || record.approvals.at(-1))?.actorName || '',
+        due: Date.parse(record.runAt) <= Date.now(), runAtClock: plain.clock(record.runAt), status: record.status, statusText: record.statusText,
+        operation: operations.get(record.id)?.status || null}))}));
+  }
+  // What a requester may ask to import: their own released transports (owner = their SAP user) waiting in the
+  // import queue of the next route and not requested yet.
+  function releasedMine(user, state, own, fresh) {
+    const attempted = new Set(state.attempts.map(item => item.requestId));
+    const busy = new Set(state.requests.filter(record => !attempted.has(record.id) && !record.cancellation && (!record.rejection || record.override)).map(record => record.transportId + '>' + record.route.to));
+    const released = new Map(own.filter(item => /^Released/.test(item.status || '')).map(item => [item.id, item]));
+    const routes = model.landscape.routes.filter(route => commission.routeEnabled(route.id) && access.permitted(user, route.id, 'request'));
+    return routes.flatMap(route => (fresh && state.systemStatus?.[route.to]?.online === true ? state.queues[route.to] || [] : [])
+      .filter(id => released.has(id) && !busy.has(id + '>' + route.to))
+      .map(id => ({transportId: id, description: released.get(id).description || '', releasedAt: released.get(id).releasedAt || null,
+        releasedClock: plain.clock(released.get(id).releasedAt), routeId: route.id, routeLabel: plain.routeLabel(route), forceOnly: Boolean(route.forceOnly)})));
   }
   const web = http.createServer(tls, async (request, response) => {
     try {
@@ -404,8 +427,9 @@ async function start() {
         const user = auth.session(request)?.user;
         return json(response, 200,
           {mode: auth.mode, localLoginAvailable: !user && await auth.localLoginAvailable(),
-            ssoConfigured: auth.hasSso, bootstrapRequired: access.bootstrapRequired(), licensing: licensing.status(),
-            user: user ? {id: user.id, name: user.name, admin: user.admin, authType: user.authType, sapUserId: user.sapUserId, permissions: user.permissions} : null});
+            ssoConfigured: auth.hasSso, ssoButton: auth.hasSso ? plain.signInLabel(require('./sso-config.cjs').settings().issuer) : '',
+            bootstrapRequired: access.bootstrapRequired(), licensing: licensing.status(),
+            user: user ? {id: user.id, name: user.name, admin: user.admin, authType: user.authType, sapUserId: user.sapUserId, permissions: user.permissions, approvalChannel: access.channel(user)} : null});
       }
       if (method === 'POST' && route === '/api/mail/incoming') {
         if (!mail.acceptsGateway(header)) throw model.error(401, 'Mail gateway authorization failed.');
@@ -419,9 +443,9 @@ async function start() {
         throw model.error(403, 'The request origin was rejected.');
       }
       const data = method === 'POST' ? await body(request) : null;
-      if (method === 'POST' && route === '/api/license/activate') return json(response, 200, licensing.activate(data));
+      if (method === 'POST' && route === '/auth/first-start') return json(response, 201, await auth.firstStart(request, response, data));
       licensing.assertActivated();
-      if (method === 'POST' && route === '/auth/bootstrap') return json(response, 201, await auth.bootstrap(request, response, data));
+      if (method === 'POST' && route === '/auth/set-password') return json(response, 200, auth.setPasswordFromLink(request, response, data));
       if (method === 'POST' && route === '/auth/local') {
         await auth.loginLocal(request, response, data);
         return json(response, 200, {ok: true});
@@ -459,7 +483,7 @@ async function start() {
         if (method === 'POST' && route === '/api/setup/reopen') return json(response, 200, commission.reopen(user, Number.isInteger(data.to) ? data.to : 0));
         if (method === 'POST' && route === '/api/setup/connect') return json(response, 200, await setupSteps.connect(data, user));
         if (method === 'POST' && route === '/api/setup/routes') return json(response, 200, await setupSteps.confirmRoutes(data, user));
-        if (method === 'POST' && route === '/api/setup/people') { const result = await setupSteps.people(data, user); return json(response, 200, result); }
+        if (method === 'POST' && route === '/api/setup/people') return json(response, 200, setupSteps.people(user));
         if (method === 'POST' && route === '/api/setup/mail') return json(response, 200, await setupSteps.saveMail(data, user));
         if (method === 'POST' && route === '/api/setup/mail-test') { await setupSteps.sendTest(user); return json(response, 200, await setupSteps.mailStatus(user)); }
         if (method === 'POST' && route === '/api/setup/mail-check') return json(response, 200, await setupSteps.mailStatus(user));
@@ -478,28 +502,26 @@ async function start() {
           response.writeHead(200,{'Content-Type':query.format==='csv'?'text/csv; charset=utf-8':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Content-Disposition':'attachment; filename="TD-Transport-Register.'+query.format+'"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
           return response.end(payload);
         }
-        const page=Math.max(1,Math.min(Math.ceil(rows.length/100)||1,parseInt(query.page,10)||1));
-        return json(response,200,{columns:report.columns,rows:rows.slice((page-1)*100,page*100),total:rows.length,page,pageSize:100});
+        const size=Math.max(5,Math.min(100,parseInt(query.pageSize,10)||100)),page=Math.max(1,Math.min(Math.ceil(rows.length/size)||1,parseInt(query.page,10)||1));
+        return json(response,200,{columns:report.columns,rows:rows.slice((page-1)*size,page*size),total:rows.length,page,pageSize:size});
       }
       if (method === 'GET' && route === '/api/dev') {
-        let fresh=true; try { await refreshBackend(false); } catch {fresh=false;}
+        let fresh = true; try { await refreshBackend(false); } catch { fresh = false; }
         const state = model.snapshot();
-        const own=state.samples.filter(t=>require('./ownership.cjs').match(user,t));
-        const ids=new Set(own.map(t=>t.id));
-        const ownQueues=Object.fromEntries(Object.entries(state.queues).map(([target,items])=>[target,items.filter(id=>ids.has(id))]));
+        const own = state.samples.filter(item => require('./ownership.cjs').match(user, item));
         const visible = state.requests.filter(record => access.canSee(user, record));
-        const described = describe(visible, state, access.accounts()), plan = importPlan(user);
-        const allowed = model.landscape.routes.filter(item => commission.routeEnabled(item.id) && access.permitted(user, item.id, 'request'));
-        let connectionMode = fresh ? 'sap' : 'offline';
-        if(Object.values(state.systemStatus||{}).length&&!Object.values(state.systemStatus||{}).some(item=>item.online))connectionMode='offline';
+        const described = describe(visible, state, access.accounts());
+        const systems = Object.values(state.systemStatus || {});
         return json(response, 200, {
-          ...state, samples:user.admin?state.samples:own, catalog:user.admin?state.catalog:own, queues:user.admin?state.queues:ownQueues, myTransports:own, eligibleByRoute:Object.fromEntries(allowed.map(r=>[r.id,fresh&&state.systemStatus?.[r.to]?.online===true?(ownQueues[r.to]||[]).filter(id=>own.some(t=>t.id===id&&['Released','Released (protected)'].includes(t.status))):[]])), connectionMode,
+          connectionMode: fresh && (!systems.length || systems.some(item => item.online)) ? 'sap' : 'offline',
+          releasedMine: releasedMine(user, state, own, fresh),
           requests: described.map(record => ({...record, canReview: access.canReview(user, record)})),
-          importPlan: plan, summary: summary(described, plan),
+          importQueues: importQueues(user, state, described), importPlan: importPlan(user),
           attempts: state.attempts.filter(attempt => visible.some(record => record.id === attempt.requestId)).map(attempt => ({...attempt, resultText: plain.resultText(attempt), atText: plain.when(attempt.at)})),
           operations: (state.operations || []).filter(operation => visible.some(record => record.id === operation.requestId)),
-          occupied: state.requests.filter(record => (user.admin||ids.has(record.transportId)) && !state.attempts.some(attempt=>attempt.requestId===record.id)&&!record.cancellation && (!record.rejection || record.override)).map(({transportId, route}) => ({transportId, to: route.to})),
-          requestRoutes: allowed.map(item => ({...item, label: plain.routeLabel(item)})), approvalPolicy: access.approvalPolicy(), scheduler, overrideConfigured: override.configured()
+          attention: user.admin ? described.filter(record => ['failed', 'uncertain'].includes(record.status) && Date.now() - Date.parse(record.statusAt) < 86_400_000)
+            .map(record => ({transportId: record.transportId, statusText: record.statusText, statusDetail: record.statusDetail})) : [],
+          approvalPolicy: access.approvalPolicy(), overrideConfigured: override.configured()
         });
       }
       if (method === 'GET' && route === '/api/transport-log') {
@@ -522,8 +544,9 @@ async function start() {
       }
       if (method === 'POST' && route === '/api/approve') {
         const {record} = model.getRequest(data.id);
+        if (access.mayApprove(user, record) && access.channel(user) === 'email') throw model.error(403, 'You approve by email: reply APPROVE or REJECT to the approval email.');
         if (!access.canReview(user, record)) throw model.error(403, 'You are not eligible for this approval step.');
-        if (!['approve', 'reject'].includes(data.decision)) throw model.error(400, 'Choose approve or reject.');
+        if (!['approve', 'reject'].includes(data.decision)) throw model.error(400, 'Choose Approve or Reject.');
         if (require('./policy.cjs').isProductionRoute(record.route) && data.decision === 'approve' && access.approvalPolicy().requirePrdMfa) {
           auth.requireFreshPrd(identity);
         }
@@ -531,6 +554,7 @@ async function start() {
         mail.tick();
         return json(response, 200, updated);
       }
+      if (method === 'POST' && route === '/api/import') return json(response, 200, await importChosen(user, data));
       if (method === 'POST' && route === '/api/cancel') { const record=model.cancel(data.id,user,data.reason);mail.tick();return json(response,200,record); }
       if (method === 'POST' && route === '/api/override') {
         const approved = override.approve(data, user);
@@ -538,6 +562,11 @@ async function start() {
         return json(response, 200, approved);
       }
       if (!user.admin) throw model.error(403, 'Administrator access required.');
+      if (method === 'GET' && route === '/api/admin/people') return json(response, 200, people.list(user));
+      if (method === 'POST' && route === '/api/admin/people') return json(response, 200, await people.add(data, user));
+      if (method === 'POST' && route === '/api/admin/people/channel') return json(response, 200, await people.setChannel(data, user));
+      if (method === 'POST' && route === '/api/admin/people/remove') return json(response, 200, await people.remove(data, user));
+      if (method === 'POST' && route === '/api/admin/people/resend') return json(response, 200, people.resend(data, user));
       if (method === 'GET' && route === '/api/admin/transports') {
         return json(response, 200, {catalog: (await callDev('CATALOG')).requests,
           users: access.accounts().filter(item => item.enabled && item.authType !== 'email'),
@@ -588,18 +617,6 @@ async function start() {
         const saved = await access.saveUser(data, user);
         commission.watch(); mail.tick();
         return json(response, 200, saved);
-      }
-      if (method === 'POST' && route === '/api/dev/import') {
-        return json(response, 200, await importOne(data.id, 'Manual import by administrator', user));
-      }
-      // Import now (administrators only): imports exactly the due transports the administrator was shown for one
-      // target, in queue order, and refuses if that list changed. /api/run-worker is kept as the same gated action.
-      if (method === 'POST' && (route === '/api/import-now' || route === '/api/run-worker')) {
-        const confirm = data.confirm;
-        if (!confirm || typeof confirm.target !== 'string' || !/^[A-Z][A-Z0-9]{2}\/\d{3}$/.test(confirm.target) || !Array.isArray(confirm.requestIds) || !Array.isArray(confirm.transportIds) ||
-            !confirm.requestIds.length || confirm.requestIds.length !== confirm.transportIds.length || confirm.requestIds.length > 50)
-          throw model.error(400, 'Confirm the target and the exact transports to import now.');
-        return json(response, 200, await runWorker(user, {target: confirm.target, expected: confirm}));
       }
       throw model.error(404, 'Endpoint not found.');
     } catch (err) {

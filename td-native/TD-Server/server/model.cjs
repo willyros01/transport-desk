@@ -170,7 +170,11 @@ function syncBackend({landscape: next, catalog, queues, systemStatus, requiresAs
   const expected = new Set(next.systems);
   if (next.systems.some(s => !/^[A-Z][A-Z0-9]{2}\/\d{3}$/.test(s)) || next.routes.some(r => !expected.has(r.from) || !expected.has(r.to) || !Array.isArray(r.approvers))) throw error(502, 'The backend landscape contains invalid systems or routes.');
   next = applyWorkflow(next);
-  state.landscape = next; state.catalog = catalog.map(item => ({...item, requiresAssignment}));
+  // SAP's catalog read gives no release time, so TD keeps when it first saw each transport released.
+  const seen = state.releasedSeen || {}, now = new Date().toISOString();
+  for (const item of catalog) if (/^Released/.test(item.status || '') && !seen[item.id]) seen[item.id] = now;
+  state.releasedSeen = seen;
+  state.landscape = next; state.catalog = catalog.map(item => ({...item, requiresAssignment, ...(seen[item.id] ? {releasedAt: seen[item.id]} : {})}));
   state.queues = queues; state.systemStatus = systemStatus;
   write(tmsFile, state); Object.assign(landscape, next);
 }

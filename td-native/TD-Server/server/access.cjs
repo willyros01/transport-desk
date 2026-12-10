@@ -20,12 +20,19 @@ function initializeAccess() {
 function accounts() { return read(accessFile).users; }
 function bootstrapRequired() { return !accounts().some(user => user.admin && user.enabled); }
 function permitted(user, route, permission) { return Boolean(user?.enabled && user.permissions[route]?.includes(permission)); }
-function canReview(user, record) {
+// Approvers decide either by email or in TD, never both. Email-only approvers have no TD account.
+function channel(user) { return user?.authType === 'email' ? 'email' : user?.approvalChannel === 'email' ? 'email' : 'td'; }
+// Eligible for the current approval step (independent of the channel).
+function mayApprove(user, record) {
   const next = record.route.approvers[record.approvals.length];
   return !record.cancellation && !record.override && !record.rejection && Boolean(next) && permitted(user, record.route.id, next) &&
     user.id !== record.requesterId && !record.approvals.some(item => item.actorId === user.id);
 }
-function canSee(user, record) { return user.admin || record.requesterId === user.id || record.route.approvers.some(role => permitted(user, record.route.id, role)); }
+// May decide in TD (My Approvals): only approvers set to "In TD".
+function canReview(user, record) { return channel(user) === 'td' && mayApprove(user, record); }
+function canSee(user, record) {
+  return user.admin || record.requesterId === user.id || ['import', ...record.route.approvers].some(role => permitted(user, record.route.id, role));
+}
 function approvalPolicy(state = read(accessFile)) { return {requirePrdMfa: state.approvalPolicy?.requirePrdMfa === true}; }
 function emailSettings(state = read(accessFile)) { return {subjectPrefix: state.emailSettings?.subjectPrefix || 'Approval needed for', senderName: state.emailSettings?.senderName || 'Transport Desk'}; }
 function configuration() { const state = read(accessFile); return {routes: landscape.routes, users: state.users, approvalPolicy: approvalPolicy(state), emailSettings: emailSettings(state)}; }
@@ -57,7 +64,7 @@ async function saveUser(input, actor, {bootstrap = false} = {}) {
   const permissions = {};
   for (const route of landscape.routes) {
     const values = input.permissions?.[route.id] ?? [];
-    if (!Array.isArray(values) || values.some(value => !['request', ...(route.approvalRoles || route.approvers)].includes(value)) || (authType === 'email' && values.includes('request'))) throw error(400, 'Choose valid permissions. Email-only accounts cannot submit requests.');
+    if (!Array.isArray(values) || values.some(value => !['request', 'import', ...(route.approvalRoles || route.approvers)].includes(value)) || (authType === 'email' && values.includes('request'))) throw error(400, 'Choose valid permissions. Email-only accounts cannot submit requests.');
     permissions[route.id] = [...new Set(values)];
   }
   const ownership=require('./ownership.cjs');
@@ -67,7 +74,8 @@ async function saveUser(input, actor, {bootstrap = false} = {}) {
   if (sapUserId&&authType==='email')throw error(400,'Email-only accounts cannot own SAP requests.');
   if (sapUserId&&state.users.some(u=>u.id!==id&&ownership.normalize(u.sapUserId)===sapUserId))throw error(409,'That SAP user ID is already mapped to another account.');
   if (existing?.admin && existing.enabled && (!input.enabled || !input.admin) && !state.users.some(user => user.id !== id && user.admin && user.enabled && (user.authType === 'local' || user.verification === 'sso-verified'))) throw error(400, 'Create and verify another enabled administrator before removing the last administrator.');
-  if (authType === 'local' && (!existing || input.password)) identities.validatePassword(input.password, id);
+  // A new local person may be invited instead: TD emails them a one-time link to set their own password.
+  if (authType === 'local' && ((!existing && input.invite !== true) || input.password)) identities.validatePassword(input.password, id);
   let verified = {};
   if (authType === 'sso') {
     const provider = require('./sso-config.cjs').settings();
@@ -83,11 +91,12 @@ async function saveUser(input, actor, {bootstrap = false} = {}) {
   }
   if (JSON.stringify(read(accessFile))!==JSON.stringify(state)) throw error(409, "Accounts changed during verification. Retry the edit.");
   const enabled = authType === 'sso' && verified.verification === 'pending-sso' ? false : input.enabled;
-  const user = {id, sapUserId, name: verified.name || name, email: verified.email || email, authType, emailOnly: authType === 'email',
+  const approvalChannel = authType === 'email' ? 'email' : input.approvalChannel === 'email' ? 'email' : input.approvalChannel === 'td' ? 'td' : existing?.approvalChannel || 'td';
+  const user = {id, sapUserId, name: verified.name || name, email: verified.email || email, authType, emailOnly: authType === 'email', approvalChannel,
     ...verified, requestedEnabled: input.enabled, enabled, permissions, admin: input.admin,
     revision: require('node:crypto').randomUUID(), updatedBy: actor?.id || 'first-administrator', updatedAt: new Date().toISOString()};
   if (bootstrap && (existing || !input.admin || !input.enabled || authType !== 'local' || !bootstrapRequired())) throw error(409, 'First setup creates one enabled local administrator. Add verified company identities after signing in.');
-  if (authType === 'local' && (!existing || input.password)) identities.setPassword(id, input.password);
+  if (authType === 'local' && input.password) identities.setPassword(id, input.password);
   const index = state.users.findIndex(item => item.id === id);
   if (index < 0) state.users.push(user); else state.users[index] = user;
   write(accessFile, state); return user;
@@ -110,6 +119,6 @@ function resolveSso(claims) {
   if (typeof claims.name === 'string' && claims.name.length <= 80) user.name = claims.name;
   user.revision = require('node:crypto').randomUUID(); write(accessFile, state); return user;
 }
-module.exports = {initializeAccess, accounts, bootstrapRequired, permitted, canReview, canSee, configuration, saveUser,
+module.exports = {initializeAccess, accounts, addressOk, bootstrapRequired, permitted, channel, mayApprove, canReview, canSee, configuration, saveUser,
   approvalPolicy, saveApprovalPolicy, emailSettings, saveEmailSettings, resolveSso};
 Object.defineProperty(module.exports, 'routeIds', {get: () => landscape.routes.map(route => route.id)});

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {createHash, createHmac, randomBytes, timingSafeEqual} = require('node:crypto');
 const {storeRoot, write, read, requests, getRequest, decide, snapshot} = require('./model.cjs');
-const {accounts, canReview, approvalPolicy, emailSettings} = require('./access.cjs');
+const {accounts, mayApprove, channel, approvalPolicy, emailSettings} = require('./access.cjs');
 const {createMailConfig} = require('./mail-config.cjs');
 const plain = require('./plain.cjs');
 const directory = path.join(storeRoot, 'approval-mail');
@@ -86,6 +86,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
     service.gatewayStatus.lastChecked = new Date().toISOString();
   }
 
+  // Production approvals that need a fresh company sign-in (MFA) are decided in TD only, never by email.
   function emailAllowed(record) {
     return !require('./policy.cjs').isProductionRoute(record.route) || !approvalPolicy().requirePrdMfa;
   }
@@ -98,69 +99,59 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
     return 'mailto:' + encodeURIComponent(replyTo).replace('%40', '@') +
       '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent('Reason: ');
   }
-  // A short reference in the subject lets a plain reply ("APPROVE", "DENY and a reason") find its request.
+  // A short reference in the subject lets a plain reply ("APPROVE", "REJECT and a reason") find its request.
   // It is signed like the prefilled links, so only the emailed approver can use it, and only once.
   function reference(message) {
     return message.id.slice(0, 12) + createHmac('sha256', key).update(JSON.stringify(['reference', version, message.id,
       message.requestId, message.userId, message.role, message.to])).digest('hex').slice(0, 20);
   }
+  const production = record => require('./policy.cjs').isProductionRoute(record.route);
+  // What, where, who, why and when: one "Label: value" line each (the HTML email shows them as a table).
   function approvalText(record, role) {
     const lines = [];
     if (record.force?.enabled) lines.push('FORCED TRANSPORT REQUEST: this moves a transport back.');
-    lines.push(record.transportId + (record.transportDescription ? ' — ' + record.transportDescription : ''));
-    lines.push('Where: ' + plain.routeLabel(record.route));
-    lines.push('SAP owner: ' + (record.sapOwner || 'not known') + (Number.isInteger(record.objectCount) ? ' · ' + record.objectCount + (record.objectCount === 1 ? ' object' : ' objects') : ''));
-    lines.push('Asked by: ' + record.requesterName);
-    lines.push('Why: ' + record.reason);
-    lines.push('When: ' + (Date.parse(record.runAt) <= Date.now() ? 'imports automatically right after approval' : 'imports automatically at ' + plain.when(record.runAt) + ' once approved'));
+    lines.push(record.requesterName + ' asks to import a transport into ' + (production(record) ? 'production' : record.route.to) + '.');
+    lines.push('Transport: ' + record.transportId + (record.transportDescription ? ' ' + record.transportDescription : ''));
+    lines.push('Route: ' + plain.routeLabel(record.route));
+    lines.push('Owner: ' + (record.sapOwner || 'not known'));
+    lines.push('Reason: ' + record.reason);
+    if (Number.isInteger(record.objectCount)) lines.push('Contents: ' + record.objectCount + (record.objectCount === 1 ? ' object' : ' objects'));
+    lines.push('Imports: ' + (Date.parse(record.runAt) <= Date.now() ? 'right after approval, at the next automatic import' : 'at ' + plain.when(record.runAt) + ' once approved'));
     if (role && role !== 'Transport Approver') lines.push('Your step: ' + role);
     for (const warning of record.overlap?.warnings || []) lines.push('Warning: ' + warning.text);
     return lines.join('\n');
   }
+  const rowPattern = /^(Transport|Route|Owner|Reason|Contents|Imports|Your step): (.*)$/;
   function htmlBody(text) {
-    const [heading, ...rest] = text.split('\n');
-    const rows = rest.map(line => {
-      const match = line.match(/^(Where|SAP owner|Asked by|Why|When|Your step): (.*)$/);
-      if (match) return '<tr><td style="padding:6px 12px 6px 0;color:#555;vertical-align:top;white-space:nowrap">' + escapeHtml(match[1]) +
-        '</td><td style="padding:6px 0;vertical-align:top">' + escapeHtml(match[2]) + '</td></tr>';
-      if (line.startsWith('Warning: ')) return '<tr><td colspan="2" style="padding:10px;margin:8px 0;background:#fff4ce;border-left:4px solid #b7791f">' +
-        '<strong>Warning:</strong> ' + escapeHtml(line.slice(9)) + '</td></tr>';
-      return line ? '<tr><td colspan="2" style="padding:6px 0">' + escapeHtml(line) + '</td></tr>' : '';
-    }).join('');
-    return '<p style="font-size:19px;margin:0 0 12px"><strong>' + escapeHtml(heading) + '</strong></p>' +
-      '<table role="presentation" style="border-collapse:collapse;width:100%;font-size:16px">' + rows + '</table>';
+    const lines = text.split('\n'), rows = lines.filter(line => rowPattern.test(line)), other = lines.filter(line => !rowPattern.test(line));
+    const cell = 'padding:4px 10px 4px 0;vertical-align:top';
+    return other.filter(line => !line.startsWith('Warning: ')).map(line => '<p style="margin:0 0 10px">' + escapeHtml(line) + '</p>').join('') +
+      '<table role="presentation" style="border:1px solid #d9dee3;border-radius:10px;border-collapse:separate;padding:10px 14px;width:100%;font-size:16px">' +
+      rows.map(line => { const [, label, value] = line.match(rowPattern); return '<tr><td style="' + cell + ';color:#556b82;white-space:nowrap">' + escapeHtml(label) + '</td><td style="' + cell + '">' + escapeHtml(value) + '</td></tr>'; }).join('') + '</table>' +
+      other.filter(line => line.startsWith('Warning: ')).map(line => '<p style="background:#fff8d6;border-left:4px solid #e76500;padding:10px 12px;border-radius:6px;margin:12px 0">' + escapeHtml(line.slice(9)) + '</p>').join('');
   }
-  const button = (href, label, color) => '<a style="display:block;margin:10px 0;padding:14px;border-radius:8px;background:' + color +
-    ';color:#fff;text-align:center;font-size:17px;text-decoration:none" href="' + escapeHtml(href) + '">' + label + '</a>';
+  const button = (href, label, style) => '<a style="display:inline-block;width:46%;margin:12px 2% 0 0;padding:12px 0;border-radius:8px;text-align:center;font-weight:700;font-size:17px;text-decoration:none;' + style + '" href="' + escapeHtml(href) + '">' + label + '</a>';
+  const wrap = inner => '<div style="font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:1.45;color:#1d2d3e;max-width:560px">' + inner + '</div>';
   function render(message, replyTo, reminder = '') {
-    const wrap = inner => '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Arial,sans-serif;font-size:16px;line-height:1.5;color:#1a1a1a;max-width:560px">' + inner + '</div>';
-    if (message.channel === 'mfa') {
-      const target = publicOrigin + '/auth/login?verify=1&request=' + encodeURIComponent(message.requestId);
-      return {text: message.text + '\n\nThis decision needs a fresh company sign-in with MFA. Open Transport Desk to decide: ' + target,
-        html: wrap(htmlBody(message.text) + '<p>This decision needs a fresh company sign-in with MFA.</p>' + button(target, 'Open Transport Desk to decide', '#185d3b'))};
-    }
-    const simple = /\[Ref TD-REPLY-[a-f0-9]{32}\]$/.test(message.subject || '');
-    const instruction = simple ?
-      'To approve: reply to this email with the word APPROVE.\nTo deny: reply with DENY and the reason, for example: DENY not tested in QAS yet.\nKeep the subject line as it is. Only a reply from ' + message.to + ' counts.' :
-      'Choose Approve or Deny to open a prefilled email. Keep the subject unchanged, type after Reason:, and send it. A reason is optional for Approve and required for Deny.';
-    const text = [reminder, message.text, instruction].filter(Boolean).join('\n\n');
-    const approve = replyLink(message, 'APPROVE', replyTo);
-    const deny = replyLink(message, 'DENY', replyTo);
+    const instruction = 'Or just reply to this email:\nAPPROVE\nor REJECT and your reason';
+    const footer = 'Works from any mail app: iPhone Mail, Gmail, Outlook, Yahoo. You do not need a Transport Desk account.';
+    const text = [reminder, message.text, instruction, footer].filter(Boolean).join('\n\n');
+    const approve = replyLink(message, 'APPROVE', replyTo), reject = replyLink(message, 'REJECT', replyTo);
     return {
-      text: text + '\n\n' + (simple ? 'Or use a prefilled email:\n' : '') + 'Approve: ' + approve + '\n\nDeny: ' + deny,
-      html: wrap((reminder ? '<p style="padding:10px;background:#fff4ce">' + escapeHtml(reminder) + '</p>' : '') + htmlBody(message.text) +
-        '<p style="margin-top:18px;white-space:pre-line">' + escapeHtml(instruction) + '</p>' +
-        (simple ? '<p style="color:#555;margin-bottom:0">Or use a prefilled email:</p>' : '') +
-        button(approve, 'Approve', '#185d3b') + button(deny, 'Deny', '#952a30'))
+      text: text + '\n\nApprove: ' + approve + '\n\nReject: ' + reject,
+      html: wrap((reminder ? '<p style="padding:10px;background:#fff8d6">' + escapeHtml(reminder) + '</p>' : '') + htmlBody(message.text) +
+        button(approve, 'Approve', 'background:#0064d9;color:#fff') + button(reject, 'Reject', 'border:1px solid #aa0808;color:#aa0808') +
+        '<p style="background:#ebf8ff;border-radius:10px;padding:12px 14px;margin:16px 0;white-space:pre-line"><strong>Or just reply to this email:</strong>\nAPPROVE\nor REJECT and your reason</p>' +
+        '<p style="color:#556b82;font-size:15px">' + escapeHtml(footer) + '</p>')
     };
   }
   function uniqueAddress(user, users) {
     return user.email && !users.some(item => item.id !== user.id && item.enabled && item.email.toLowerCase() === user.email.toLowerCase());
   }
+  // Approval emails go only to approvers set to "Email" (email-only approvers always are).
   function eligible(user, record, message, users) {
-    return record && user && canReview(user, record) && user.email === message.to &&
-      uniqueAddress(user, users) && record.route.approvers[record.approvals.length] === message.role &&
-      (message.channel === 'mfa' ? !emailAllowed(record) && user.authType === 'sso' && user.verification === 'sso-verified' : emailAllowed(record));
+    return record && user && mayApprove(user, record) && channel(user) === 'email' && user.email === message.to &&
+      uniqueAddress(user, users) && record.route.approvers[record.approvals.length] === message.role && emailAllowed(record);
   }
   function records() {
     return fs.readdirSync(directory).filter(name => /^[a-f0-9]{64}\.json$/.test(name))
@@ -172,10 +163,10 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
     const users = accounts();
     const settings = emailSettings();
     for (const record of requests()) {
-      const channel = emailAllowed(record) ? 'reply' : 'mfa';
+      if (!emailAllowed(record)) continue;
       const role = record.route.approvers[record.approvals.length];
-      for (const user of users.filter(item => uniqueAddress(item, users) && canReview(item, record) && (channel === 'reply' || item.authType === 'sso' && item.verification === 'sso-verified'))) {
-        const id = createHash('sha256').update(JSON.stringify([version, record.id, role, user.id, user.email, channel])).digest('hex');
+      for (const user of users.filter(item => uniqueAddress(item, users) && channel(item) === 'email' && mayApprove(item, record))) {
+        const id = createHash('sha256').update(JSON.stringify([version, record.id, role, user.id, user.email, 'reply'])).digest('hex');
         const file = path.join(directory, id + '.json');
         const send = mailService && !invalidDemoAddress(user.email);
         if (fs.existsSync(file)) {
@@ -186,11 +177,11 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
           }
           continue;
         }
-        const message = {version, id, requestId: record.id, userId: user.id, role, channel, to: user.email,
+        const message = {version, id, requestId: record.id, userId: user.id, role, channel: 'reply', to: user.email,
           expiresAt: new Date(Date.now() + lifetime).toISOString(), senderName: settings.senderName,
           createdAt: new Date().toISOString(), status: send ? 'Queued' : 'Preview', mailboxKey: send ? mailService.key : null, attempts: 0};
-        message.subject = settings.subjectPrefix + ' ' + record.transportId + ' (' + plain.routeLabel(record.route) + ')' +
-          (channel === 'reply' ? ' [Ref TD-REPLY-' + reference(message) + ']' : '');
+        message.subject = 'Approve ' + record.transportId + ' into ' + record.route.to.split('/')[0] + '?' + (production(record) ? ' (Production)' : '') +
+          ' [Ref TD-REPLY-' + reference(message) + ']';
         message.text = approvalText(record, role);
         write(file, message);
       }
@@ -200,7 +191,8 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
     return [...records().map(message => ({subject: message.subject, status: message.version === version ? message.status : 'Superseded',
       to: message.to, role: message.role, text: message.text})),
       ...notices().map(message => ({subject: message.subject, status: message.status, to: message.to, role: message.audience === 'approver' ? 'Approver confirmation' : 'Requester notification', text: message.text})),
-      ...adminAlerts().map(message => ({subject: message.subject, status: message.status, to: message.to, role: 'Administrator alert', text: message.text}))];
+      ...adminAlerts().map(message => ({subject: message.subject, status: message.status, to: message.to, role: message.audience || 'Administrator alert',
+        text: message.text.replace(/set-password=\S+/g, 'set-password=…')}))]; // a set-password link is for its person only
   }
   function notices() {
     return fs.readdirSync(noticeDirectory).filter(name => /^[a-f0-9]{64}\.json$/.test(name)).map(name => read(path.join(noticeDirectory, name))).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||(a.sequence||0)-(b.sequence||0));
@@ -223,7 +215,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
       if (person) {
         const events = [{event: 'received', text: 'TD received your request to import ' + label + ' from ' + where + '.\nReason: ' + record.reason + '\nIt now waits for approval.'}];
         if (record.cancellation) events.push({event: 'withdrawn', text: 'Withdrawn by ' + record.cancellation.actorName + '. Reason: ' + record.cancellation.reason + '\nNothing will be imported.'});
-        if (!record.cancellation && record.rejection && !record.override) events.push({event: 'denied', text: 'Denied by ' + record.rejection.actorName + '. Reason: ' + record.rejection.reason + '\nNothing was imported.'});
+        if (!record.cancellation && record.rejection && !record.override) events.push({event: 'rejected', text: 'Rejected by ' + record.rejection.actorName + '. Reason: ' + record.rejection.reason + '\nNothing was imported.'});
         if (approved) events.push({event: 'approved', text: (record.override ? 'Approved by emergency override.' : 'Approved by ' + plain.names(record.approvals.map(item => item.actorName)) + '.') + '\nIt imports automatically ' + importAt + '.'});
         if (result) events.push({event: 'result', text: resultText});
         for (const [sequence, event] of events.entries()) queue.push({...event, sequence, to: person.email, audience: 'requester',
@@ -231,11 +223,11 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
           subject: 'Transport Desk: ' + record.transportId + ' — ' + event.event});
       }
       const decisions = record.approvals.map((entry, index) => ({entry, index, decision: 'approved'}));
-      if (record.rejection) decisions.push({entry: record.rejection, index: 'rejection', decision: 'denied'});
+      if (record.rejection) decisions.push({entry: record.rejection, index: 'rejection', decision: 'rejected'});
       for (const {entry, index, decision} of decisions) {
         const approver = reachable(entry.actorId);
         if (!approver) continue;
-        const next = decision === 'denied' ? 'The requester has been told. Nothing will be imported.' :
+        const next = decision === 'rejected' ? 'The requester has been told. Nothing will be imported.' :
           approved ? 'It imports automatically ' + importAt + '. You will get the result by email.' : 'It now waits for the next approval step.';
         queue.push({event: 'decision', sequence: 10, to: approver.email, audience: 'approver',
           id: createHash('sha256').update(JSON.stringify([record.id, 'decision', index, approver.email])).digest('hex'),
@@ -274,22 +266,26 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
       }
     }
   }
-  // Administrator alerts go out even while operations are locked: they say why TD is locked or what needs attention.
+  // Direct emails (administrator alerts, set-password links, answers to refused replies) go out even while
+  // operations are locked or setup is not finished: they are queued and sent as soon as a mailbox works.
   function adminAlerts() {
     return fs.readdirSync(adminDirectory).filter(name => /^[a-f0-9]{64}\.json$/.test(name)).map(name => read(path.join(adminDirectory, name))).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
-  function notifyAdmins({key: alertKey, subject, text}) {
-    const recipients = accounts().filter(user => user.admin && user.enabled && user.email && !invalidDemoAddress(user.email));
+  function queueDirect({key: alertKey, to, subject, text, audience = 'Administrator alert'}) {
     const queued = [];
-    for (const user of recipients) {
-      const id = createHash('sha256').update(JSON.stringify(['admin-alert', alertKey, user.email.toLowerCase()])).digest('hex');
+    for (const address of to) {
+      const id = createHash('sha256').update(JSON.stringify(['admin-alert', alertKey, address.toLowerCase()])).digest('hex');
       const file = path.join(adminDirectory, id + '.json');
       if (fs.existsSync(file)) continue;
-      write(file, {id, key: alertKey, to: user.email, subject, text, createdAt: new Date().toISOString(), status: 'Queued', attempts: 0});
-      queued.push(user.email);
+      write(file, {id, key: alertKey, to: address, audience, subject, text, createdAt: new Date().toISOString(), status: 'Queued', attempts: 0});
+      queued.push(address);
     }
-    deliverAdminAlerts().catch(() => console.error('Administrator alerts could not be delivered.'));
-    return {queued, recipients: recipients.map(user => user.email)};
+    deliverAdminAlerts().catch(() => console.error('Direct emails could not be delivered.'));
+    return queued;
+  }
+  function notifyAdmins({key: alertKey, subject, text}) {
+    const recipients = accounts().filter(user => user.admin && user.enabled && user.email && !invalidDemoAddress(user.email)).map(user => user.email);
+    return {queued: queueDirect({key: alertKey, to: recipients, subject, text}), recipients};
   }
   let adminDeliveryRunning = false;
   async function deliverAdminAlerts() {
@@ -360,10 +356,10 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
       write(verificationFile, {...pending, receivedAt: new Date().toISOString()});
       return;
     }
-    if (!isOperational() || !['APPROVE', 'DENY', 'UNCLEAR'].includes(reply.verb)) return;
+    if (!isOperational() || !['APPROVE', 'REJECT', 'DENY', 'UNCLEAR'].includes(reply.verb)) return;
     let message, file;
     if (reply.reference) {
-      // A plain reply: find the approval email by its signed reference, then read APPROVE or DENY from the reply.
+      // A plain reply: find the approval email by its signed reference, then read APPROVE or REJECT from the reply.
       if (!/^[a-f0-9]{32}$/.test(reply.reference)) return;
       message = records().find(item => item.id.startsWith(reply.reference.slice(0, 12)) &&
         timingSafeEqual(Buffer.from(reference(item), 'hex'), Buffer.from(reply.reference, 'hex')));
@@ -376,21 +372,25 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
       message = read(file);
       if (!timingSafeEqual(Buffer.from(reply.signature, 'hex'), Buffer.from(signature(message, reply.verb), 'hex'))) return;
     }
-    if (message.channel === 'mfa') return;
-    if (message.version !== version || message.mailboxKey !== mailService.key || message.status !== 'Sent' || Date.parse(message.expiresAt) <= Date.now() ||
-        message.to.toLowerCase() !== reply.from) return;
+    if (message.version !== version || message.to.toLowerCase() !== reply.from) return;
+    const users = accounts(), user = users.find(item => item.id === message.userId);
+    // An approver who now approves in TD gets a plain answer instead of a silent drop; nothing is decided by email.
+    if (user?.enabled && channel(user) === 'td') {
+      queueDirect({key: 'in-td:' + message.id, to: [message.to], audience: 'Reply refused', subject: 'You approve in Transport Desk',
+        text: 'Your email reply was not used. You approve transports in Transport Desk, under My Approvals: ' + publicOrigin + '\n\nYour administrator set your approvals to "In TD", so TD no longer sends you approval emails and does not accept decisions by email.'});
+      return;
+    }
+    if (message.mailboxKey !== mailService.key || message.status !== 'Sent' || Date.parse(message.expiresAt) <= Date.now()) return;
     let record;
     try { ({record} = getRequest(message.requestId)); }
     catch (failure) { if (failure.status === 404) return; throw failure; }
-    const users = accounts();
-    const user = users.find(item => item.id === message.userId);
     if (!eligible(user, record, message, users)) return;
     const decision = reply.verb === 'APPROVE' ? 'approve' : 'reject';
     if (reply.verb === 'UNCLEAR' || (decision === 'reject' && !reply.reason) || reply.reason.length > 500) {
       if (!message.reminder && !(Date.now() - message.remindedAt < 60_000)) {
         write(file, {...message, remindedAt: Date.now(), reminder: {attempts: 0, text: reply.verb === 'UNCLEAR' ?
-          'TD could not read your decision. Reply with the word APPROVE, or with DENY and the reason, as the first words of your reply.' :
-          'Your decision is still pending. To deny, reply with DENY and a reason of 1 to 500 characters, for example: DENY not tested yet.'}});
+          'TD could not read your decision. Reply with the word APPROVE, or with REJECT and the reason, as the first words of your reply.' :
+          'Your decision is still pending. To reject, reply with REJECT and a reason of 1 to 500 characters, for example: REJECT not tested yet.'}});
         tick();
       }
       return;
@@ -436,7 +436,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
       await service.inbox?.poll();
       return this.verification();
     },
-    messages, tick, notifyAdmins, adminAlerts, incoming:() => mailService?.inbox?.status() || mailService?.gatewayStatus || null,
+    messages, tick, notifyAdmins, queueDirect, adminAlerts, incoming:() => mailService?.inbox?.status() || mailService?.gatewayStatus || null,
     checkInbox: () => mailService?.inbox?.poll() || null,
     acceptsGateway, receiveGateway,
     settings: config.publicSettings,

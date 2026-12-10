@@ -3,6 +3,7 @@ const {randomBytes} = require('node:crypto');
 const {error} = require('./model.cjs');
 const identities = require('./identities.cjs');
 const access = require('./access.cjs');
+const plain = require('./plain.cjs');
 const token = () => randomBytes(32).toString('base64url');
 async function createAuth(origin, accounts) {
   if (!origin.startsWith('https://')) throw new Error('Authentication requires HTTPS.');
@@ -13,7 +14,6 @@ async function createAuth(origin, accounts) {
   let oidc, configuration;
   let configurationRevision;
   const interactiveErrors = new Set(['login_required', 'interaction_required', 'account_selection_required', 'consent_required']);
-  identities.beginBootstrap(accounts);
   function cookie(request, key) { return String(request.headers.cookie || '').split(';').map(p => p.trim()).find(p => p.startsWith(key + '='))?.slice(key.length + 1); }
   function setCookie(response, key, value, seconds) { response.appendHeader('Set-Cookie', key + '=' + value + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=' + seconds); }
   function prune(store) { for (const [id, value] of store) if (value.expires <= Date.now()) store.delete(id); }
@@ -33,18 +33,40 @@ async function createAuth(origin, accounts) {
     setCookie(response, 'td_session', id, 8 * 3600); setCookie(response, 'td_sso_paused', '', 0);
   }
   function logout(request, response) { sessions.delete(cookie(request, 'td_session')); setCookie(response, 'td_session', '', 0); setCookie(response, 'td_sso_paused', '1', 8 * 3600); }
+  // The user ID is the SAP login name; people may type it in any case.
+  const localAccount = id => accounts().find(u => u.authType === 'local' && u.enabled && typeof id === 'string' && u.id.toLowerCase() === id.trim().toLowerCase());
   async function loginLocal(request, response, input) {
-    const user = accounts().find(u => u.id === input.user && u.authType === 'local' && u.enabled);
-    const valid = identities.verify(typeof input.user === 'string' ? input.user : '', input.password, request.socket.remoteAddress || '');
+    const user = localAccount(input.user);
+    const valid = identities.verify(user ? user.id : String(input.user || ''), input.password, request.socket.remoteAddress || '');
     if (!valid || !user) throw error(401, 'Invalid user ID or password.');
     signIn(request, response, user, 'local');
   }
-  async function bootstrap(request, response, input) {
+  // First start on one screen: licence key, administrator setup key, SAP login name (the user ID), email, one password.
+  // Both keys and every field are checked before anything is saved, so a typing mistake never half-activates TD.
+  async function firstStart(request, response, input) {
     if (!access.bootstrapRequired()) throw error(409, 'An administrator already exists. Sign in instead.');
-    identities.checkBootstrap(input.setupKey);
-    if (!input.password || input.password !== input.confirmPassword) throw error(400, 'Enter and confirm the same password.');
-    const user = await access.saveUser({...input, authType: 'local', admin: true, enabled: true, permissions: {}}, null, {bootstrap: true});
+    const text = key => typeof input[key] === 'string' ? input[key].trim() : '';
+    const id = text('login').toUpperCase(), email = text('email');
+    identities.checkBootstrap(text('setupKey'), text('licenseKey'));
+    if (!/^[A-Z0-9_-]{1,12}$/.test(id)) throw error(400, 'Enter your SAP login name (up to 12 letters, digits, _ or -).');
+    if (!access.addressOk(email)) throw error(400, 'Enter your email address (for example name@company.com).');
+    identities.validatePassword(input.password, id);
+    if (!require('./licensing.cjs').status().activated) require('./licensing.cjs').activate({key: text('licenseKey')});
+    const user = await access.saveUser({id, name: plain.nameFrom(email.split('@')[0]), email, sapUserId: id, password: input.password,
+      authType: 'local', admin: true, enabled: true, permissions: {}}, null, {bootstrap: true});
     identities.consumeBootstrap(); signIn(request, response, user, 'local'); return {id: user.id, name: user.name};
+  }
+  // A new local person sets their own password from the emailed one-time link, and is signed in.
+  function setPasswordFromLink(request, response, input) {
+    const links = require('./password-links.cjs');
+    const userId = links.redeem(input.token, id => {
+      const user = accounts().find(u => u.id === id && u.authType === 'local');
+      if (!user) throw error(410, 'This account no longer exists. Ask your administrator.');
+      identities.setPassword(id, input.password);
+    });
+    const user = accounts().find(u => u.id === userId && u.enabled);
+    if (user) signIn(request, response, user, 'local');
+    return {id: userId, signedIn: Boolean(user)};
   }
   function changePassword(request, response, input) {
     const identity = session(request);
@@ -110,6 +132,6 @@ async function createAuth(origin, accounts) {
     if (identity.source !== 'sso' || !required || identity.acr !== required || !Number.isFinite(age) || age < 0 || age > 300) throw error(403, 'This PRD policy requires a verified company session with fresh MFA.');
   }
   return {get mode() { return hasSso() ? 'mixed' : 'local'; }, get hasSso() { return hasSso(); }, session, localLoginAvailable: async () => accounts().some(u => u.authType === 'local' && u.enabled),
-    loginLocal, loginDemo: loginLocal, bootstrap, changePassword, logout, begin, finish, requireFreshPrd};
+    loginLocal, firstStart, setPasswordFromLink, changePassword, logout, begin, finish, requireFreshPrd};
 }
 module.exports = {createAuth, token};

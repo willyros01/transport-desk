@@ -43,13 +43,19 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
       routes: {enabled: [...(state.settings.routes || [])].sort(), approvalRequired: state.settings.approvalRequired || {}, emailRequired: state.settings.emailRequired ?? null,
         entry: landscape.entry, systems: landscape.systems, landscape: landscape.routes.map(route => pick(route, ['id', 'from', 'to', 'isProduction', 'forceOnly', 'approvers']))},
       policy: access.approvalPolicy(),
-      users: access.accounts().map(user => ({id: user.id, admin: user.admin === true, enabled: (user.requestedEnabled ?? user.enabled) === true,
-        authType: user.authType, email: String(user.email || '').toLowerCase(), sapUserId: user.sapUserId || '', permissions: user.permissions || {}}))
-        .sort((a, b) => a.id.localeCompare(b.id)),
+      users: governingUsers(),
       mail: mailbox,
       sso: pick(sso, ['type', 'issuer', 'clientId', 'tenant', 'prdAcr']),
       origins: {publicOrigin, serverOrigin}, backend: backend.mode
     };
+  }
+  // People whose role is a setup decision: administrators, approvers and movers, with their approval channel.
+  // Requesters are left out on purpose: adding a requester never pauses operations (every request is still approved).
+  function governingUsers() {
+    const decisive = permissions => Object.fromEntries(Object.entries(permissions || {}).map(([route, values]) => [route, values.filter(value => value !== 'request')]).filter(([, values]) => values.length));
+    return access.accounts().map(user => ({id: user.id, admin: user.admin === true, enabled: (user.requestedEnabled ?? user.enabled) === true, authType: user.authType,
+      email: String(user.email || '').toLowerCase(), sapUserId: user.sapUserId || '', channel: access.channel(user), permissions: decisive(user.permissions)}))
+      .filter(user => user.admin || Object.keys(user.permissions).length).sort((a, b) => a.id.localeCompare(b.id));
   }
   const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
   function fingerprint() { return hash(decisions()); }
@@ -67,7 +73,10 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     const legacy = legacyFingerprint();
     if (state.commissioned.fingerprint !== legacy) return;
     const current = fingerprint();
-    for (const proof of state.proofs || []) if (proof.fingerprint === legacy) proof.fingerprint = current;
+    for (const proof of state.proofs || []) if (proof.fingerprint === legacy) {
+      const route = landscape.routes.find(item => item.id === proof.routeId);
+      Object.assign(proof, {fingerprint: current}, route ? {routeKey: routeKey(route)} : {});
+    }
     if (state.validatedFingerprint === legacy) state.validatedFingerprint = current;
     state.commissioned = {...state.commissioned, fingerprint: current, fingerprintVersion, decisions: decisions(), migratedAt: new Date().toISOString()};
     write(file, state);
@@ -111,20 +120,21 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
       const ids = [...new Set([...(before.users || []), ...(after.users || [])].map(user => user.id))];
       const described = ids.map(id => {
         const old = before.users?.find(user => user.id === id), now = after.users?.find(user => user.id === id);
-        if (!old) return 'account ' + id + ' was added';
-        if (!now) return 'account ' + id + ' was removed';
+        if (!old) return id + ' was added';
+        if (!now) return id + ' was removed';
         if (JSON.stringify(old) === JSON.stringify(now)) return null;
         const what = [];
         if (old.enabled !== now.enabled) what.push(now.enabled ? 'enabled' : 'disabled');
         if (old.admin !== now.admin) what.push(now.admin ? 'made administrator' : 'no longer administrator');
         if (old.email !== now.email) what.push('email changed');
         if (old.sapUserId !== now.sapUserId) what.push('SAP user changed');
+        if (old.channel !== now.channel) what.push('now approves ' + (now.channel === 'td' ? 'in TD' : 'by email'));
         const routeIds = [...new Set([...Object.keys(old.permissions || {}), ...Object.keys(now.permissions || {})])]
           .filter(route => JSON.stringify(old.permissions?.[route] || []) !== JSON.stringify(now.permissions?.[route] || []));
         if (routeIds.length) what.push('roles changed for ' + routeIds.map(route => plain.routeName(route, routes)).join(', '));
-        return 'account ' + id + ': ' + (what.join(', ') || 'changed');
+        return id + ': ' + (what.join(', ') || 'changed');
       }).filter(Boolean);
-      out.push('User accounts changed (' + described.join('; ') + ').');
+      out.push('People changed (' + described.join('; ') + ').');
     }
     if (!same('mail')) out.push('The service mailbox changed.');
     if (!same('sso')) out.push('The company sign-in (SSO) settings changed.');
@@ -137,14 +147,11 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     const state = load();
     if (operational()) return {locked: false, reason: '', details: []};
     if (!require('./licensing.cjs').status().activated) return {locked: true, reason: 'The installation license is not active.', details: []};
-    if (!state.commissioned) {
-      const by = state.changedBy || state.reopenedBy;
-      return {locked: true, reason: by ? 'Setup was reopened by ' + by + (state.changedAt ? ' on ' + plain.when(state.changedAt) : '') + '. Finish setup to resume operations.' : 'Setup has not been completed.', details: []};
-    }
+    if (!state.commissioned) return {locked: true, reason: 'Setup has not been completed.', details: []};
     const cert = certificateCheck();
     if (state.commissioned.fingerprint !== fingerprint()) {
       const details = changes(state.commissioned.decisions, decisions());
-      return {locked: true, reason: 'The setup changed after it was validated: ' + details.join(' ') + ' An administrator must review it and validate setup again.', details};
+      return {locked: true, changed: true, reason: 'Operations are paused because the setup changed: ' + details.join(' ') + ' An administrator confirms the change under Setup.', details};
     }
     if (!cert.ok) return {locked: true, reason: cert.detail + ' Run Confirm configuration in the TD Server window to make a new one.', details: [cert.detail]};
     if (startupRunning) return {locked: true, reason: 'TD is checking SAP and email after a restart.', details: []};
@@ -193,9 +200,9 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     }
     state.settings = {routes: [...new Set(routeIds)], approvalRequired, emailRequired: true};
     state.sapVerified = sapIdentity(); state.sapVerifiedAt = new Date().toISOString();
-    state.commissioned = null; state.checks = []; state.validatedFingerprint = null; state.changedBy = actor.id; state.changedAt = new Date().toISOString();
+    state.checks = []; state.validatedFingerprint = null; state.changedBy = actor.id; state.changedAt = new Date().toISOString();
     state.wizardStep = 1;
-    write(file, state); require('./model.cjs').refreshWorkflow(); startupPassed = false; watch(); return status();
+    write(file, state); require('./model.cjs').refreshWorkflow(); watch(); return status();
   }
   // What a "Save" on Connect to SAP found (systems and routes to review). No password is kept here.
   function saveReview(review) { const state = load(); state.sapReview = review; state.sapVerified = null; write(file, state); }
@@ -218,13 +225,13 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     }
     const sso = require('./sso-config.cjs').settings();
     const needsMfa = routes.some(route => require('./policy.cjs').isProductionRoute(route) && route.approvers.length > 0) && access.approvalPolicy().requirePrdMfa;
-    const mfaCoverage = routes.filter(route => require('./policy.cjs').isProductionRoute(route)).every(route => route.approvers.every(role => enabled.some(user => user.authType === 'sso' && user.verification === 'sso-verified' && access.permitted(user, route.id, role))));
+    const mfaCoverage = routes.filter(route => require('./policy.cjs').isProductionRoute(route)).every(route => route.approvers.every(role => enabled.some(user => user.authType === 'sso' && user.verification === 'sso-verified' && access.channel(user) === 'td' && access.permitted(user, route.id, role))));
     return {
       admin: {passed: !access.bootstrapRequired(), detail: 'No demonstration identities are created.'},
       people: {passed: Boolean(routes.length && !missing.length), missing,
         detail: missing.length ? 'Missing eligible accounts: ' + missing.join(', ') : routes.length ? 'Each enabled route has a requester and independent approver coverage.' : 'Confirm the transport routes first.'},
       policy: {passed: !needsMfa || Boolean(sso.configured && sso.prdAcr && mfaCoverage),
-        detail: needsMfa ? 'PRD MFA requires a configured assurance value and a verified SSO approver for every required role. Email then notifies the approver to sign in.' : 'Email-only production decisions are permitted by the current policy.'}
+        detail: needsMfa ? 'Production approvals need a fresh company sign-in (MFA): set the MFA assurance value and add an approver with company sign-in who approves in TD.' : 'Production approvals by email are allowed.'}
     };
   }
   const peopleReady = state => { const c = peopleChecks(state); return c.admin.passed && c.people.passed && c.policy.passed; };
@@ -238,18 +245,15 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     return {step: Math.min(state.wizardStep ?? 0, reachable), reachable,
       screens: stepLabels.map((label, index) => ({key: steps[index], label, done: done[index], reachable: index <= reachable}))};
   }
+  // Opening a setup screen only changes which screen is shown: it never locks operations. Operations pause only
+  // when a real setup decision is saved (the fingerprint below then differs from the confirmed one).
   function navigate(to, actor) {
     if (!actor?.admin) throw error(403, 'Administrator access required.');
-    if (startupRunning) throw error(409, 'Startup checks are running. Wait a moment.');
     if (!Number.isInteger(to) || to < 0 || to > FINISH) throw error(400, 'Choose a setup screen.');
     const state = load(), view = wizard(state);
     if (to > view.reachable) throw error(409, 'Finish "' + stepLabels[view.reachable] + '" first.');
-    const reload = load();
     state.wizardStep = to;
-    state.commissioned = null; state.checks = []; state.validatedFingerprint = null;
-    if (reload.proofs) state.proofs = reload.proofs;
-    state.reopenedBy = actor.id; state.changedAt = new Date().toISOString();
-    write(file, state); startupPassed = false; watch(); return status();
+    write(file, state); return status();
   }
   const restartPending = (state = load()) => Boolean(state.commissioned && state.commissioned.fingerprint === fingerprint() && !startupPassed);
   function status() {
@@ -301,7 +305,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
       const reports=[await backend.call({operation:'CAPABILITIES'})];
       for(const target of new Set(routes.flatMap(r=>[r.from,r.to])))reports.push(await backend.call({operation:'CAPABILITIES',target}));
       const pending=[...new Set(reports.flatMap(r=>r.pending))];
-      const unproved=routes.filter(r=>!state.proofs?.some(p=>p.routeId===r.id&&p.fingerprint===initialFingerprint&&p.code<8));
+      const unproved=routes.filter(r=>!proven(state,r));
       adapterReady=reports.every(r=>r.ready)&&!unproved.length;
       adapterDetail=adapterReady?'Standard RFC interfaces and authorized test imports verified.':[
        pending.length?'Interface checks missing: '+pending.join(', '):'Interface checks passed.',
@@ -314,7 +318,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     // Write only the results onto the current state: a screen change made while SAP was being asked must survive.
     const fresh = load();
     if (fresh.wizardStep !== state.wizardStep) return status();
-    fresh.checks = checks; fresh.validatedAt = new Date().toISOString(); fresh.validatedFingerprint = fingerprint(); fresh.commissioned = null;
+    fresh.checks = checks; fresh.validatedAt = new Date().toISOString(); fresh.validatedFingerprint = fingerprint();
     write(file, fresh); watch(); return status();
   }
   // Commissioning test imports (W4). One explicit authorization names the transport and every route; the routes
@@ -329,19 +333,24 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     const rank = route => (route.forceOnly ? 1000 : 0) + (depth.get(route.from) ?? 500);
     return [...routes].sort((a, b) => rank(a) - rank(b) || plain.routeLabel(a).localeCompare(plain.routeLabel(b)));
   }
-  const proven = (state, route, current = fingerprint()) => Boolean(state.proofs?.some(p => p.routeId === route.id && p.fingerprint === current && p.code < 8));
+  // A test import proves one route for one SAP connection: it stays valid until that route or the SAP connection
+  // changes, so a change elsewhere (people, mailbox) never asks for the test imports again.
+  const routeKey = route => hash([sapIdentity(), route.id, route.from, route.to, Boolean(route.forceOnly)]);
+  const proven = (state, route) => Boolean(state.proofs?.some(p => p.routeId === route.id && p.routeKey === routeKey(route) && p.code < 8));
   // A released transport waiting in the target queue of the first route still to prove (lab: DEVK900101).
-  function proofProposal() {
-    const state = load(), current = fingerprint(), ordered = deliveryOrder(enabledRoutes(state));
-    const pending = ordered.filter(route => !proven(state, route, current));
-    const out = {routes: ordered.map(route => ({id: route.id, label: plain.routeLabel(route), to: route.to, proven: proven(state, route, current)})), pending: pending.map(route => route.id), transports: [], transportId: ''};
+  // The administrator's own released transports come first.
+  function proofProposal(actor) {
+    const state = load(), ordered = deliveryOrder(enabledRoutes(state));
+    const pending = ordered.filter(route => !proven(state, route));
+    const out = {routes: ordered.map(route => ({id: route.id, label: plain.routeLabel(route), to: route.to, proven: proven(state, route)})), pending: pending.map(route => route.id), transports: [], transportId: ''};
     if (!pending.length) return out;
     const snapshot = require('./model.cjs').snapshot(), first = pending[0];
     const released = new Map((snapshot.samples || []).filter(item => /^Released/.test(item.status || '')).map(item => [item.id, item]));
     const tried = new Set((state.testAttempts || []).filter(item => item.routeId === first.id).map(item => item.transportId));
     out.transports = (snapshot.queues?.[first.to] || []).filter(id => released.has(id) && !tried.has(id))
-      .map(id => ({id, description: released.get(id).description || '', owner: released.get(id).owner || ''}));
-    const previous = [...(state.proofs || [])].reverse().find(p => p.fingerprint === current)?.transportId;
+      .map(id => ({id, description: released.get(id).description || '', owner: released.get(id).owner || ''}))
+      .sort((a, b) => Number(b.owner === actor?.sapUserId) - Number(a.owner === actor?.sapUserId));
+    const previous = [...(state.proofs || [])].reverse().find(p => p.routeId === first.id)?.transportId;
     out.transportId = out.transports.some(item => item.id === previous) ? previous : out.transports[0]?.id || '';
     return out;
   }
@@ -361,7 +370,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     Object.assign(attempt, {status: 'Completed', code: result.code, steps: result.steps});
     if (before !== fingerprint()) { write(file, current); throw error(409, 'The setup changed during the test. Review the test log before commissioning.'); }
     if (result.code !== 0 && result.code !== 4) { write(file, current); throw error(409, 'Test import into ' + route.to + ' failed (' + plain.codeMeaning(result.code) + ').'); }
-    current.proofs ||= []; current.proofs.push({routeId: route.id, transportId, code: result.code, fingerprint: before, at: new Date().toISOString()}); write(file, current);
+    current.proofs ||= []; current.proofs.push({routeId: route.id, routeKey: routeKey(route), transportId, code: result.code, fingerprint: before, at: new Date().toISOString()}); write(file, current);
     return result;
   }
   function authorizedRoutes(input) {
@@ -430,10 +439,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     return navigate(input.back === true ? Math.max(0, step - 1) : step + 1, actor);
   }
   // From an operational installation: lock and open setup again on a screen (everything set up is kept).
-  function reopen(actor, to = 0) {
-    if (!actor?.admin) throw error(403, 'Administrator access required.');
-    return navigate(Math.min(to, wizard().reachable), actor);
-  }
+  function reopen(actor, to = 0) { return navigate(Math.min(to, wizard().reachable), actor); }
   // After a screen's own Save succeeded: open the next screen (navigate checks the gates).
   function next(from, actor) { return load().wizardStep === from ? navigate(from + 1, actor) : status(); }
 

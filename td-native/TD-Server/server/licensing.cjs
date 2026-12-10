@@ -31,5 +31,12 @@ function activate(input){
  write(activationFile,{signedKey:input.key.trim(),licenseId:p.licenseId,consumedAt:new Date().toISOString()});
  failures=0;return status();
 }
+// First start: both keys checked together before anything is saved (the administrator key must belong to this licence).
+function verifyPair(licenseKey,adminKey){
+ if(status().activated)return verifyAdmin(adminKey);
+ const license=verifyKey(licenseKey),admin=verifySigned(adminKey,'admin');
+ if(admin.licenseId!==license.licenseId)throw error(403,'The administrator setup key does not belong to this licence key.');
+ return admin;
+}
 function verifyAdmin(key){const p=verifySigned(key,'admin');const s=status();if(!s.activated||p.licenseId!==s.license.licenseId)throw error(403,'Administrator key does not match the activated license.');return p;}
-module.exports={status,activate,assertActivated,verifyKey,verifyAdmin};
+module.exports={status,activate,assertActivated,verifyKey,verifyAdmin,verifyPair};

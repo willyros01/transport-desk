@@ -38,35 +38,63 @@ function names(list) {
   return list.slice(0, -1).join(', ') + ' or ' + list.at(-1);
 }
 
+const shortTime = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit'});
+const shortDate = new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'short'});
+/** "14:30" today, "9 Dec 14:30" otherwise. */
+function clock(value, now = Date.now()) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  const time = shortTime.format(date);
+  return new Date(now).toDateString() === date.toDateString() ? time : shortDate.format(date) + ' ' + time;
+}
+
 /**
- * The status of one request in plain words.
+ * The status of one request in SAP words.
  * Returns {status, statusText, statusDetail, statusAt} where status is a short stable key for styling:
- * withdrawn, denied, imported, warnings, failed, uncertain, importing, waiting, scheduled, due.
+ * withdrawn, rejected, imported, warnings, failed, uncertain, importing, waiting, scheduled, due.
  */
 function requestStatus(record, {attempt, operation, approverNames = [], nextRunAt, now = Date.now()} = {}) {
   const to = record.route.to;
   if (attempt) {
     const status = attempt.code === 0 ? 'imported' : attempt.code === 4 ? 'warnings' : 'failed';
-    return {status, statusText: resultText(attempt), statusAt: attempt.at,
+    return {status, statusText: (status === 'failed' ? 'Failed' : 'Imported') + ' · Return code ' + attempt.code, statusAt: attempt.at,
       statusDetail: status === 'failed' ? 'Ask SAP Basis to check the import log of ' + record.transportId + ' in ' + to + '. TD does not repeat a failed import by itself.' :
-        'Finished ' + when(attempt.at) + '.'};
+        'Imported into ' + to + ' ' + when(attempt.at) + ' (' + codeMeaning(attempt.code) + ').'};
   }
   if (record.cancellation) return {status: 'withdrawn', statusText: 'Withdrawn', statusAt: record.cancellation.at,
     statusDetail: 'Withdrawn by ' + record.cancellation.actorName + ': ' + record.cancellation.reason};
-  if (record.rejection && !record.override) return {status: 'denied', statusText: 'Denied by ' + record.rejection.actorName + ': ' + record.rejection.reason,
-    statusAt: record.rejection.at, statusDetail: 'Nothing was imported. The requester can ask again after fixing the reason given.'};
-  if (operation?.status === 'Unknown') return {status: 'uncertain', statusText: 'Import result uncertain', statusAt: operation.updatedAt,
+  if (record.rejection && !record.override) return {status: 'rejected', statusText: 'Rejected: ' + record.rejection.reason,
+    statusAt: record.rejection.at, statusDetail: 'Rejected by ' + record.rejection.actorName + '. Nothing was imported.'};
+  if (operation?.status === 'Unknown') return {status: 'uncertain', statusText: 'Result uncertain', statusAt: operation.updatedAt,
     statusDetail: 'TD could not confirm whether ' + record.transportId + ' was imported into ' + to + '. Check its import log in SAP. TD will not import it again by itself.' + (operation.lastError ? ' Reason: ' + operation.lastError : '')};
-  if (operation && ['Dispatching', 'EvidenceReceived'].includes(operation.status)) return {status: 'importing', statusText: 'Importing now',
+  if (operation && ['Dispatching', 'EvidenceReceived'].includes(operation.status)) return {status: 'importing', statusText: 'Importing…',
     statusAt: operation.dispatchAt || operation.updatedAt, statusDetail: 'Importing ' + record.transportId + ' into ' + to + '.'};
   const needed = record.override ? 0 : record.route.approvers.length - record.approvals.length;
-  if (needed > 0) return {status: 'waiting', statusText: approverNames.length ? 'Waiting for approval by ' + names(approverNames) : 'Waiting for approval',
+  if (needed > 0) return {status: 'waiting', statusText: approverNames.length ? 'Waiting for ' + names(approverNames) : 'Waiting for approval',
     statusAt: record.createdAt, statusDetail: approverNames.length ? 'Requested ' + when(record.createdAt) + '.' :
-      'No one can approve this yet. An administrator must give someone the approver role for ' + routeLabel(record.route) + '.'};
+      'No one can approve this yet. An administrator must add an approver for ' + routeLabel(record.route) + '.'};
   const due = Date.parse(record.runAt) <= now;
   const at = due ? nextRunAt : record.runAt;
-  return {status: due ? 'due' : 'scheduled', statusText: 'Approved — imports automatically at ' + when(at || record.runAt), statusAt: at || record.runAt,
+  return {status: due ? 'due' : 'scheduled', statusText: 'Approved · imports ' + clock(at || record.runAt, now), statusAt: at || record.runAt,
     statusDetail: (operation?.lastError ? 'The last try did not start: ' + operation.lastError + ' TD tries again automatically.' : 'Into ' + to + '.')};
 }
 
-module.exports = {routeLabel, routeName, when, codeMeaning, resultText, requestStatus, names};
+/** A display name from a login or email name: "alice.smith" -> "Alice Smith", "ALICE" -> "Alice". */
+function nameFrom(text) {
+  return String(text || '').split(/[._\-+\s]+/).filter(Boolean).map(word => word[0].toUpperCase() + word.slice(1).toLowerCase()).join(' ').slice(0, 80) || 'Transport Desk user';
+}
+
+// The company sign-in button is named after the provider found in the issuer address.
+const providers = [[/(^|\.)login\.microsoftonline\.com$/, 'Microsoft'], [/(^|\.)okta\.com$/, 'Okta'], [/^accounts\.google\.com$/, 'Google'],
+  [/(^|\.)onelogin\.com$/, 'OneLogin'], [/(^|\.)(pingone\.com|pingidentity\.com)$/, 'Ping']];
+function signInProvider(issuer) {
+  let host = '';
+  try { host = new URL(issuer).hostname.toLowerCase(); } catch {}
+  return providers.find(([pattern]) => pattern.test(host))?.[1] || '';
+}
+function signInLabel(issuer) {
+  const provider = signInProvider(issuer);
+  return provider ? 'Sign in with ' + provider : 'Sign in with your company account';
+}
+
+module.exports = {routeLabel, routeName, when, clock, codeMeaning, resultText, requestStatus, names, nameFrom, signInProvider, signInLabel};

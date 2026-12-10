@@ -48,11 +48,11 @@ function verify(userId, password, remote = '') {
   }
   attempts.delete(key); attempts.delete('login:' + remote); return true;
 }
-function beginBootstrap() {}
-function checkBootstrap(candidate) {
+function checkBootstrap(adminKey, licenseKey) {
  throttle('bootstrap');
- try{return require('./licensing.cjs').verifyAdmin(candidate);}
+ try{return require('./licensing.cjs').verifyPair(licenseKey, adminKey);}
  catch(e){failure('bootstrap');throw e;}
 }
+const hasPassword = userId => Boolean(state().users[userId]);
 function consumeBootstrap(){attempts.delete('bootstrap');}
-module.exports = {setPassword, validatePassword, verify, revision, beginBootstrap, checkBootstrap, consumeBootstrap};
+module.exports = {setPassword, validatePassword, verify, revision, hasPassword, checkBootstrap, consumeBootstrap};

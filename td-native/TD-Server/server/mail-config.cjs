@@ -8,6 +8,13 @@ const vault = require('./vault.cjs');
 const text = value => typeof value === 'string' ? value.trim() : '';
 const addressOk = value => /^[^\s@<>,;?&]+@[^\s@<>,;?&]+\.[^\s@<>,;?&]+$/.test(value);
 const hostOk = value => /^[a-z0-9.-]+$/i.test(value);
+// Mailboxes that need only the address and an app password: the servers are known.
+const appPassword = {
+  gmail: {smtp: ['smtp.gmail.com', 587, false], imap: 'imap.gmail.com', name: 'Google app password', check: pass => /^[a-zA-Z0-9]{16}$/.test(pass) || 'Enter the 16-character Google app password.'},
+  icloud: {smtp: ['smtp.mail.me.com', 587, false], imap: 'imap.mail.me.com', name: 'iCloud app-specific password', domains: /@(?:icloud\.com|me\.com|mac\.com)$/i, imapUser: address => address.split('@')[0]},
+  outlook: {smtp: ['smtp-mail.outlook.com', 587, false], imap: 'outlook.office365.com', name: 'Outlook.com app password', domains: /@(?:outlook|hotmail|live|msn)\.[a-z.]+$/i},
+  yahoo: {smtp: ['smtp.mail.yahoo.com', 465, true], imap: 'imap.mail.yahoo.com', name: 'Yahoo app password', domains: /@(?:yahoo|ymail|rocketmail)\.[a-z.]+$/i}
+};
 
 function settings(input) {
   const provider = input.provider;
@@ -17,17 +24,10 @@ function settings(input) {
     if(!addressOk(address)||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(clientId)) throw error(400,'Invalid Microsoft mailbox identity.');
     return {provider,address,clientId};
   }
-  if (provider === 'gmail') {
-    const address = text(input.address);
-    if (!addressOk(address)) throw error(400, 'Enter the Gmail or Google Workspace mailbox address.');
-    return {provider, address};
-  }
-  if (provider === 'icloud') {
-    const address = text(input.address);
-    if (!addressOk(address) || !/@(?:icloud\.com|me\.com|mac\.com)$/i.test(address)) {
-      throw error(400, 'Enter your primary iCloud Mail address.');
-    }
-    return {provider, address, imapUser: text(input.imapUser)};
+  if (appPassword[provider]) {
+    const address = text(input.address), rule = appPassword[provider];
+    if (!addressOk(address) || (rule.domains && !rule.domains.test(address))) throw error(400, 'Enter the full ' + rule.name.replace(/ app.*$/, '') + ' address of the mailbox.');
+    return {provider, address, ...(provider === 'icloud' ? {imapUser: text(input.imapUser)} : {})};
   }
   if (provider === 'graph') {
     const graphMailbox = text(input.graphMailbox);
@@ -80,20 +80,14 @@ function connect(config, secrets) {
     if(!secrets.refreshToken)throw error(400,'Complete Microsoft sign-in first.');
     return {from:config.address,replyTo:config.address,graph:{graphMailbox:config.address,tenantId:'common',clientId:config.clientId,delegated:true,refreshToken:secrets.refreshToken}};
   }
-  if (config.provider === 'gmail') {
-    if (!imapPassword) throw error(400, 'Enter a Google app password (not your ordinary Google password).');
-    const address=config.address, pass=imapPassword.replace(/\s/g, '');
-    if (!/^[a-zA-Z0-9]{16}$/.test(pass)) throw error(400, 'Enter the 16-character Google app password.');
-    return {from: address, replyTo: address, smtp: {host: 'smtp.gmail.com', port: 587, secure: false, auth: {user: address, pass}}, imap: {host: 'imap.gmail.com', port: 993, user: address, password: pass, mailbox: 'INBOX'}};
-  }
-  if (config.provider === 'icloud') {
-    if (!imapPassword) throw error(400, 'Enter your iCloud app-specific password.');
-    const address = config.address;
-    return {
-      from: address, replyTo: address,
-      smtp: {host: 'smtp.mail.me.com', port: 587, secure: false, auth: {user: address, pass: imapPassword}},
-      imap: {host: 'imap.mail.me.com', port: 993, user: config.imapUser || address.split('@')[0], password: imapPassword, mailbox: 'INBOX'}
-    };
+  if (appPassword[config.provider]) {
+    const rule = appPassword[config.provider], address = config.address, pass = String(imapPassword || '').replace(/\s/g, '');
+    if (!pass) throw error(400, 'Enter the ' + rule.name + ' (not the normal password of the mailbox).');
+    const problem = rule.check?.(pass);
+    if (typeof problem === 'string') throw error(400, problem);
+    const [host, port, secure] = rule.smtp;
+    return {from: address, replyTo: address, smtp: {host, port, secure, auth: {user: address, pass}},
+      imap: {host: rule.imap, port: 993, user: config.imapUser || rule.imapUser?.(address) || address, password: pass, mailbox: 'INBOX'}};
   }
   if (Boolean(config.smtpUser) !== Boolean(smtpPassword)) throw error(400, 'Enter both SMTP login values if needed.');
   if (config.provider === 'custom' && !imapPassword) throw error(400, 'Enter the inbox password.');
@@ -157,4 +151,4 @@ function createMailConfig() {
   };
 }
 
-module.exports = {createMailConfig};
+module.exports = {createMailConfig, appPassword};

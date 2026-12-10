@@ -1,0 +1,128 @@
+'use strict';
+// People (setup step 2 and the People menu): one line per person.
+//   With company sign-in (SSO): the company login (email) mapped to an SAP user.
+//   Without it: the user ID IS the SAP login name; TD emails the new person a one-time link to set their own password.
+// Roles: Requester (needs an SAP user), Mover (imports approved transports), Approver, Administrator.
+// Approvers are "Email only" (no TD account, decide by email reply) or "Email + TD account" with one channel switch:
+// Email (approval emails, no approvals in TD) or In TD (My Approvals, no emails at all). Never both.
+const {error, landscape} = require('./model.cjs');
+const access = require('./access.cjs');
+const identities = require('./identities.cjs');
+const links = require('./password-links.cjs');
+const plain = require('./plain.cjs');
+const ssoSettings = () => require('./sso-config.cjs').settings();
+const ROLES = ['requester', 'approver-email', 'approver-td', 'mover', 'admin'];
+const text = value => typeof value === 'string' ? value.trim() : '';
+const idFrom = value => String(value || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 30) || 'person';
+const isApprover = user => Object.values(user.permissions || {}).flat().some(value => !['request', 'import'].includes(value));
+
+function createPeople({commission, mail, publicOrigin}) {
+  const routes = () => landscape.routes.filter(route => commission.routeEnabled(route.id));
+  // Every enabled route: what this role adds to a person's permissions.
+  function grant(permissions = {}, role) {
+    const out = {...permissions};
+    for (const route of routes()) {
+      const values = new Set(out[route.id] || []);
+      if (role === 'requester') values.add('request');
+      if (role === 'mover') values.add('import');
+      if (role.startsWith('approver')) for (const value of route.approvalRoles || route.approvers) values.add(value);
+      out[route.id] = [...values];
+    }
+    return out;
+  }
+  function freeId(base, same) {
+    for (let n = 1; n < 100; n++) {
+      const id = n === 1 ? base : base + '-' + n, existing = access.accounts().find(user => user.id === id);
+      if (!existing || same(existing)) return id;
+    }
+    throw error(409, 'Too many people with this name.');
+  }
+  // Saves a person from their current record plus changes (saveUser checks every rule again).
+  function update(user, changes, actor) {
+    return access.saveUser({id: user.id, name: user.name, email: user.email, authType: user.authType, login: user.login || '', sapUserId: user.sapUserId || '',
+      enabled: user.requestedEnabled ?? user.enabled, admin: user.admin === true, permissions: user.permissions || {}, approvalChannel: user.approvalChannel, ...changes}, actor);
+  }
+  function sendLink(user) {
+    const link = links.issue(user.id);
+    mail.queueDirect({key: 'password-link:' + link.token, to: [user.email], audience: 'Set-password link', subject: 'Transport Desk: set your password',
+      text: 'Hello ' + user.name + ',\n\nYou have a Transport Desk account. Your user ID is ' + user.id + ' (your SAP login name).\n\n' +
+        'Set your password with this link. It works once and expires on ' + plain.when(link.expiresAt) + ':\n' + publicOrigin + '/?set-password=' + link.token +
+        '\n\nAfterwards you sign in at ' + publicOrigin + ' with your user ID and your password.'});
+  }
+  const settled = result => { commission.watch(); mail.tick(); return result; };
+
+  /** Who the person is, from the add row: {role, login, sapUser, email}. */
+  function identity(input, role) {
+    const sso = ssoSettings().configured;
+    if (role === 'approver-email') {
+      const email = text(input.email || input.login).toLowerCase();
+      if (!access.addressOk(email)) throw error(400, 'Enter the approver\'s email address (for example name@company.com).');
+      return {authType: 'email', email, id: freeId(idFrom(email.split('@')[0]), user => user.authType === 'email' && user.email.toLowerCase() === email), name: plain.nameFrom(email.split('@')[0])};
+    }
+    if (sso) {
+      const login = text(input.login).toLowerCase();
+      if (!access.addressOk(login)) throw error(400, 'Enter the company login (for example name@company.com).');
+      const existing = access.accounts().find(user => user.authType === 'sso' && user.login === login);
+      return {authType: 'sso', login, email: login, sapUserId: text(input.sapUser).toUpperCase(), name: plain.nameFrom(login.split('@')[0]),
+        id: existing?.id || freeId(idFrom(login.split('@')[0]), () => false)};
+    }
+    const id = text(input.login).toUpperCase(), email = text(input.email);
+    if (!/^[A-Z0-9_-]{1,12}$/.test(id)) throw error(400, 'Enter the SAP login name (up to 12 letters, digits, _ or -). It becomes the user ID.');
+    if (!access.addressOk(email)) throw error(400, 'Enter the email address of ' + id + ' (for example name@company.com).');
+    return {authType: 'local', id, email, sapUserId: id, name: plain.nameFrom(id)};
+  }
+  async function add(input, actor) {
+    const role = input.role;
+    if (!ROLES.includes(role)) throw error(400, 'Choose a role.');
+    if (!routes().length && role !== 'admin') throw error(409, 'Confirm the transport routes on "Connect to SAP" first.');
+    const who = identity(input, role);
+    if (role === 'requester' && !who.sapUserId) throw error(400, 'Enter the SAP user of the requester: TD lists only the transports this SAP user created.');
+    const existing = access.accounts().find(user => user.id === who.id);
+    if (existing && existing.authType !== who.authType) throw error(409, who.id + ' already exists with another sign-in. Use another login.');
+    const user = await access.saveUser({...who, name: existing?.name || who.name, sapUserId: who.sapUserId || existing?.sapUserId || '', enabled: true,
+      admin: existing?.admin === true || role === 'admin', permissions: role === 'admin' ? existing?.permissions || {} : grant(existing?.permissions, role),
+      approvalChannel: role === 'approver-td' && !(existing && isApprover(existing)) ? 'email' : existing?.approvalChannel, invite: true}, actor);
+    if (user.authType === 'local' && !identities.hasPassword(user.id) && !existing) sendLink(user);
+    return settled({added: user.id, ...list(actor)});
+  }
+  function person(id) {
+    const user = access.accounts().find(item => item.id === id);
+    if (!user) throw error(404, 'That person no longer exists.');
+    return user;
+  }
+  async function setChannel({id, channel}, actor) {
+    const user = person(id);
+    if (!['email', 'td'].includes(channel)) throw error(400, 'Choose Email or In TD.');
+    if (user.authType === 'email' || !isApprover(user)) throw error(409, user.name + ' has no TD account as approver.');
+    await update(user, {approvalChannel: channel}, actor);
+    return settled(list(actor));
+  }
+  async function remove({id}, actor) {
+    if (id === actor.id) throw error(409, 'You cannot remove yourself.');
+    await update(person(id), {enabled: false}, actor);
+    return settled(list(actor));
+  }
+  function resend({id}, actor) {
+    const user = person(id);
+    if (user.authType !== 'local' || identities.hasPassword(user.id)) throw error(409, user.name + ' already has a password.');
+    sendLink(user);
+    return settled(list(actor));
+  }
+  function list(actor) {
+    const settings = ssoSettings();
+    let host = '';
+    try { host = new URL(settings.issuer).host; } catch {}
+    const people = access.accounts().filter(user => user.enabled || user.requestedEnabled).map(user => {
+      const values = Object.values(user.permissions || {}).flat();
+      return {id: user.id, name: user.name, email: user.email, login: user.login || '', authType: user.authType, sapUserId: user.sapUserId || '', self: user.id === actor?.id,
+        roles: [user.admin && 'Administrator', values.includes('request') && 'Requester', isApprover(user) && 'Approver', values.includes('import') && 'Mover'].filter(Boolean),
+        channel: access.channel(user), pendingSignIn: user.authType === 'sso' && !user.enabled,
+        passwordSet: user.authType !== 'local' || identities.hasPassword(user.id), linkPending: links.pending(user.id)};
+    });
+    return {sso: {configured: settings.configured, managed: settings.managed, type: settings.type, issuer: settings.issuer || '', tenant: settings.tenant || '', clientId: settings.clientId || '',
+      prdAcr: settings.prdAcr || '', provider: plain.signInProvider(settings.issuer) || 'Company sign-in', host, button: plain.signInLabel(settings.issuer)},
+    people, checks: commission.peopleChecks(), policy: access.approvalPolicy()};
+  }
+  return {list, add, setChannel, remove, resend};
+}
+module.exports = {createPeople};
