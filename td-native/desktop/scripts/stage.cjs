@@ -21,7 +21,8 @@ if(component==='server'){
  const key=crypto.createPublicKey(a[0].publicKey);
  if(key.asymmetricKeyType!=='ed25519'||!a[0].publicKey.startsWith('-----BEGIN PUBLIC KEY-----')||crypto.createHash('sha256').update(key.export({format:'pem',type:'spki'})).digest('hex').slice(0,24)!==a[0].keyId)throw Error('Release blocked: invalid owner verification key.');
 }
-const config={productName:names[component],identifier:'com.cuberoot.transportdesk.'+component,bundle:{resources:{'../payload/':'payload/'},targets:process.platform==='darwin'?['dmg']:process.platform==='win32'?['nsis']:['deb']}};
+const titles={server:'TD Server',client:'TD Client',simulator:'TD Simulator',owner:'TD Owner'};
+const config={productName:names[component],app:{windows:[{title:titles[component],width:1100,height:800,minWidth:640,minHeight:480}]},identifier:'com.cuberoot.transportdesk.'+component,bundle:{resources:{'../payload/':'payload/'},targets:process.platform==='darwin'?['dmg']:process.platform==='win32'?['nsis']:['deb']}};
 if(process.platform==='win32'){
  config.mainBinaryName=names[component];
  config.bundle.windows={nsis:{installerHooks:'../scripts/windows-shortcuts.nsh',installMode:'currentUser'}};

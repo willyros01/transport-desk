@@ -9,13 +9,19 @@ on:
         type: boolean
         default: false
         description: Run previously passed tests too
+      installer_trial:
+        type: boolean
+        default: false
+        description: Try the new Windows shortcut and Mac launch checks on the accepted 0.5.5 installers (no build)
 concurrency:
   group: td-e2e-validation-${{ github.ref }}
   cancel-in-progress: true
 permissions:
   contents: read
+  actions: read
 jobs:
   regression:
+    if: ${{ !inputs.installer_trial }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -54,3 +60,47 @@ jobs:
         with:
           name: test-results
           path: td-native/test-results/
+  windows_shortcut_trial:
+    name: Windows shortcut checks tried on the 0.5.5 installers
+    if: ${{ inputs.installer_trial }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48406896792
+          pattern: td-installer-windows-latest-*
+          path: ${{ runner.temp }}/previous
+      - name: Install all four through every page and check every shortcut
+        shell: pwsh
+        run: td-native/desktop/scripts/test-windows-shortcuts.ps1 -Installers "$env:RUNNER_TEMP/previous" -Version 0.5.5 -WindowTitle 'Transport Desk'
+  mac_launch_trial:
+    name: Mac launch checks tried on the 0.5.5 apps
+    if: ${{ inputs.installer_trial }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48406896792
+          pattern: td-notarized-mac-*
+          path: ${{ runner.temp }}/previous
+      - name: Ensure Intel apps can run (Rosetta)
+        run: sudo softwareupdate --install-rosetta --agree-to-license
+      - name: Open every app natively and under Rosetta
+        run: |
+          set -euo pipefail
+          for component in server client simulator owner; do
+            dmg=$(find "$RUNNER_TEMP/previous/td-notarized-mac-$component" -name '*.dmg')
+            mount=$(mktemp -d)
+            hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+            app=$(find "$mount" -maxdepth 1 -name '*.app' -type d)
+            target="/Applications/$(basename "$app")"
+            ditto "$app" "$target"
+            hdiutil detach "$mount"
+            bash td-native/desktop/scripts/test-mac-launch.sh "$target" "$component"
+          done
