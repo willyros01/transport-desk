@@ -13,6 +13,9 @@ import os
 import secrets
 import socketserver
 import struct
+import sys
+import time
+import traceback
 from saprfclib.connection import _ab_scramble, _password_bytes
 from saprfclib.invoke import tlv_record
 from saprfclib.session import Session
@@ -276,25 +279,47 @@ class Handler(socketserver.BaseRequestHandler):
                 request = receive(s, b"\x06\xcb")
                 if request[40:48] != handle:
                     raise ValueError("conversation mismatch")
-                reply = dispatch(request[80:], cfg.read_state(), cfg)
+                try:
+                    reply = dispatch(request[80:], cfg.read_state(), cfg)
+                except Exception as error:
+                    # Answer with an RFC error instead of silently dropping the
+                    # connection, so TD can show a reason; detail goes to the log.
+                    reply = failure_reply(cfg, request[80:], error)
                 send(s, header(0x06cb, handle, index=2, reply=True) + reply)
         except (EOFError, OSError, ValueError):
             return
 
+def failure_reply(cfg, tlv, error):
+    try:
+        name = RfcServer._read_func_name(tlv)
+    except Exception:
+        name = "an unknown function"
+    if not isinstance(error, ValueError):
+        print(f"{datetime.now().isoformat(timespec='seconds')} {cfg.sid} could not process {name}:", flush=True)
+        traceback.print_exception(error, file=sys.stdout)
+        sys.stdout.flush()
+    text = str(error) if isinstance(error, ValueError) else type(error).__name__
+    # Return code 1 with a message: the client reports it as SYSTEM_FAILURE with this text.
+    return records([(0x0402, wide(f"Lab {cfg.sid} could not process {name}: {text}"[:200])), (0x0420, struct.pack(">I", 1))])
+
 class Peer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
-    def __init__(self, port, sid, sysnr, client, user, password, state_file=None, transport_store=None):
+    def __init__(self, port, sid, sysnr, client, user, password, state_file=None, transport_store=None, lock=None):
         self.sid,self.sysnr,self.client,self.user,self.password = sid,sysnr,client,user.upper(),password
         self.state_file=Path(state_file) if state_file else None
         self.transport_store=transport_store
-        self.lock=threading.RLock()
+        self.lock=lock or threading.RLock()
+        self.heartbeat=time.monotonic()
         self.state={"systems":["DEV","QAS","PRD"],"queues":{"QAS":[{"TRKORR":"DEVK900101","TARCLI":"200","AS4TEXT":"Pricing report update"}]}}
         if self.state_file and not self.state_file.exists():
             self.state_file.parent.mkdir(parents=True,exist_ok=True)
             with self.state_file.open("x") as f: json.dump(self.state,f)
         if self.transport_store:self.transport_store.sync(self.read_state(),LAB_TABLES)
         super().__init__(("127.0.0.1",port),Handler)
+    def service_actions(self):
+        # serve_forever calls this on every loop turn; the supervisor watches it.
+        self.heartbeat=time.monotonic()
     def read_state(self):
         with self.lock:
             return json.loads(self.state_file.read_text()) if self.state_file else self.state

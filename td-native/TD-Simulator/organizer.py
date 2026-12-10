@@ -115,7 +115,9 @@ def serve(peer,port=8780):
                 else:raise ValueError("Unknown action.")
                 self.render(message,action=action,request=request)
             except (ValueError,KeyError) as e:self.render(str(e),action=action,request=request)
-    server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
-    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+    from control import WatchedHTTPServer
+    server=WatchedHTTPServer(("127.0.0.1",port),Handler)
+    thread=threading.Thread(target=server.serve_forever,daemon=True,name="organizer");thread.start()
+    server.thread=thread
     print(f"Simulated SAP Transport Organizer: http://127.0.0.1:{port} (server host only)",flush=True)
     return server
