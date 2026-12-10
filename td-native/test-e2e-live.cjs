@@ -242,8 +242,8 @@ try{
  const route=layout.routes.find(r=>r.from.startsWith('DEV/'));const eligible=state.body.eligibleByRoute[route.id];assert(eligible.length,'owner has eligible transports');
  if(docs.enabled){
    const move=requester.locator('#request');
-   await move.locator('select[name=routeId]').selectOption(route.id);
-   await move.locator('select[name=transportId]').selectOption(eligible[0]);
+   await move.locator('#request-pick').selectOption(route.id+' '+eligible[0]);
+   assert.equal(await move.locator('[name=transportId]').inputValue(),eligible[0],'one choice picks the transport and its route');
    await move.locator('textarea[name=reason]').fill('Lab acceptance test');
    await docs.shot(requester,'move-request','#request');
  }
@@ -253,7 +253,7 @@ try{
    const myRequest=requester.locator('#request-'+record.body.id);
    await requester.reload();
    await docs.shot(requester,'requester-pending',myRequest);
-   await myRequest.locator('summary').getByText('Withdraw request',{exact:true}).click();
+   await myRequest.locator('summary').getByText('Withdraw this request',{exact:true}).click();
    await docs.shot(requester,'requester-withdraw',myRequest);
    const appApprover=await browser.newPage({ignoreHTTPSErrors:true});
    await appApprover.goto(origin);
@@ -308,7 +308,7 @@ try{
    await docs.shot(requester,'requester-completed',requester.locator('#request-'+record.body.id));
    await page.reload();
    const evidence=page.locator('#history article').filter({hasText:payload.transportId}).first();
-   await evidence.getByText('View detailed log',{exact:true}).click();
+   await evidence.getByText('Import log',{exact:true}).click();
    await docs.shot(page,'implementor-log',evidence);
  }
  const reports=await ok('/api/reports');assert(reports.total>0);

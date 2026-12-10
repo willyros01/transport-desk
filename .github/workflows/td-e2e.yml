@@ -17,7 +17,7 @@ permissions:
 jobs:
   regression:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: td-native
@@ -45,7 +45,7 @@ jobs:
           mkdir -p test-results
           failed=0
           tests='test-e2e-live'
-          if [ "${{ inputs.full_regression }}" = true ] || [ "$GITHUB_REF_NAME" = td-next-release ] || [ "$GITHUB_REF_NAME" = td-e2e-validation-055 ] || [ "$GITHUB_REF_NAME" = td-e2e-validation-056 ]; then tests='test-install test-tls test-onboarding-handler test-onboarding test-owner-desktop test-simulator-control test-desktop-service test-desktop-ui test-e2e-live test-wizard-ipad'; fi
+          if [ "${{ inputs.full_regression }}" = true ] || [ "$GITHUB_REF_NAME" = td-next-release ] || [ "$GITHUB_REF_NAME" = td-e2e-validation-055 ] || [ "$GITHUB_REF_NAME" = td-e2e-validation-056 ]; then tests='test-install test-tls test-onboarding-handler test-onboarding test-owner-desktop test-simulator-control test-desktop-service test-desktop-ui test-e2e-live test-wizard-ipad test-everyday-ipad'; fi
           for t in $tests; do
             if node "$t.cjs" > "test-results/$t.log" 2>&1; then echo "PASS $t"; cat "test-results/$t.log"; else echo "FAIL $t"; cat "test-results/$t.log"; echo "::error title=$t failed::Stopped at the first failure: $t"; exit 1; fi
           done

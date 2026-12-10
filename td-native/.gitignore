@@ -2,4 +2,6 @@
 test-results/early-look/
 test-results/wizard-counts.json
 test-results/wizard-failure.png
+test-results/everyday-counts.json
+test-results/everyday-failure-*.png
 TD-Simulator/.venv

@@ -1,0 +1,37 @@
+# Everyday screens 0.5.6: pain points found and fixed
+
+How they were found: the real app in the TD Simulator lab (test-everyday-ipad.cjs harness), iPad gen 7 and
+iPhone 13 sizes with touch, as requester alice, approver Pat (in the app) and the lab approver (by email), the
+administrator, and a developer releasing in the TD Simulator organizer. Screens were captured before and after.
+Willy's rules applied: fewest taps, plain words, only what is needed on screen, progress always shown, entries kept,
+one tap works, messages stay next to their button.
+
+| # | What | Where | Fix |
+|---|------|-------|-----|
+| 1 | "Signed in." stayed under the first screen's title after every sign-in. | Every account, first screen | Removed. Signing in simply opens the screen. |
+| 2 | "Setup complete. Operations enabled." stayed on every screen forever; right after setup it was shown twice. | Line under the menu | Shown once, only right after setup finishes on that page; gone after the next menu tap. |
+| 3 | Header jargon: "Worker entry point DEV", "Automatic worker is starting." (even while imports ran), "Connected through SAP RFC to the configured entry system", a "Day · Auto" label. | Header, every screen | Removed. When SAP does not answer, one plain line says so ("SAP is not answering. TD shows what it last saw and tries again by itself.") in the import box. |
+| 4 | "My transports: No SAP user ID mapped. Contact administrator." for administrators and approvers who never ask for moves. | Home of admin / approver | The requester panel is shown only to people who may ask for moves. A requester without an SAP user gets one plain sentence saying why the list is empty and who can fix it. |
+| 5 | The request form opened on route QAS/200 → PRD/300 with "No unrequested transports in this queue"; a requester first had to change the route, then pick the transport (4 taps before typing). | Request a move | One list of her released transports, grouped by where each can go, the first already chosen; under it "Moves into QAS/200 (DEV/100 → QAS/200) after approval." Asking = reason + one tap. |
+| 6 | "My transports" listed every transport again with SAP owner and type, pushing the form down. | Requester home | Only transports not yet released are listed, folded: "Not released yet (N)". Released ones are in the picker. |
+| 7 | "Run at (optional)" date field always on screen. | Request a move | Folded under "Import later than right after approval". |
+| 8 | Request cards said "Awaiting Transport Approver" (a role code), "RC 0", "Ready to import"; every card had "Copy request reference"; administrators had an unconfirmed "Start import" on each card. | Requests list | Plain status through the whole life from the server (waiting for approval by <names>, approved — imports automatically at <time>, importing now, imported into QAS/200 (return code 0: success), denied by <name>: <reason>, withdrawn, failed with what to do); approvals by name; the reference only where the override token is used; manual import only through Import now with confirmation. |
+| 9 | Withdrawing needed a typed reason; the result appeared and then vanished with the next 5-second rebuild. | Requests list | Reason pre-filled "No longer needed" (editable); the result stays on the card. 2 taps. |
+| 10 | My Approvals showed transport → target and the requester, but not the route, owner, object count, the overlap warning or when it will import. "Decision reason (required for denial)". After Approve the card disappeared at the next refresh, taking the message with it. | My Approvals | Card shows what (transport, title, owner, number of objects), where (DEV/100 → QAS/200), who asks and why, when it imports, and the overlap warning. "Note (needed to deny)". Approve and Deny are large, one tap each; Deny with an empty note says what to do next to the button; the decided card stays with its result ("Approved. TD imports it automatically within a few seconds."). |
+| 11 | "Import now" used a browser confirm dialog (a pop-up that iPad Chrome can block and that covers the page) and was on screen even when nothing was due. | Main screen, admin | Shown only when something approved is due. An in-page confirmation names each transport and the target ("Import DEVK… into PRD/300 now, in this order?"), with Cancel; the result stays next to it. |
+| 12 | No plain statement of when the next import runs and what it will import. | Main screen | Import box: "Next import run at <time>: DEVK… into QAS/200." (also shown to requesters and approvers when their requests are in it). |
+| 13 | Dashboard tiles: "Transport landscape 8 Queue entries across discovered systems", "Visible requests", "RC 0 or 4", "Other return codes", "Worker health / Connected / Worker starting"; tile headings cut off on iPad ("Transpo landsca"). | Admin home | Five tiles in plain words from the server summary: Waiting for approval, Approved not yet imported (with the plan), Imported today, Needs attention, SAP systems (all answer / which one does not). Wrap, never cut off. |
+| 14 | Jello: every 5 seconds all panels were rebuilt (replaceChildren), so the page reflowed and jumped while scrolling; the refresh also stopped for good once any fold was opened; the main screen had two inner scroll boxes side by side on an 810 px iPad, so the page panned and the right column was cramped. | Main screen | Panels are built once and updated in place (only changed text; lists keep their elements by key); no refresh while a finger is on the screen, while scrolling, typing or while a button works; what is at the top of the screen stays in place when something above it changes; every 5 s while in use, every 30 s when idle, at once when coming back. One page scroll, one column below 1200 px wide, nothing wider than the screen (overflow-x clip), long words wrap. |
+| 15 | Import history said "RC 0 · via DEV · Scheduled"; "Read current host log" failed ("Cannot read properties of undefined (reading 'steps')"): it never worked. | Import history | "DEVK… · Imported into PRD/300 (return code 0: success)", "automatic" or "Import now by administrator"; "Read the SAP import log" shows the SAP import log lines. |
+| 16 | The queue panel listed all 53 transport numbers of QAS in one block. | Admin home | "QAS/200 · 53 transports waiting", the first eight and "and 45 more". Requesters and approvers do not see queues. |
+| 17 | Reports opened with a long title and six filter fields before the table. | Reports | "Reports"; search and status first; dates, requester and approver folded under "More filters"; "Show". Excel and CSV one tap each, message next to the button. |
+| 18 | Transport management had inner scroll boxes. | Transport management | One page scroll. |
+| 19 | Menu: "Reports" came before "Transport requests". | Menu | "Transports" first, then "Reports". |
+| 20 | After a long idle time the next refresh could take 30 s even after the person came back. | Main screen | The first touch, key or scroll brings the normal pace back at once. |
+
+Measured, no change needed: a transport released in the TD Simulator organizer appears in alice's list without
+reloading within a few seconds (one refresh). The approval email already shows what, where, who, why, when and the
+overlap warning, and a plain reply approves or denies (server work, item 7 and E4).
+
+Not changed: the Configure access and Email setup screens (administrator, rarely used) keep their forms; they were
+checked for width, inner scroll boxes and jumping only.
