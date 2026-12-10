@@ -27,10 +27,23 @@ try{
  const credential=await (await call('lab-credential',{})).json();
  assert.equal(credential.user,'TDLAB');assert.equal(credential.password,'test-only-pass');
  assert.deepEqual(credential.systems.map(s=>s.sid+'/'+s.client+':'+s.port),['DEV/100:3300','QAS/200:3301','PRD/300:3302']);
+ // An unexpected error inside a call is answered with a reason and the connection stays usable.
+ execFileSync(python,['-c',`
+import saprfclib
+from saprfclib.exceptions import AbapSystemFailure
+c=saprfclib.connect(ashost="127.0.0.1",port=3300,sysnr="00",client="100",user="TDLAB",passwd="test-only-pass",max_retries=0,read_timeout=5)
+try:
+    c.call("RFC_READ_TABLE",QUERY_TABLE="NO_SUCH_TABLE",FIELDS=[],OPTIONS=[]);raise SystemExit("expected a failure")
+except AbapSystemFailure as e:
+    assert "Lab DEV could not process RFC_READ_TABLE" in str(e),str(e)
+c.ping();c.close()
+`],{stdio:['ignore','ignore','inherit'],timeout:30000});
+ assert((await call('status')).ok,'the simulator keeps running after an unexpected error');
  assert((await call('stop',{})).ok);
  await new Promise((resolve,reject)=>{if(p.exitCode!==null)return resolve();p.once('exit',resolve);setTimeout(()=>reject(Error('Stop timed out')),7000).unref()});
  console.log('PASS simulator control: authenticated live status, random generation, invalid count rejection, graceful stop');
  console.log('PASS lab password hand-off answers only with the control token');
+ console.log('PASS an unexpected error in an RFC call is answered with a reason and the simulator keeps running');
 }finally{if(p.exitCode===null)p.kill();fs.rmSync(home,{recursive:true,force:true})}
 
 // The supervisor itself, without waiting for a real hang.
@@ -144,6 +157,18 @@ for port,sysnr,client,sid in [(3300,"00","100","DEV"),(3301,"01","200","QAS"),(3
  await stopFeedback.getByText('Landscape stopped.',{exact:true}).waitFor({timeout:30000});
  assert.equal((await control('sim-status')).state,'stopped');
  console.log('PASS simulator window stops the landscape normally');
+
+ const squatter=spawn(process.execPath,['-e','require("node:net").createServer().listen(3301,"127.0.0.1",()=>console.log("ready"))'],{stdio:['ignore','pipe','inherit']});
+ try{
+  await new Promise(r=>squatter.stdout.once('data',r));
+  await statusLine.getByText('Port 3301 (QAS/200) is in use by node (process '+squatter.pid+')',{exact:false}).waitFor({timeout:10000});
+  await page.locator('#simStart input').fill('test-only-pass');
+  await page.locator('#simStart button').click();
+  await page.locator('#simStart button + .action-feedback.error').getByText('Port 3301 is in use by node (process '+squatter.pid+')',{exact:false}).waitFor({timeout:20000});
+  assert(alive(squatter.pid),'a program that is not the simulator is never stopped');
+  for(const port of [3300,3302,8780,8781])assert(!await open(port),'nothing was started');
+ }finally{squatter.kill()}
+ console.log('PASS another program on a lab port: the window and Start name the port and the program, and nothing is stopped');
 }finally{
  for(const pgid of frozen){try{process.kill(-pgid,'SIGKILL')}catch{}}
  await control('sim-stop').catch(()=>{});

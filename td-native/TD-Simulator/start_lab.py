@@ -22,14 +22,18 @@ def write_json(path, payload):
         if os.path.exists(temp):os.unlink(temp)
 
 class Lifecycle:
-    """Process record for the desktop app and a logged reason for every exit."""
+    """A logged reason for every exit; with TD_LAB_RECORD_DIR (set by the desktop window)
+    also a process record and the last exit reason as files there."""
     def __init__(self, directory):
-        directory.mkdir(parents=True,exist_ok=True)
-        self.record=directory/"simulator-process.json"
-        self.exit_file=directory/"simulator-exit.json"
+        self.directory=Path(directory) if directory else None
+        if self.directory:
+            self.directory.mkdir(parents=True,exist_ok=True)
+            self.record=self.directory/"simulator-process.json"
+            self.exit_file=self.directory/"simulator-exit.json"
         self.reason=None
         self.finished=False
     def started(self, state_file):
+        if not self.directory:return
         pgid=os.getpgid(0) if hasattr(os,"getpgid") else os.getpid()
         write_json(self.record,{"pid":os.getpid(),"pgid":pgid,"script":str(Path(__file__).resolve()),
                                 "stateFile":str(Path(state_file).resolve()),"started":datetime.now().isoformat(timespec="seconds"),
@@ -38,6 +42,7 @@ class Lifecycle:
         if self.finished:return
         self.finished=True
         log(("Simulator stopped: " if expected else "Simulator stopped unexpectedly: ")+reason)
+        if not self.directory:return
         try:write_json(self.exit_file,{"reason":reason,"expected":expected,"at":datetime.now().isoformat(timespec="seconds"),"pid":os.getpid()})
         except OSError:pass
         try:
@@ -89,7 +94,7 @@ def install_diagnostics(lifecycle, done):
     def stop_signal(number,_frame):
         lifecycle.reason=lifecycle.reason or f"stop requested by signal {signal.Signals(number).name}"
         done.set()
-    signal.signal(signal.SIGTERM,stop_signal);signal.signal(signal.SIGINT,stop_signal)
+    signal.signal(signal.SIGTERM,stop_signal)
     if hasattr(signal,"SIGHUP"):
         def hang_up(number,frame):
             if sys.stdin is not None and sys.stdin.isatty():return stop_signal(number,frame)
@@ -105,7 +110,7 @@ def plain_start_error(error):
 def main():
     p=argparse.ArgumentParser();p.add_argument("--state-file",default=str(Path.home()/".td-rfc-lab"/"state.json"));p.add_argument("--generate",type=int,default=None,help="add 1–500 randomized requests before starting");p.add_argument("--seed",type=int,help="optional reproducible random seed");args=p.parse_args()
     if args.generate is not None and not 1<=args.generate<=500:p.error("--generate must be 1–500")
-    lifecycle=Lifecycle(Path(args.state_file).resolve().parent);done=threading.Event()
+    lifecycle=Lifecycle(os.environ.get("TD_LAB_RECORD_DIR"));done=threading.Event()
     install_diagnostics(lifecycle,done)
     try:store=TransportStore(os.environ.get("TD_LAB_TRANS_DIR") or default_root())
     except (OSError,ValueError) as error:
@@ -156,7 +161,7 @@ def main():
         lifecycle.finish(lifecycle.reason or "stop requested from TD Simulator",expected=True)
     except BaseException as error:
         if isinstance(error,(KeyboardInterrupt,SystemExit)):
-            lifecycle.finish(lifecycle.reason or "stop requested",expected=True)
+            lifecycle.finish(lifecycle.reason or ("stop requested with Ctrl+C" if isinstance(error,KeyboardInterrupt) else "stop requested"),expected=True)
         else:
             log("Simulator could not start: "+plain_start_error(error))
             traceback.print_exc(file=sys.stdout)

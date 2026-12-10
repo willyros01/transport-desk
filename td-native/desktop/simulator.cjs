@@ -98,6 +98,11 @@ async function status(){
    else{const last=readJSON(exitFile);if(last&&last.expected===false)note='The simulator stopped unexpectedly: '+last.reason}
    return {running:false,state:'stopped',message:'Landscape stopped',note,systems};
   }
+  if(control==='refused'&&!running){
+   // Not our simulator: another program holds a lab port.
+   for(const s of systems)if(s.state!=='refused'){const pid=portHolder(s.port);if(pid&&!isOurSimulator(pid))return {running:false,state:'port-busy',systems,
+    message:'Landscape stopped. Port '+s.port+' ('+s.sid+'/'+s.client+') is in use by '+describeProcess(pid)+'. Close it, then press Start.'}}
+  }
   if(control==='rejected'&&!running)return {running:false,state:'other',stoppable:true,systems,
    message:'Another TD Simulator, not started from this window, is using the lab ports. Stop it where it was started, or press Stop landscape.'};
   const parts=[];
@@ -173,7 +178,7 @@ async function startUnlocked(password){
  if(!password||password.length<8)throw Error('Enter a lab-only RFC password of at least 8 characters.');
  let current=await status();
  if(current.running)return current;
- if(current.state!=='stopped'||(record()&&alive(record().pid)))await stop();   // clean up a hung or leftover simulator first
+ if(!['stopped','port-busy'].includes(current.state)||(record()&&alive(record().pid)))await stop();   // clean up a hung or leftover simulator first
  for(const port of ALL_PORTS)if(await tcpOpen(port,500)==='open')throw Error('Port '+port+' is in use by '+describeHolder(port)+'. Close it, then press Start.');
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  const transportDir=prepareTransportDirectory();
@@ -184,7 +189,7 @@ async function startUnlocked(password){
  let offset=0;try{offset=fs.statSync(logFile).size}catch{}
  const log=fs.openSync(logFile,'a',0o600);let child,exited=null;
  try{
-  child=spawn(python,[script,'--state-file',path.join(root,'state.json')],{detached:true,windowsHide:true,stdio:['ignore',log,log],env:{...process.env,TD_LAB_TRANS_DIR:transportDir,TD_LAB_RFC_PASSWORD:password,TD_LAB_CONTROL_TOKEN:controlToken}});
+  child=spawn(python,[script,'--state-file',path.join(root,'state.json')],{detached:true,windowsHide:true,stdio:['ignore',log,log],env:{...process.env,TD_LAB_TRANS_DIR:transportDir,TD_LAB_RFC_PASSWORD:password,TD_LAB_CONTROL_TOKEN:controlToken,TD_LAB_RECORD_DIR:root}});
   child.on('error',e=>{exited=e.message});child.on('exit',code=>{exited=code});child.unref();
  }finally{fs.closeSync(log)}
  const deadline=Date.now()+30000;   // a first start also creates the sample transports
