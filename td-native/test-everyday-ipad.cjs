@@ -403,6 +403,8 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
         if (Math.abs(box.top - top) > 1 || Math.abs(box.left - left) > 1) out.push('moved ' + Math.round(box.top - top) + ' px: ' + element.tagName + ' ' + (element.textContent || '').trim().slice(0, 40));
       }
       if (out.length) out.push('sections: ' + [...document.querySelectorAll('#work-view section, #work-view .tiles')].filter(e => e.getClientRects().length).map(e => (e.id || e.className) + '@' + Math.round(e.getBoundingClientRect().top) + '+' + Math.round(e.getBoundingClientRect().height)).join(', '));
+      // overflow-x: clip hides a too-wide element instead of widening the page, so look for cut-off elements too.
+      for (const element of document.querySelectorAll('main *')) if (element.getClientRects().length && element.getBoundingClientRect().right > innerWidth + 1 && !element.closest('.report-scroll')) out.push('cut off on the right: ' + element.tagName + (element.id ? '#' + element.id : '') + ' ' + (element.textContent || '').trim().slice(0, 30));
       if (document.documentElement.scrollWidth > innerWidth) out.push('page is ' + document.documentElement.scrollWidth + ' px wide in a ' + innerWidth + ' px window');
       return [...new Set(out)].slice(-9);
     });
@@ -436,6 +438,19 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       }
       await page.setViewportSize(page === pat ? {width: 390, height: 844} : {width: 810, height: 1080});
     }
+    console.log('The largest text size (A++) fits every everyday screen at iPad and phone sizes');
+    for (const [name, page, nav] of [['requester home', alice, null], ['approver home', pat, null], ['administrator home', admin, '#show-work'], ['reports', admin, '#show-reports'], ['transport management', admin, '#show-transports']]) {
+      if (nav) { await page.locator(nav).tap(); await sleep(1000); }
+      await page.evaluate(() => { document.documentElement.dataset.text = 'extra'; });
+      for (const [size, width, height] of sizes) {
+        await page.setViewportSize({width, height}); await sleep(200);
+        const wide = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth, [...document.querySelectorAll('main *')].filter(e => e.getClientRects().length && e.getBoundingClientRect().right > innerWidth + 1 && !e.closest('.report-scroll')).map(e => e.tagName + (e.id ? '#' + e.id : '')).slice(0, 5)]);
+        assert(wide[0] <= wide[1] && !wide[2].length, name + ' with A++ on ' + size + ': ' + JSON.stringify(wide));
+      }
+      await page.evaluate(() => { document.documentElement.dataset.text = 'large'; });
+      await page.setViewportSize(page === pat ? {width: 390, height: 844} : {width: 810, height: 1080});
+    }
+    await admin.locator('#show-work').tap();
     console.log('No jello while new data arrives above what the approver is reading on a phone');
     // Scroll into the middle of the requests list: the new request is added above what is read (in My Approvals
     // and at the top of the list), so nothing on screen may move.
