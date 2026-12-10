@@ -13,9 +13,6 @@
       <p class="brand"><span class="brand-mark" aria-hidden="true"><img src="td-approved-logo.png" alt=""></span><span>Transport Desk</span> <span class="version">0.5.6</span><span id="theme-toggle" class="appearance" aria-live="polite">Auto</span><button type="button" id="text-toggle" class="appearance" aria-label="Change text size">A+</button></p>
       <h1>Transport management</h1>
       <p class="tagline">SAP landscape · Change control · Approval workflow</p>
-      <p>Worker entry point <strong id="entry-system">Not yet discovered</strong></p>
-      <p id="scheduler-status" role="status"></p>
-      <p id="connection">Sign in to check the DEV connection.</p>
       <div id="session" class="session"></div>
     </header>
     <p id="message" role="status" hidden></p>
@@ -52,8 +49,8 @@
     </section>
     <div id="workspace" hidden>
     <nav aria-label="Transport Desk">
+      <button id="show-work" type="button">Transports</button>
       <button id="show-reports" class="secondary" type="button" hidden>Reports</button>
-      <button id="show-work" type="button">Transport requests</button>
       <button id="show-setup" class="secondary" type="button" hidden>Installation setup</button>
       <button id="show-admin" class="secondary" type="button" hidden>Configure access</button>
       <button id="show-email" class="secondary" type="button" hidden>Email setup</button>
@@ -252,51 +249,73 @@
         <button>Add to target queue</button>
       </form></div>
     </section>
-    <div id="work-view"><h2 id="work-title">Transport operations</h2><div class="operations-panes"><div class="operations-data" tabindex="0" aria-label="Landscape, queues and history">
-      <div id="overview" class="overview" aria-label="Operational overview">
-        <section class="metric"><h2><span class="metric-icon blue">↔</span> Transport landscape</h2><strong id="metric-systems" class="metric-value">—</strong><p>Queue entries across discovered systems</p><div id="metric-queues"></div></section>
-        <section class="metric"><h2><span class="metric-icon amber">◷</span> Change requests</h2><div class="metric-pair"><div><strong id="metric-requests" class="metric-value">—</strong><p>Visible requests</p></div><div><strong id="metric-approvals" class="metric-value">—</strong><p>Your approvals</p></div></div><div id="metric-request-status"></div></section>
-        <section class="metric"><h2><span class="metric-icon green">✓</span> Import performance</h2><div class="metric-pair"><div><strong id="metric-success" class="metric-value">—</strong><p>RC 0 or 4</p></div><div><strong id="metric-failure" class="metric-value">—</strong><p>Other return codes</p></div></div><div id="metric-import-bar" class="progress-track" aria-label="Successful imports"><span></span></div><p id="metric-import-summary"></p></section>
-        <section class="metric"><h2><span class="metric-icon purple">●</span> Worker health</h2><strong id="metric-health" class="metric-value">—</strong><p id="metric-scheduler"></p><ul id="metric-system-status" class="status-list"></ul></section>
+    <div id="work-view">
+      <h2 id="work-title" class="visually-hidden" tabindex="-1">Transports</h2>
+      <section id="import-plan" class="card plan" aria-labelledby="plan-heading" hidden>
+        <h2 id="plan-heading" class="visually-hidden">Next import</h2>
+        <p id="connection" class="warning" role="status" hidden></p>
+        <p id="plan-text" role="status"></p>
+        <button id="worker" type="button" hidden>Import now…</button>
+        <div id="import-confirm" class="confirm" hidden>
+          <div id="import-confirm-list"></div>
+          <button id="import-cancel" type="button" class="secondary">Cancel</button>
+        </div>
+        <p id="worker-status" class="feedback" role="status" aria-live="polite"></p>
+      </section>
+      <div id="overview" class="tiles" aria-label="Today at a glance" hidden></div>
+      <div class="operations-panes">
+        <div class="operations-actions">
+          <section id="review-panel" class="card" aria-labelledby="review-heading" hidden>
+            <h2 id="review-heading">My Approvals</h2>
+            <div id="inbox"></div>
+          </section>
+          <section id="new-request" class="card" aria-labelledby="new-heading" hidden>
+            <h2 id="new-heading">Ask to move a transport</h2>
+            <p id="my-sap-id" class="hint" hidden></p>
+            <div id="request-body">
+              <p id="request-none" class="hint" hidden></p>
+              <form id="request" novalidate>
+                <label>Transport<select id="request-pick" name="pick"></select></label>
+                <p id="request-where" class="hint"></p>
+                <input type="hidden" name="routeId"><input type="hidden" name="transportId">
+                <label id="request-force-label" class="check" hidden><input name="force" type="checkbox"><span>I ask for a forced transport on this return route.</span></label>
+                <label>Why (the approver reads this)<textarea name="reason" rows="2" maxlength="500"></textarea></label>
+                <details id="request-later" class="later"><summary>Import later than right after approval</summary>
+                  <label>Not before<input name="runAt" type="datetime-local"></label>
+                </details>
+                <button id="request-send" type="submit">Ask for approval</button>
+                <p id="request-status" class="feedback" role="status" aria-live="polite"></p>
+              </form>
+              <details id="not-released" hidden><summary>Not released yet</summary><p class="hint">Release these in SAP first; then they can be moved.</p><ul id="my-transport-list"></ul></details>
+            </div>
+          </section>
+          <section id="requests-panel" class="card" aria-labelledby="requests-heading" hidden>
+            <h2 id="requests-heading">My requests</h2>
+            <div id="requests"></div>
+          </section>
+        </div>
+        <div class="operations-data">
+          <section id="queues-panel" class="card" aria-labelledby="queues-heading" hidden>
+            <h2 id="queues-heading">Import queues in SAP</h2>
+            <div id="queues" class="grid"></div>
+          </section>
+          <section id="history-panel" class="card" aria-labelledby="history-heading" hidden><h2 id="history-heading">Import history</h2><div id="history"></div></section>
+        </div>
       </div>
-    <section class="card" aria-labelledby="queues-heading">
-      <h2 id="queues-heading">Transport queues</h2>
-      <div id="queues" class="grid"></div>
-    </section>
-    <section class="card" aria-labelledby="history-heading"><h2 id="history-heading">Import history</h2><div id="history"></div></section></div><div class="operations-actions" tabindex="0" aria-label="Transport actions and requests">
-    <section class="card" id="my-transport-panel"><h2>My transports</h2><p id="my-sap-id"></p><div id="my-transport-list"></div></section><div class="grid workspace">
-      <section id="new-request" class="card" aria-labelledby="new-heading">
-        <h2 id="new-heading">Request a move</h2>
-        <form id="request">
-          <label>Route<select name="routeId" required></select></label>
-          <label>Released transport<select name="transportId" required></select></label>
-          <label id="request-force-label" class="check" hidden><input name="force" type="checkbox"><span>I explicitly request a forced transport on this return route.</span></label>
-          <label>Reason<textarea name="reason" rows="2" maxlength="500" required></textarea></label>
-          <label>Run at (optional)<input name="runAt" type="datetime-local"></label>
-          <button>Submit request</button>
-        </form>
-      </section>
-      <section class="card" aria-labelledby="review-heading">
-        <h2 id="review-heading">My Approvals</h2>
-        <div id="inbox"></div>
-        <h2 class="sub-heading">Transport requests</h2>
-        <div id="requests"></div>
-        <button id="worker" class="secondary" type="button" hidden>Import now</button>
-      </section>
-    </div>
-    </div></div>
     </div>
     <section id="reports-view" class="card" hidden>
-      <h2>Transport register &amp; audit reports</h2>
-      <p>One row per movement request, plus visible catalog entries without a request. Dates are UTC. Export includes every matching row, not just the current page.</p>
+      <h2>Reports</h2>
+      <p>One row per request, plus released transports nobody has asked to move. Downloads include every matching row.</p>
       <form id="report-filters" class="report-filters">
-        <label>Request date from (UTC)<input type="date" name="from"></label>
-        <label>Request date to (UTC)<input type="date" name="to"></label>
+        <label>Search transport, person, note or system<input name="search" maxlength="200" type="search"></label>
         <label>Status<select name="status"><option value="">All statuses</option><option>Pending</option><option>Errors</option><option>Not requested</option><option>Pending approval</option><option>Scheduled</option><option>Ready to import</option><option>Import in progress</option><option>Outcome uncertain</option><option>Imported</option><option>Imported with warnings</option><option>Failed</option><option>Denied</option><option>Withdrawn</option></select></label>
+        <details class="more-filters"><summary>More filters (dates, requester, approver)</summary>
+        <label>Asked from (UTC date)<input type="date" name="from"></label>
+        <label>Asked until (UTC date)<input type="date" name="to"></label>
         <label>Requester (name or ID)<input name="requester" maxlength="100" type="search"></label>
-        <label>Approver / decision maker (name or ID)<input name="approver" maxlength="100" type="search"></label>
-        <label>Search transport, user, notes or system<input name="search" maxlength="200" type="search"></label>
-        <button type="submit">Apply filters</button><button type="reset" class="secondary">Clear filters</button>
+        <label>Approver (name or ID)<input name="approver" maxlength="100" type="search"></label>
+        </details>
+        <div class="report-tools"><button type="submit">Show</button><button type="reset" class="secondary">Clear filters</button></div>
       </form>
       <div class="report-tools"><button id="report-excel" type="button">Download Excel (.xlsx)</button><button id="report-csv" type="button" class="secondary">Download CSV (.csv)</button></div>
       <p id="report-summary" role="status" aria-live="polite"></p>

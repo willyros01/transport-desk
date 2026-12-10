@@ -2,8 +2,6 @@
 
 const $ = selector => document.querySelector(selector);
 const form = $('#request');
-const routeSelect = form.elements.routeId;
-const transportSelect = form.elements.transportId;
 const message = $('#message');
 const focusId = new URLSearchParams(location.search).get('request');
 let state;
@@ -72,148 +70,337 @@ function action(label, handler, fallback) {
   return button;
 }
 
-function showTransports() {
-  const selected = transportSelect.value;
-  const route = state.requestRoutes.find(item => item.id === routeSelect.value);
-  $('#request-force-label').hidden=!route?.forceOnly;form.elements.force.required=Boolean(route?.forceOnly);if(!route?.forceOnly)form.elements.force.checked=false;
-  const ready = route ? (state.eligibleByRoute[route.id]||[]).filter(id=>!state.occupied.some(item=>item.transportId===id&&item.to===route.to)) : [];
-  transportSelect.replaceChildren(...ready.map(id => new Option(id + ' · ' +
-    (state.samples.find(item => item.id === id)?.description || id), id)));
-  if (ready.includes(selected)) transportSelect.value = selected;
-  if (!ready.length) transportSelect.append(new Option('No unrequested transports in this queue', ''));
-  form.querySelector('button').disabled = !ready.length || form.hasAttribute('aria-busy');
+// ---- Everyday screens (0.5.6): requests, approvals, imports --------------------------------------------------
+// Rules: panels are built once and then updated in place (only changed text is written, lists keep their
+// elements by key), never while someone touches, scrolls or types; the scroll position and what is on screen
+// stay where they are; every message stays next to its button.
+const put = (element, text) => { text = text ?? ''; if (element.textContent !== text) element.textContent = text; };
+const show = (element, visible) => { if (element.hidden === visible) element.hidden = !visible; };
+const say = (element, text, kind = '') => { put(element, text); element.classList.toggle('error', kind === 'error'); element.classList.toggle('ok', kind === 'ok'); };
+const feedbackNode = () => { const p = node('p', '', 'feedback'); p.setAttribute('role', 'status'); p.setAttribute('aria-live', 'polite'); return p; };
+const dateFormat = new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short'});
+const when = value => { const date = new Date(value); return Number.isFinite(date.getTime()) ? dateFormat.format(date) : ''; };
+const FINISHED = ['imported', 'warnings', 'failed', 'withdrawn', 'denied'];
+const decided = new Map(); // decisions made on this page: the card stays with its result until the view is left
+
+// Keeps one element per key, creates and removes only what changed and moves an element only when the order changed.
+function syncList(container, items, keyOf, make, update, emptyText) {
+  const existing = new Map([...container.children].filter(child => child.dataset.key).map(child => [child.dataset.key, child]));
+  const wanted = items.map(item => {
+    const key = keyOf(item);
+    let element = existing.get(key);
+    if (!element) { element = make(item); element.dataset.key = key; }
+    existing.delete(key);
+    update(element, item);
+    return element;
+  });
+  for (const element of existing.values()) element.remove();
+  let empty = container.querySelector(':scope > .empty');
+  if (wanted.length) empty?.remove();
+  else if (!empty) container.append(node('p', emptyText, 'empty'));
+  else put(empty, emptyText);
+  wanted.forEach((element, index) => { if (container.children[index] !== element) container.insertBefore(element, container.children[index] || null); });
 }
 
-function requestCard(record, review = false) {
-  const card = node('article', null, 'record');
-  card.id = 'request-' + record.id + (review ? '-review' : '');
-  card.tabIndex = -1;
-  const next = record.override ? undefined : record.route.approvers[record.approvals.length];
-  const operation = state.operations?.find(item => item.requestId === record.id);
-  const imported = state.attempts.find(attempt => attempt.requestId === record.id);
-  const scheduled = Date.parse(record.runAt) > Date.now();
-  card.append(node('h3', record.transportId + ' → ' + record.route.to),
-    node('p', (record.force?.enabled?'FORCED TRANSPORT · ':'')+'Requested by ' + record.requesterName), node('p', record.reason));
-  const reference=action('Copy request reference',async report=>{try{await navigator.clipboard.writeText(record.id);report('Request reference copied.');}catch{report('Copy manually: '+record.id);}});card.append(reference);
-  for (const approval of record.approvals) {
-    card.append(node('p', approval.role + ' approved by ' + approval.actorName + (approval.reason ? ' · ' + approval.reason : '')));
-  }
-  if (record.override) card.append(node('p', 'Token override by ' + record.override.actorName +
-    ' · ' + record.override.reason + ' · ' + new Date(record.override.at).toLocaleString()));
-  if (record.cancellation) card.append(node('p', 'Withdrawn by ' + record.cancellation.actorName + ' · ' + record.cancellation.reason));
-  else if (record.rejection && !record.override) card.append(node('p', 'Denied by ' + record.rejection.actorName +
-    (record.rejection.reason ? ' · ' + record.rejection.reason : '')));
-  else if (imported) card.append(node('p', imported.result + ' · RC ' + imported.code));
-  else if (operation) card.append(node('p', operation.status + (operation.lastError ? ' · ' + operation.lastError : '')));
-  else if (next) card.append(node('p', 'Awaiting ' + next));
-  else card.append(node('p', scheduled ? 'Scheduled for ' + new Date(record.runAt).toLocaleString() : 'Ready to import'));
+function busyButton(button, on) { button.disabled = on; if (on) button.setAttribute('aria-busy', 'true'); else button.removeAttribute('aria-busy'); }
 
-  if (review) {
-    const actions = node('div', null, 'actions');
-    const reason = node('textarea');
-    reason.rows = 2;
-    reason.maxLength = 500;
-    const reasonLabel = node('label', 'Decision reason (required for denial)');
-    reasonLabel.append(reason);
-    card.append(reasonLabel);
-    for (const [label, decision] of [['Approve', 'approve'], ['Deny', 'reject']]) {
-      actions.append(action(label, async report => {
-        await api('/api/approve', {id: record.id, role: next, decision, reason: reason.value});
-        await refresh();
-        report(record.transportId + (decision === 'approve' ? ' approved.' : ' denied.'));
-      }, $('#review-heading')));
-    }
-    if (session.ssoConfigured && (typeof record.route.isProduction==='boolean'?record.route.isProduction:record.route.id==='qa-prd') && state.approvalPolicy.requirePrdMfa) {
-      const verify = node('a', 'Verify for PRD', 'button');
-      verify.href = '/auth/login?verify=1&request=' + encodeURIComponent(record.id);
-      actions.append(verify);
-    }
-    card.append(actions);
-  } else if (!record.cancellation && (!record.rejection || record.override) && !imported && !next && session.user.admin) {
-    const button = action(operation ? 'Check import status' : 'Start import', async report => {
-      const attempt = await api('/api/dev/import', {id: record.id});
+// What, where, who, why and when, for a request (My requests) or for a decision (My Approvals).
+function makeRequestCard(record) {
+  const card = node('article', null, 'record request');
+  card.id = 'request-' + record.id; card.tabIndex = -1;
+  const parts = card.parts = {title: node('h3'), meta: node('p', '', 'meta'), status: node('p', '', 'status'), detail: node('p', '', 'detail'),
+    why: node('p', '', 'why'), approvals: node('p', '', 'meta'), warnings: node('div', null, 'warnings')};
+  card.append(...Object.values(parts));
+  const withdraw = parts.withdraw = node('details', null, 'withdraw');
+  withdraw.append(node('summary', 'Withdraw this request'));
+  const form = node('form'), label = node('label', 'Reason'), reason = node('textarea'), button = node('button', 'Withdraw');
+  reason.rows = 2; reason.maxLength = 500; reason.required = true; reason.value = 'No longer needed'; label.append(reason);
+  form.append(label, button); withdraw.append(form);
+  const feedback = parts.feedback = feedbackNode();
+  card.append(withdraw, feedback);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (button.disabled) return;
+    busyButton(button, true); say(feedback, 'Withdrawing…');
+    try {
+      await api('/api/cancel', {id: record.id, reason: reason.value});
+      withdraw.open = false;
+      say(feedback, 'Withdrawn. Nothing will be imported.', 'ok');
       await refresh();
-      report(attempt.transportId + ' · ' + attempt.result + ' · RC ' + attempt.code, attempt.code >= 8);
-    }, $('#review-heading'));
-    button.disabled = scheduled;
-    card.append(button);
-  }
-  if (!review && !record.cancellation && !imported && !record.override && state.overrideConfigured) {
-    const details = node('details');
-    details.append(node('summary', 'Approve with override token'));
-    const overrideForm = node('form');
-    const token = node('input');
-    token.type = 'password';
-    token.autocomplete = 'off';
-    token.required = true;
-    const tokenLabel = node('label', 'Override token');
-    tokenLabel.append(token);
-    const reason = node('textarea');
-    reason.required = true;
-    reason.maxLength = 500;
-    const reasonLabel = node('label', 'Mandatory override reason');
-    reasonLabel.append(reason);
-    const submit = node('button', 'Approve with token');
-    overrideForm.append(tokenLabel, reasonLabel, submit);
-    overrideForm.addEventListener('submit', async event => {
-      event.preventDefault();
-      submit.disabled = true;
-      notice('Submitting approval…', false, submit);
-      try {
-        await api('/api/override', {id: record.id, token: token.value, reason: reason.value});
-        token.value = '';
-        await refresh();
-        notice('Request approved by token override. Your identity and reason were recorded.',false,submit,document.getElementById(card.id)?.querySelector('h3') || $('#review-heading'));
-      } catch (failure) { token.value = ''; notice(failure.message, true, submit); }
-      finally { submit.disabled = false; }
-    });
-    details.append(overrideForm);
-    card.append(details);
-  }
-  if (!review && !record.cancellation && !imported && (!operation || operation.status === 'Prepared') && (session.user.admin || record.requesterId === session.user.id)) {
-    const details = node('details'); details.append(node('summary', 'Withdraw request'));
-    const form = node('form'), label = node('label', 'Withdrawal reason'), reason = node('textarea'); reason.required = true; reason.maxLength = 500; label.append(reason);
-    const button = node('button', 'Withdraw request'); form.append(label, button);
-    form.addEventListener('submit', async event => { event.preventDefault(); button.disabled = true; notice('Withdrawing request…',false,button); try { await api('/api/cancel', {id: record.id, reason: reason.value}); await refresh(); notice('Request withdrawn. Its audit record was retained.',false,button,document.getElementById(card.id)?.querySelector('h3') || $('#review-heading')); } catch (failure) { notice(failure.message, true,button); } finally { button.disabled = false; } });
-    details.append(form); card.append(details);
-  }
+    } catch (failure) { say(feedback, failure.message, 'error'); }
+    finally { busyButton(button, false); }
+  });
+  if (state?.overrideConfigured) card.append(overrideDetails(record, card));
   return card;
 }
-
-function renderOverview(state) {
-  const queues=Object.entries(state.queues||{}), total=queues.reduce((n,[,items])=>n+items.length,0);
-  $('#metric-systems').textContent=total;
-  const max=Math.max(1,...queues.map(([,items])=>items.length));
-  $('#metric-queues').replaceChildren(...queues.map(([system,items])=>{
-    const row=node('div',null,'queue-meter'), line=node('div',null,'metric-line');
-    line.append(node('span',system),node('strong',String(items.length)));
-    const bar=node('div',null,'progress-track'), fill=node('span');fill.style.width=(100*items.length/max)+'%';bar.append(fill);row.append(line,bar);return row;
-  }));
-  $('#metric-requests').textContent=state.requests.length;
-  $('#metric-approvals').textContent=state.requests.filter(r=>r.canReview).length;
-  const completed=new Set(state.attempts.map(a=>a.requestId));
-  const open=state.requests.filter(r=>!completed.has(r.id)&&!r.cancellation&&(!r.rejection||r.override)).length;
-  $('#metric-request-status').textContent=open+' open · '+state.requests.filter(r=>r.rejection).length+' denied · '+state.requests.filter(r=>r.cancellation).length+' withdrawn';
-  const good=state.attempts.filter(a=>[0,4].includes(a.code)).length,bad=state.attempts.length-good;
-  $('#metric-success').textContent=good;$('#metric-failure').textContent=bad;
-  $('#metric-import-bar span').style.width=(state.attempts.length?100*good/state.attempts.length:0)+'%';
-  $('#metric-import-summary').textContent=state.attempts.length?good+' of '+state.attempts.length+' visible attempts returned RC 0 or 4':'No import attempts yet';
-  $('#metric-health').textContent=state.connectionMode==='sap'&&!state.scheduler.lastError&&!Object.values(state.systemStatus||{}).some(s=>s.online===false)?'Connected':'Attention';
-  $('#metric-scheduler').textContent=state.scheduler.lastError|| (state.scheduler.lastRun?'Last worker cycle: '+new Date(state.scheduler.lastRun).toLocaleString():'Worker starting');
-  $('#metric-system-status').replaceChildren(...queues.map(([system])=>{
-    const online=state.systemStatus?.[system]?.online;
-    const li=node('li'),dot=node('span',online===true?'●':online===false?'●':'○',online===true?'status-good':online===false?'status-bad':'status-unknown');
-    li.append(dot,node('span',system+' — '+(online===true?'Online':online===false?'Unavailable':'Not reported')));return li;
-  }));
+function updateRequestCard(card, record) {
+  const parts = card.parts;
+  put(parts.title, record.transportId + (record.transportDescription ? ' · ' + record.transportDescription : ''));
+  put(parts.meta, record.routeLabel + ' · asked by ' + record.requesterName + ' · ' + when(record.createdAt));
+  put(parts.status, (record.force?.enabled ? 'Forced return. ' : '') + record.statusText);
+  const statusClass = 'status s-' + record.status; if (parts.status.className !== statusClass) parts.status.className = statusClass;
+  put(parts.detail, record.statusDetail); show(parts.detail, Boolean(record.statusDetail) && !(record.status === 'waiting' && record.statusDetail.startsWith('Requested ')) && !/^Into [^ ]+\.$/.test(record.statusDetail));
+  put(parts.why, 'Why: ' + record.reason);
+  const approvals = record.approvals.map(item => 'Approved by ' + item.actorName + (item.via === 'email' ? ' by email' : '') + (item.reason ? ': ' + item.reason : ''));
+  if (record.override) approvals.push('Approved with the override token by ' + record.override.actorName + ': ' + record.override.reason);
+  put(parts.approvals, approvals.join(' · ')); show(parts.approvals, approvals.length > 0);
+  const warnings = FINISHED.includes(record.status) ? [] : overlapTexts(record);
+  syncList(parts.warnings, warnings, text => text, text => node('p', text, 'warning'), (element, text) => put(element, text), '');
+  parts.warnings.querySelector('.empty')?.remove();
+  const canWithdraw = !FINISHED.includes(record.status) && !['importing', 'uncertain'].includes(record.status) && (session.user.admin || record.requesterId === session.user.id);
+  show(parts.withdraw, canWithdraw);
+  const override = card.querySelector('details.override');
+  if (override) show(override, Boolean(state.overrideConfigured) && !FINISHED.includes(record.status) && !record.override && !['importing', 'uncertain'].includes(record.status));
 }
+function overlapTexts(record) {
+  return [...(record.overlap?.warnings || []).map(item => '⚠ ' + item.text), ...(record.overlap?.error ? [record.overlap.error] : [])];
+}
+function overrideDetails(record, card) {
+  const details = node('details', null, 'override');
+  details.append(node('summary', 'Approve with override token'));
+  const form = node('form'), token = node('input'), tokenLabel = node('label', 'Override token'), reason = node('textarea'), reasonLabel = node('label', 'Reason (required)');
+  token.type = 'password'; token.autocomplete = 'off'; token.required = true; tokenLabel.append(token);
+  reason.required = true; reason.maxLength = 500; reasonLabel.append(reason);
+  const submit = node('button', 'Approve with token'), copy = node('button', 'Copy request reference', 'secondary'), feedback = feedbackNode();
+  copy.type = 'button';
+  copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(record.id); say(feedback, 'Request reference copied.', 'ok'); } catch { say(feedback, 'Request reference: ' + record.id); } });
+  form.append(tokenLabel, reasonLabel, submit, copy, feedback);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    busyButton(submit, true); say(feedback, 'Approving…');
+    try { await api('/api/override', {id: record.id, token: token.value, reason: reason.value}); token.value = ''; say(feedback, 'Approved with the override token. Your name and reason were recorded.', 'ok'); await refresh(); }
+    catch (failure) { token.value = ''; say(feedback, failure.message, 'error'); }
+    finally { busyButton(submit, false); }
+  });
+  details.append(form);
+  return details;
+}
+
+function importWhen(record) {
+  const every = state.importPlan?.intervalSeconds;
+  return Date.parse(record.runAt) > Date.now() ? 'Imports automatically after approval, not before ' + when(record.runAt) + '.' :
+    'Imports automatically right after approval' + (every ? ' (TD checks every ' + every + ' seconds).' : '.');
+}
+function makeReviewCard(record) {
+  const card = node('article', null, 'record review');
+  card.id = 'request-' + record.id + '-review'; card.tabIndex = -1;
+  const parts = card.parts = {title: node('h3'), where: node('p', '', 'where'), what: node('p', '', 'meta'), who: node('p', '', 'why'), when: node('p', '', 'meta'), warnings: node('div', null, 'warnings')};
+  card.append(...Object.values(parts));
+  const note = node('textarea'), noteLabel = node('label', 'Note (needed to deny)');
+  note.rows = 2; note.maxLength = 500; noteLabel.append(note);
+  const actions = node('div', null, 'actions'), approve = node('button', 'Approve'), deny = node('button', 'Deny', 'deny');
+  approve.type = deny.type = 'button';
+  const feedback = parts.feedback = feedbackNode();
+  actions.append(approve, deny);
+  card.append(noteLabel, actions, feedback);
+  parts.noteLabel = noteLabel; parts.actions = actions;
+  const decide = async (button, decision) => {
+    const current = card.record;
+    if (approve.disabled) return;
+    if (decision === 'reject' && !note.value.trim()) { say(feedback, 'Write in the note why you deny it, then tap Deny.', 'error'); note.focus(); return; }
+    busyButton(approve, true); busyButton(deny, true); button.setAttribute('aria-busy', 'true');
+    say(feedback, decision === 'approve' ? 'Approving…' : 'Denying…');
+    try {
+      const role = current.route.approvers[current.approvals.length];
+      const updated = await api('/api/approve', {id: current.id, role, decision, reason: note.value});
+      const more = decision === 'approve' && updated.approvals.length < updated.route.approvers.length;
+      const text = decision === 'reject' ? 'Denied. ' + current.requesterName + ' is told why. Nothing will be imported.' :
+        more ? 'Approved. It now needs the next approval.' :
+        'Approved. ' + (Date.parse(current.runAt) > Date.now() ? 'TD imports it automatically at ' + when(current.runAt) + '.' : 'TD imports it automatically within a few seconds.');
+      decided.set(current.id, {text, at: Date.now()});
+      say(feedback, text, 'ok');
+      show(actions, false); show(noteLabel, false);
+      await refresh();
+    } catch (failure) { say(feedback, failure.message, 'error'); }
+    finally { busyButton(approve, false); busyButton(deny, false); }
+  };
+  approve.addEventListener('click', () => decide(approve, 'approve'));
+  deny.addEventListener('click', () => decide(deny, 'reject'));
+  if (session.ssoConfigured) { const verify = node('a', 'Verify for production', 'button'); verify.href = '/auth/login?verify=1&request=' + encodeURIComponent(record.id); verify.hidden = true; parts.verify = verify; actions.append(verify); }
+  return card;
+}
+function updateReviewCard(card, record) {
+  card.record = record;
+  const parts = card.parts, done = decided.get(record.id);
+  put(parts.title, record.transportId + (record.transportDescription ? ' · ' + record.transportDescription : ''));
+  put(parts.where, 'Move ' + record.routeLabel);
+  put(parts.what, 'Owner ' + (record.sapOwner || 'unknown') + (Number.isInteger(record.objectCount) ? ' · ' + record.objectCount + (record.objectCount === 1 ? ' object' : ' objects') : ''));
+  put(parts.who, record.requesterName + ' asks: ' + record.reason);
+  put(parts.when, done ? record.statusText : importWhen(record));
+  syncList(parts.warnings, overlapTexts(record), text => text, text => node('p', text, 'warning'), (element, text) => put(element, text), '');
+  parts.warnings.querySelector('.empty')?.remove();
+  show(parts.actions, !done); show(parts.noteLabel, !done);
+  if (done) say(parts.feedback, done.text, 'ok');
+  if (parts.verify) show(parts.verify, (typeof record.route.isProduction === 'boolean' ? record.route.isProduction : false) && Boolean(state.approvalPolicy?.requirePrdMfa));
+}
+
+// The single "what to move" choice: each released transport of mine, grouped by the route it can take.
+let pickerSignature = '';
+function routeOrder(routes) {
+  const targets = new Set(routes.map(route => route.to));
+  return [...routes].sort((a, b) => Number(targets.has(a.from)) - Number(targets.has(b.from)) || a.label.localeCompare(b.label));
+}
+function paintPicker() {
+  const picker = $('#request-pick');
+  const groups = routeOrder(state.requestRoutes).map(route => ({route, ids: (state.eligibleByRoute[route.id] || []).filter(id => !state.occupied.some(item => item.transportId === id && item.to === route.to))}))
+    .filter(group => group.ids.length);
+  const describe = id => { const t = state.samples.find(item => item.id === id); return id + (t?.description ? ' · ' + t.description : ''); };
+  const signature = JSON.stringify(groups.map(group => [group.route.id, group.ids.map(describe)]));
+  const count = groups.reduce((n, group) => n + group.ids.length, 0);
+  show(form, count > 0); show($('#request-none'), count === 0);
+  put($('#request-none'), state.connectionMode === 'offline' ? 'SAP is not answering, so TD cannot list your transports now. It tries again by itself.' :
+    'None of your released transports is waiting to move. Release a transport in SAP; it appears here within a minute.');
+  if (signature !== pickerSignature && document.activeElement !== picker) {
+    pickerSignature = signature;
+    const selected = picker.value;
+    picker.replaceChildren(...groups.map(group => {
+      const optgroup = document.createElement('optgroup');
+      optgroup.label = 'To ' + group.route.to + ' (' + group.route.label + ')';
+      optgroup.append(...group.ids.map(id => new Option(describe(id), group.route.id + ' ' + id)));
+      return optgroup;
+    }));
+    if ([...picker.options].some(option => option.value === selected)) picker.value = selected;
+  }
+  pickChanged();
+  const unreleased = state.myTransports.filter(item => !['Released', 'Released (protected)'].includes(item.status));
+  show($('#not-released'), unreleased.length > 0);
+  put($('#not-released summary'), 'Not released yet (' + unreleased.length + ')');
+  syncList($('#my-transport-list'), unreleased, item => item.id, () => node('li'), (element, item) => put(element, item.id + ' · ' + item.description), '');
+}
+function pickChanged() {
+  const [routeId, transportId] = ($('#request-pick').value || ' ').split(' ');
+  const route = state?.requestRoutes.find(item => item.id === routeId);
+  form.elements.routeId.value = routeId || ''; form.elements.transportId.value = transportId || '';
+  show($('#request-force-label'), Boolean(route?.forceOnly)); form.elements.force.required = Boolean(route?.forceOnly);
+  if (!route?.forceOnly) form.elements.force.checked = false;
+  put($('#request-where'), route ? 'Moves into ' + route.to + ' (' + route.label + ') after approval.' : '');
+}
+
+function paintPlan() {
+  const plan = state.importPlan || {}, admin = session.user.admin;
+  const mine = (plan.nextRun || []).length || (plan.later || []).length;
+  show($('#import-plan'), Boolean(mine) || state.connectionMode === 'offline' || (admin && (plan.importNow || []).length > 0) || !$('#import-confirm').hidden || Boolean($('#worker-status').textContent));
+  put($('#plan-text'), plan.running ? 'Importing now…' : plan.text || '');
+  show($('#connection'), state.connectionMode === 'offline');
+  put($('#connection'), 'SAP is not answering. TD shows what it last saw and tries again by itself.');
+  const due = admin ? plan.importNow || [] : [];
+  if ($('#import-confirm').hidden) show($('#worker'), due.length > 0);
+}
+
+const TILE_ORDER = ['waiting', 'approved', 'imported', 'attention'];
+function paintTiles() {
+  const systems = Object.entries(state.systemStatus || {}), down = systems.filter(([, item]) => item.online === false).map(([name]) => name);
+  const tiles = [...TILE_ORDER.map(key => state.summary.tiles.find(tile => tile.key === key)).filter(Boolean),
+    {key: 'systems', label: 'SAP systems', value: down.length ? down.length + ' down' : systems.length ? 'OK' : '—',
+      text: down.length ? down.join(', ') + (down.length === 1 ? ' is' : ' are') + ' not answering. TD tries again by itself.' : systems.length ? 'All ' + systems.length + ' systems answer.' : 'Not checked yet.'}];
+  syncList($('#overview'), tiles, tile => tile.key, tile => {
+    const element = node('section', null, 'tile tile-' + tile.key);
+    element.append(node('strong', '', 'tile-value'), node('h3', '', 'tile-label'), node('p', '', 'tile-text'));
+    return element;
+  }, (element, tile) => {
+    put(element.querySelector('.tile-value'), String(tile.value)); put(element.querySelector('.tile-label'), tile.label); put(element.querySelector('.tile-text'), tile.text);
+    element.classList.toggle('alert', tile.key === 'attention' ? tile.value > 0 : tile.key === 'systems' && down.length > 0);
+  }, '');
+}
+
+function paintQueues() {
+  // Delivery order (DEV, QAS, PRD), the same on every refresh.
+  const routes = state.landscape?.routes || [], order = [];
+  for (let at = Object.keys(state.queues).find(key => key.startsWith((state.landscape?.entry || '') + '/')); at && !order.includes(at); at = routes.find(route => route.from === at && !route.forceOnly)?.to) order.push(at);
+  const rank = system => { const index = order.indexOf(system); return index < 0 ? order.length : index; };
+  const queues = Object.entries(state.queues).sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
+  syncList($('#queues'), queues, ([system]) => system, () => {
+    const element = node('div', null, 'queue');
+    element.append(node('h3'), node('p', '', 'queue-list'), node('p', '', 'queue-note'));
+    return element;
+  }, (element, [system, transports]) => {
+    put(element.querySelector('h3'), system + ' · ' + transports.length + (transports.length === 1 ? ' transport' : ' transports') + ' waiting');
+    put(element.querySelector('.queue-list'), transports.length ? transports.slice(0, 8).join(', ') + (transports.length > 8 ? ' and ' + (transports.length - 8) + ' more' : '') : 'Empty');
+    const note = element.querySelector('.queue-note');
+    put(note, state.systemStatus?.[system]?.online === false ? 'Not answering. Showing the last known queue.' : ''); show(note, state.systemStatus?.[system]?.online === false);
+  }, 'No import queues found yet.');
+}
+
+function paintHistory() {
+  const attempts = [...state.attempts].reverse().slice(0, 30);
+  syncList($('#history'), attempts, attempt => attempt.operationId || attempt.requestId + attempt.at, attempt => {
+    const card = node('article', null, 'record');
+    const details = node('details'), steps = node('ol');
+    steps.append(...(attempt.steps || []).map(step => node('li', when(step.at) + ' · return code ' + step.code + ' · ' + step.message)));
+    details.append(node('summary', 'Import log'), steps);
+    if (attempt.operationId) {
+      const load = node('button', 'Read the SAP import log', 'secondary'), output = node('pre', '', 'host-log'), feedback = feedbackNode();
+      load.type = 'button'; output.hidden = true;
+      load.addEventListener('click', async () => {
+        busyButton(load, true); say(feedback, 'Reading the SAP import log…');
+        try { const result = await api('/api/transport-log?request=' + encodeURIComponent(attempt.requestId)); const rows = result.rows || [];
+          output.textContent = rows.length ? rows.map(row => [row.TRSTEP, row.TRTIME, row.TARSYSTEM].filter(Boolean).join(' ') + ' · return code ' + Number(row.RETCODE)).join('\n') : 'SAP has no import log lines for this transport yet.';
+          output.hidden = false; say(feedback, ''); }
+        catch (failure) { say(feedback, failure.message, 'error'); }
+        finally { busyButton(load, false); }
+      });
+      details.append(load, feedback, output);
+    }
+    card.append(node('h3'), node('p', '', 'meta'), details);
+    return card;
+  }, (card, attempt) => {
+    put(card.querySelector('h3'), attempt.transportId + ' · ' + (attempt.resultText || attempt.result));
+    put(card.querySelector('.meta'), attempt.from + ' → ' + attempt.to + ' · ' + when(attempt.at) + ' · ' + (attempt.trigger === 'Scheduled' ? 'automatic' : attempt.trigger));
+    card.classList.toggle('failed', attempt.code >= 8);
+  }, 'No imports yet.');
+}
+
+// Keep what is on screen where it is: measure the first visible card before an update and scroll back after it.
+function keepInPlace(update) {
+  // The anchor is what sits at the top edge of the screen (the smallest card, tile, line or heading there).
+  const header = document.querySelector('main > header')?.getBoundingClientRect().bottom || 0;
+  const probeY = Math.min(innerHeight - 1, Math.max(1, header + 1));
+  const hit = document.elementFromPoint(innerWidth / 2, probeY) || document.elementFromPoint(20, probeY);
+  const anchor = (hit?.closest('#work-view') ? hit.closest('li, p, h2, h3, button, label, .record, .tile, .queue, .card') : null) ||
+    [...document.querySelectorAll('#work-view :is(.record, .tile, .queue, .card, h2, h3)')].find(element => element.getClientRects().length && element.getBoundingClientRect().top >= probeY);
+  const before = anchor?.getBoundingClientRect().top;
+  update();
+  if (anchor?.isConnected) {
+    const shift = anchor.getBoundingClientRect().top - before;
+    if (Math.abs(shift) >= 1) { live.programmatic = Date.now(); window.scrollBy(0, shift); }
+    live.kept = {anchor: anchor.tagName + (anchor.id ? '#' + anchor.id : '') + ' ' + (anchor.textContent || '').trim().slice(0, 30), shift: Math.round(shift), y: Math.round(scrollY)};
+  }
+}
+
+function paintWork() {
+  const user = session.user, admin = user.admin;
+  const approver = Object.values(user.permissions || {}).some(list => list.some(item => item !== 'request'));
+  const inbox = state.requests.filter(record => record.canReview || decided.has(record.id));
+  show($('#review-panel'), approver || inbox.length > 0);
+  syncList($('#inbox'), inbox, record => record.id, makeReviewCard, updateReviewCard, 'Nothing is waiting for your approval.');
+  const requester = state.requestRoutes.length > 0;
+  show($('#new-request'), requester);
+  if (requester) {
+    show($('#my-sap-id'), !user.sapUserId);
+    put($('#my-sap-id'), 'Your TD account is not linked to an SAP user yet, so TD cannot find your transports. Ask an administrator to add your SAP user ID.');
+    show($('#request-body'), Boolean(user.sapUserId));
+    if (user.sapUserId) paintPicker();
+  }
+  put($('#requests-heading'), admin ? 'All requests' : requester ? 'My requests' : 'Requests');
+  const order = record => FINISHED.includes(record.status) ? 1 : 0;
+  // An approver finds open requests in My Approvals; the list below holds the rest (everything for administrators).
+  const requests = state.requests.filter(record => admin || !record.canReview || record.requesterId === user.id).sort((a, b) => order(a) - order(b) || String(b.createdAt).localeCompare(String(a.createdAt)) || a.id.localeCompare(b.id));
+  show($('#requests-panel'), admin || requester || requests.length > 0);
+  syncList($('#requests'), requests, record => record.id, makeRequestCard, updateRequestCard, requester ? 'You have not asked for any moves yet.' : 'No requests yet.');
+  paintPlan();
+  show($('#overview'), admin); show($('#queues-panel'), admin); show($('#history-panel'), admin);
+  if (admin) { paintTiles(); paintQueues(); paintHistory(); }
+}
+
 function loadAppearance(){
   const root=document.documentElement;let size='large';
   try{size=localStorage.getItem('td-text')||size;}catch{}
   function apply(){
     const hour=new Date().getHours(),theme=hour>=6&&hour<18?'light':'dark';
-    root.dataset.theme=theme;root.dataset.text=size;
-    $('#theme-toggle').textContent=theme==='light'?'Day · Auto':'Night · Auto';
-    $('#text-toggle').textContent=size==='large'?'A++':'A+';
+    if(root.dataset.theme!==theme)root.dataset.theme=theme;if(root.dataset.text!==size)root.dataset.text=size;
+    put($('#theme-toggle'),theme==='light'?'Day · Auto':'Night · Auto');
+    put($('#text-toggle'),size==='large'?'A++':'A+');
     try{localStorage.setItem('td-text',size);}catch{}
   }
   $('#text-toggle').addEventListener('click',()=>{size=size==='large'?'extra':'large';apply()});
@@ -222,65 +409,47 @@ function loadAppearance(){
 }
 loadAppearance();
 
+let refreshing = null;
 async function refresh() {
-  const setup = await refreshSetup(false);
-  if (!setup.operational) { await refreshSetup(true); return; }
-  state = await api('/api/dev');
-  renderOverview(state);
-  $('#my-sap-id').textContent=session.user.sapUserId?'SAP user: '+session.user.sapUserId:'No SAP user ID mapped. Contact administrator.';
-  $('#my-transport-list').replaceChildren(...(state.myTransports.length?state.myTransports.map(t=>{const card=node('article',null,'record');card.append(node('strong',t.id+' · '+t.status),node('p',t.description),node('p','SAP owner: '+t.owner+' · '+t.type));if(t.status==='Modifiable')card.append(node('p','Release in SAP before requesting movement.'));return card;}):[node('p','No owned transports discovered.')]));
-
-  $('#entry-system').textContent = state.landscape.entry;
-  $('#scheduler-status').textContent = state.scheduler.lastError ||
-    (state.scheduler.lastRun ? 'Worker last ran at ' + new Date(state.scheduler.lastRun).toLocaleTimeString() :
-    'Automatic worker is starting.');
-  $('#connection').textContent = {
-    sap: 'Connected through SAP RFC to the configured entry system',
-    offline: 'DEV connection unavailable'
-  }[state.connectionMode];
-  $('#new-request').hidden = !state.requestRoutes.length;
-  $('#show-override').hidden=!state.overrideConfigured;
-  const previous = routeSelect.value;
-  routeSelect.replaceChildren(...state.requestRoutes.map(item => new Option(item.from + ' → ' + item.to, item.id)));
-  if (state.requestRoutes.some(route => route.id === previous)) routeSelect.value = previous;
-  showTransports();
-
-  $('#queues').replaceChildren(...Object.entries(state.queues).map(([system, transports]) => {
-    const card = node('div', null, 'queue');
-    const list = node('ul');
-    list.append(...transports.map(id => node('li', id)));
-    card.append(node('h3', system), transports.length ? list : node('p', 'Empty'));
-    if (state.systemStatus?.[system]?.online === false) card.append(node('p', 'System unavailable. Showing the last known queue.'));
-    return card;
-  }));
-  const inbox = state.requests.filter(record => record.canReview);
-  $('#inbox').replaceChildren(...(inbox.length ? inbox.map(record => requestCard(record, true)) : [node('p', 'No requests awaiting your approval.')]));
-  $('#requests').replaceChildren(...(state.requests.length
-    ? state.requests.map(record => requestCard(record)) : [node('p', 'No visible transport requests.')]));
-  $('#history').replaceChildren(...(state.attempts.length ? [...state.attempts].reverse().map(attempt => {
-    const card = node('article', null, 'record');
-    const details = node('details');
-    const steps = node('ol');
-    steps.append(...attempt.steps.map(step => node('li', new Date(step.at).toLocaleTimeString() + ' · RC ' + step.code + ' · ' + step.message)));
-    details.append(node('summary', 'View detailed log'), steps);
-    if (attempt.operationId) {
-      const load = node('button', 'Read current host log', 'secondary'); load.type = 'button';
-      const output = node('pre'); output.className = 'host-log'; output.hidden = true;
-      load.addEventListener('click', async () => {
-        load.disabled = true;
-        notice('Reading host log…',false,load);
-        try { const result = await api('/api/transport-log?request=' + encodeURIComponent(attempt.requestId)); output.textContent = result.log?.text || result.job.steps.map(step => step.at + ' RC=' + step.code + ' ' + step.message).join('\n'); output.hidden = false; notice('Host log loaded.',false,load); }
-        catch (error) { notice(error.message, true, load); }
-        finally { load.disabled = false; }
-      });
-      details.append(load, output);
-    }
-
-    card.append(node('h3', attempt.transportId + ' · ' + attempt.result + ' · RC ' + attempt.code),
-      node('p', attempt.from + ' → ' + attempt.to + ' · via ' + (attempt.entry || 'DEV') + ' · ' + attempt.trigger), details);
-    return card;
-  }) : [node('p', 'No imports yet.')]));
+  // One refresh at a time; a second call waits for the running one and then runs once more.
+  while (refreshing) await refreshing.catch(() => {});
+  refreshing = (async () => {
+    const setup = await refreshSetup(false);
+    if (!setup.operational) { await refreshSetup(true); return; }
+    state = await api('/api/dev');
+    keepInPlace(paintWork);
+    live.refreshes++;
+  })();
+  try { await refreshing; } finally { refreshing = null; }
 }
+
+// Automatic refresh: every 5 seconds while someone uses the page, every 30 seconds when idle, never while a finger
+// is on the screen, the page is scrolling, a field is being typed in or a button is working.
+const live = window.tdLive = {refreshes: 0, touching: false, lastScroll: 0, lastUse: Date.now(), programmatic: 0, active: 5000, idle: 30000};
+let tickTimer = null, tickDue = 0;
+function schedule(ms) { clearTimeout(tickTimer); tickDue = Date.now() + ms; tickTimer = setTimeout(tick, ms); }
+function used() {
+  live.lastUse = Date.now();
+  // Coming back after being idle: the next refresh comes at the normal pace, not after the long idle wait.
+  if (tickTimer && tickDue - Date.now() > live.active) schedule(live.active);
+}
+for (const type of ['touchstart', 'pointerdown', 'keydown']) addEventListener(type, () => { if (type === 'touchstart') live.touching = true; used(); }, {passive: true, capture: true});
+for (const type of ['touchend', 'touchcancel']) addEventListener(type, () => { live.touching = false; used(); }, {passive: true, capture: true});
+addEventListener('scroll', () => { if (Date.now() - live.programmatic > 200) { live.lastScroll = Date.now(); used(); } }, {passive: true, capture: true});
+function quiet() {
+  return !live.touching && Date.now() - live.lastScroll > 1200 && !document.hidden &&
+    !document.activeElement?.matches('input, textarea, select') && !document.querySelector('#work-view [aria-busy="true"]');
+}
+async function tick() {
+  tickTimer = null;
+  if (session?.user && !$('#work-view').hidden && !$('#workspace').hidden) {
+    if (!quiet()) { schedule(1000); return; }
+    await refresh().catch(failure => notice(failure.message, true));
+  }
+  schedule(Date.now() - live.lastUse > 120000 ? live.idle : live.active);
+}
+schedule(live.active);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && session?.user && !$('#work-view').hidden) refresh().catch(() => {}); });
 
 function displayAccount() {
   const selection = $('#account').value;
@@ -411,7 +580,6 @@ async function initialize() {
   $('#show-email').hidden = !session.user.admin;
   $('#show-setup').hidden = !session.user.admin;
   $('#show-transports').hidden = !session.user.admin;
-  $('#worker').hidden = !session.user.admin;
   const setup = await refreshSetup(true);
   if (setup.operational) await refresh();
 }
@@ -435,18 +603,22 @@ function showAccountMethod() {
 // Setup screens are drawn by the wizard module at the end of this file (setupWizard).
 function paintWizard(setup) {
   const active = !setup.operational && session.user.admin;
-  for (const id of ['show-work','show-admin','show-email','show-transports','worker']) $('#'+id).hidden = !setup.operational || (id !== 'show-work' && !session.user.admin);
+  for (const id of ['show-work','show-admin','show-email','show-transports']) $('#'+id).hidden = !setup.operational || (id !== 'show-work' && !session.user.admin);
   $('#wizard-header').hidden = !active || $('#setup-view').hidden;
   if (active && !$('#setup-view').hidden) return setupWizard.render(setup);
 }
+let justCompleted = false, lastOperational = null;
 async function refreshSetup(show = false) {
   const setup = await api('/api/setup');
   $('#show-work').disabled = !setup.operational;
   $('#show-reports').hidden = !setup.operational;
   if (!setup.operational || show) $('#reports-view').hidden = true;
   if (!setup.operational) { $('#show-override').hidden = true; $('#override-view').hidden = true; }
-  $('#setup-lock-status').textContent = setup.startupRunning ? 'TD is checking SAP and email after a restart. Operations are locked until it finishes.' :
-    setup.operational ? 'Setup complete. Operations enabled.' : session.user.admin ? '' : 'Transport Desk is locked until an administrator finishes setup.';
+  // "Operations enabled" is news only right after setup finished on this page; afterwards the line stays empty.
+  justCompleted = setup.operational && (justCompleted || lastOperational === false);
+  lastOperational = setup.operational;
+  put($('#setup-lock-status'), setup.startupRunning ? 'TD is checking SAP and email after a restart. Operations are locked until it finishes.' :
+    setup.operational ? (justCompleted ? 'Setup complete. Operations enabled.' : '') : session.user.admin ? '' : 'Transport Desk is locked until an administrator finishes setup.');
   if (session.user.admin) {
     if (show) {
       $('#setup-view').hidden = setup.operational;
@@ -461,24 +633,28 @@ async function refreshSetup(show = false) {
   return setup;
 }
 
-routeSelect.addEventListener('change', showTransports);
+$('#request-pick').addEventListener('change', pickChanged);
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  const button = event.submitter || form.querySelector('button');
+  const button = $('#request-send'), feedback = $('#request-status');
   if (button.disabled) return;
-  button.disabled = true;
-  form.setAttribute('aria-busy','true');
-  notice('Submitting request…',false,button);
+  pickChanged();
+  const data = Object.fromEntries(new FormData(form));
+  delete data.pick;
+  data.force = form.elements.force.checked;
+  if (!data.transportId) { say(feedback, 'Choose the transport to move.', 'error'); return; }
+  if (!data.reason.trim()) { say(feedback, 'Write why it should move (the approver reads this).', 'error'); form.elements.reason.focus(); return; }
+  if (data.runAt) data.runAt = new Date(data.runAt).toISOString(); else delete data.runAt;
+  busyButton(button, true); form.setAttribute('aria-busy', 'true');
+  say(feedback, 'Sending ' + data.transportId + ' for approval…');
   try {
-    const data = Object.fromEntries(new FormData(form));
-    data.force=form.elements.force.checked;
-    if (data.runAt) data.runAt = new Date(data.runAt).toISOString();
-    await api('/api/requests', data);
-    form.reset();
-    notice(data.transportId + ' submitted for approval.',false,button);
+    const record = await api('/api/requests', data);
+    form.elements.reason.value = ''; form.elements.runAt.value = ''; form.elements.force.checked = false; $('#request-later').open = false;
+    say(feedback, data.transportId + ' sent for approval. Follow it under My requests.', 'ok');
     await refresh();
-  } catch (error) { notice(error.message, true,button); }
-  finally { form.removeAttribute('aria-busy'); showTransports(); }
+    document.getElementById('request-' + record.id)?.classList.add('fresh');
+  } catch (error) { say(feedback, error.message, 'error'); }
+  finally { busyButton(button, false); form.removeAttribute('aria-busy'); }
 });
 $('#demo-sign-in').addEventListener('submit', async event => {
   event.preventDefault();
@@ -492,7 +668,6 @@ $('#demo-sign-in').addEventListener('submit', async event => {
     signInForm.reset();
     message.hidden = true;
     await initialize();
-    notice('Signed in.',false,destinationAnchor());
   } catch (error) {
     notice(error.message, true, button);
   } finally {
@@ -506,6 +681,7 @@ $('#show-work').addEventListener('click', () => {
   $('#setup-view').hidden = true; $('#transports-view').hidden = true;
   refresh().catch(error => notice(error.message, true,$('#show-work')));
 });
+for (const button of document.querySelectorAll('nav button')) button.addEventListener('click', () => { if (button.id !== 'show-work') decided.clear(); justCompleted = false; put($('#setup-lock-status'), ''); });
 $('#show-admin').addEventListener('click', event => showAdmin(undefined, 'access').catch(error => notice(error.message, true,$('#show-admin'))));
 $('#show-email').addEventListener('click', event => showAdmin(undefined, 'email').catch(error => notice(error.message, true,$('#show-email'))));
 $('#mail-setup-form').elements.provider.addEventListener('change', showMailFields);
@@ -603,22 +779,34 @@ $('#access-form').addEventListener('submit', async event => {
     await showAdmin(data.id);
   } catch (error) { notice(error.message, true, anchor); } finally { anchor.disabled = false; }
 });
-$('#worker').addEventListener('click', async event => {
-  const button = event.currentTarget;
-  button.disabled = true;
-  notice('Working…',false,button);
-  try {
-    // Import now: the server imports exactly the list shown here, for one target, or refuses if it changed.
-    const plan = (await api('/api/dev')).importPlan;
-    const target = plan?.importNow?.[0];
-    if (!target) { notice('Nothing approved is due for import. ' + (plan?.text || ''), false, button); return; }
-    if (!confirm(target.confirmText)) { notice('Nothing was imported.', false, button); return; }
-    const result = await api('/api/import-now', {confirm: {target: target.target, requestIds: target.requestIds, transportIds: target.transportIds}});
-    notice(result.output.trim(), result.code !== 0,button);
-    await refresh();
-  } catch (error) { notice(error.message, true,button); }
-  finally { button.disabled = false; }
+// Import now (administrators): an in-page confirmation names the transports and the target; the server imports
+// exactly that list or refuses if what is due changed meanwhile.
+$('#worker').addEventListener('click', () => {
+  const due = state?.importPlan?.importNow || [];
+  if (!due.length) { say($('#worker-status'), 'Nothing approved is due right now.'); return; }
+  const list = $('#import-confirm-list');
+  list.replaceChildren(...due.map(item => {
+    const row = node('div', null, 'confirm-row'), yes = node('button', 'Import into ' + item.target);
+    yes.type = 'button';
+    row.append(node('p', item.confirmText), yes);
+    yes.addEventListener('click', async () => {
+      if (yes.disabled) return;
+      for (const button of list.querySelectorAll('button')) busyButton(button, true);
+      yes.setAttribute('aria-busy', 'true');
+      say($('#worker-status'), 'Importing ' + item.transportIds.join(', ') + ' into ' + item.target + '…');
+      try {
+        const result = await api('/api/import-now', {confirm: {target: item.target, requestIds: item.requestIds, transportIds: item.transportIds}});
+        show($('#import-confirm'), false);
+        say($('#worker-status'), result.output.trim(), result.code !== 0 ? 'error' : 'ok');
+        await refresh();
+      } catch (error) { say($('#worker-status'), error.message, 'error'); }
+      finally { for (const button of list.querySelectorAll('button')) busyButton(button, false); }
+    });
+    return row;
+  }));
+  show($('#worker'), false); show($('#import-confirm'), true); say($('#worker-status'), '');
 });
+$('#import-cancel').addEventListener('click', () => { show($('#import-confirm'), false); say($('#worker-status'), 'Nothing was imported.'); paintPlan(); });
 initialize().catch(error => notice(error.message, true));
 
 $('#override-token-form').addEventListener('submit', async event => {
@@ -635,13 +823,6 @@ $('#override-token-form').addEventListener('submit', async event => {
     notice('Workflow override token saved.', false, anchor);
   } catch (failure) { input.value = ''; notice(failure.message, true, anchor); } finally { anchor.disabled = false; }
 });
-setInterval(() => {
-  if (session?.user && !$('#work-view').hidden && !document.activeElement?.matches('input, textarea, select') &&
-      !document.querySelector('details[open], #work-view [aria-busy="true"]')) {
-    refresh().catch(failure => notice(failure.message, true));
-  }
-}, 5000);
-
 for (const [formId, endpoint, pending, success] of [
   ['#activation-form', '/api/license/activate', 'Activating installation…', () => session.bootstrapRequired ? 'Installation activated successfully. Create your first administrator below.' : 'Installation activated successfully. Sign in with your existing account.'],
   ['#bootstrap-form', '/auth/bootstrap', 'Creating administrator…', 'Administrator created successfully. Continue with configuration or sign in if prompted.']
@@ -1294,7 +1475,6 @@ const setupWizard = (() => {
       say($('#start-status'), 'Setup complete. Operations enabled.', 'ok');
       await refreshSetup(true);
       await refresh();
-      notice('Setup complete. Operations enabled.', false, destinationAnchor());
     }));
     return {enter: runChecks, paint: () => {
       if (setup.startupRunning) { say($('#checks-status'), 'TD is checking SAP and email after a restart. Wait a moment.'); return; }
