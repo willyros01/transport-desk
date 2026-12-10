@@ -432,87 +432,22 @@ function showAccountMethod() {
     checkbox.disabled = kind === 'email'; if (checkbox.disabled) checkbox.checked = false;
   }
 }
-let wizardState;
-const wizardLabels = ['Connect to SAP','Discover SAP landscape','Routes and approval rules','Company sign-in','Users and approvers','Email configuration and verification','Final validation'];
-const wizardInstructions = ['1. Enter and save the RFC connection. 2. Test genuine SAP RFC. 3. Press Next step.','1. Discover transport landscape. 2. Verify systems and routes. 3. Press Next step.','1. Enable the required routes. 2. Set approval requirements. 3. Save setup choices. 4. Press Next step.','1. Select local login or company SSO. 2. Verify and save. 3. Press Next step to confirm.','1. Open Create users and approvers. 2. Save named accounts and route permissions. 3. Return to wizard. 4. Press Next step.','1. Configure and save service mailbox. 2. Return to wizard. 3. Send setup test email. 4. Check for test email until verified. 5. Press Next step.','1. Run setup checks. 2. Resolve every failed check using Back. 3. Complete setup and enable operations.'];
-function paintWizard(setup, show) {
-  wizardState=setup;
-  const active=!setup.operational && session.user.admin;
-  $('#wizard-header').hidden=!active;
-  for(const id of ['show-work','show-admin','show-email','show-transports','worker']) $('#'+id).hidden=!setup.operational || (id!=='show-work'&&!session.user.admin);
-  if(!active)return;
-  const step=setup.wizardStep;
-  $('#wizard-progress').replaceChildren(...wizardLabels.map((label, index) => {
-    const item = node('li', (index + 1) + '. ' + label, index < step ? 'done' : index === step ? 'current' : '');
-    if (index === step) item.setAttribute('aria-current', 'step');
-    return item;
-  }));
-  $('#wizard-title').textContent='Configuration wizard — Step '+(step+1)+' of 7: '+wizardLabels[step];
-  $('#wizard-instructions').textContent=wizardInstructions[step];
-  $('#wizard-mode').textContent='Connection protocol: Direct SAP RFC';
-  $('#wizard-back').disabled=step===0||setup.startupRunning;
-  $('#wizard-next').hidden=step===6;
-  $('#wizard-next').disabled=setup.startupRunning || (!show && (!$('#admin-view').hidden || !$('#email-view').hidden));
-  $('#wizard-return').hidden=show||($('#admin-view').hidden&&$('#email-view').hidden);
-  for(const element of document.querySelectorAll('[data-wizard-step]')) element.hidden=Number(element.dataset.wizardStep)!==step;
-  if(setup.startupRunning)$('#wizard-instructions').textContent='Startup checks are running. Please wait.';
+// Setup screens are drawn by the wizard module at the end of this file (setupWizard).
+function paintWizard(setup) {
+  const active = !setup.operational && session.user.admin;
+  for (const id of ['show-work','show-admin','show-email','show-transports','worker']) $('#'+id).hidden = !setup.operational || (id !== 'show-work' && !session.user.admin);
+  $('#wizard-header').hidden = !active || $('#setup-view').hidden;
+  if (active && !$('#setup-view').hidden) return setupWizard.render(setup);
 }
-for(const [id,back] of [['wizard-next',false],['wizard-back',true]]) {
-  $('#'+id).addEventListener('click',async()=>{
-    const buttons = [$('#wizard-back'), $('#wizard-next')];
-    const status = $('#wizard-feedback');
-    const previous = buttons.map(button => button.disabled);
-    buttons.forEach(button => { button.disabled = true; });
-    status.textContent = back ? 'Opening previous step…' : 'Checking this step…';
-    try {
-      await api('/api/setup/wizard',{step:wizardState.wizardStep,back,confirm:true});
-      await refreshSetup(true);
-      status.textContent = '';
-      $('#wizard-title').setAttribute('tabindex', '-1');
-      $('#wizard-title').focus();
-    } catch(error) {
-      status.textContent = error.message;
-      buttons.forEach((button, index) => { button.disabled = previous[index]; });
-    }
-  });
-}
-$('#wizard-return').addEventListener('click',event=>refreshSetup(true).catch(e=>notice(e.message,true,$('#wizard-return'))));
 async function refreshSetup(show = false) {
   const setup = await api('/api/setup');
   $('#show-work').disabled = !setup.operational;
   $('#show-reports').hidden = !setup.operational;
-  if(!setup.operational || show) $('#reports-view').hidden=true;
-  if(!setup.operational){$('#show-override').hidden=true;$('#override-view').hidden=true;}
-  $('#setup-lock-status').textContent = setup.startupRunning ? 'Running mandatory startup checks. Operations locked.' : setup.operational ? 'Setup complete. Operations enabled.' : 'Operations locked. An administrator must complete and validate installation setup.';
+  if (!setup.operational || show) $('#reports-view').hidden = true;
+  if (!setup.operational) { $('#show-override').hidden = true; $('#override-view').hidden = true; }
+  $('#setup-lock-status').textContent = setup.startupRunning ? 'TD is checking SAP and email after a restart. Operations are locked until it finishes.' :
+    setup.operational ? 'Setup complete. Operations enabled.' : session.user.admin ? '' : 'Transport Desk is locked until an administrator finishes setup.';
   if (session.user.admin) {
-    const access = await api('/api/admin');
-    const sap = await api('/api/admin/sap-setup');
-    const sapFields = $('#sap-setup-form').elements;
-    for (const key of ['sid','host','sysnr','client','user','port','sncPartner','sncName','sncLib','connectionType']) sapFields[key].value = sap[key] || (key==='connectionType'?'application':'');
-    sapFields.snc.checked = Boolean(sap.snc); sapFields.password.value = '';
-    const ssoFields = $('#sso-setup-form').elements;
-    for (const key of ['type', 'issuer', 'tenant', 'clientId', 'directoryClientId', 'prdAcr']) ssoFields[key].value = access.ssoSetup[key] || (key === 'type' ? 'none' : '');
-    ssoFields.clientSecret.value = ''; ssoFields.directoryClientSecret.value = '';
-    $('#sso-setup-fields').disabled = access.ssoSetup.managed;
-    $('#sso-callback').textContent = 'Register this redirect URI: ' + location.origin + '/auth/callback';
-    showSsoOptions();
-    $('#setup-route-options').replaceChildren(...access.routes.map(route => {
-      const fieldset = node('fieldset'), legend = node('legend', route.from + ' → ' + route.to + (route.forceOnly?' (protected forced return)':''));
-      const enabled = node('input'); enabled.type = 'checkbox'; enabled.name = 'routes'; enabled.value = route.id;
-      enabled.checked = setup.settings.routes?.includes(route.id) || false;
-      const enabledLabel = node('label', null, 'check'); enabledLabel.append(enabled, node('span', 'Enable this route'));
-      const approval = node('input'); approval.type = 'checkbox'; approval.name = 'approval:' + route.id;
-      approval.checked = setup.settings.approvalRequired?.[route.id] !== false;
-      const approvalLabel = node('label', null, 'check'); approvalLabel.append(approval, node('span', 'Require approval before import'));
-      fieldset.append(legend, enabledLabel, approvalLabel); return fieldset;
-    }));
-    const proofSelect=$('#setup-proof-form').elements.routeId;
-    const oldProofRoute=proofSelect.value;
-    proofSelect.replaceChildren(...access.routes.filter(r=>setup.settings.routes?.includes(r.id)).map(r=>new Option(r.from+' → '+r.to,r.id)));
-    if([...proofSelect.options].some(o=>o.value===oldProofRoute))proofSelect.value=oldProofRoute;
-    $('#setup-mail-status').textContent = setup.mailVerification.detail;
-    $('#setup-checks').replaceChildren(...setup.checks.map(check => node('li', (check.passed ? 'Passed: ' : 'Needs attention: ') + check.label + '. ' + check.detail)));
-    $('#setup-complete').disabled = setup.operational || !setup.validationCurrent || setup.checks.length !== 10 || setup.checks.some(check => !check.passed);
     if (show) {
       $('#setup-view').hidden = setup.operational;
       $('#work-view').hidden = !setup.operational;
@@ -521,8 +456,8 @@ async function refreshSetup(show = false) {
   } else if (!setup.operational) {
     $('#work-view').hidden = true;
   }
-  paintWizard(setup,show);
-  if(setup.startupRunning) setTimeout(()=>refreshSetup(true).then(s=>{if(s.operational)return refresh();}).catch(e=>notice(e.message,true)),1000);
+  await paintWizard(setup);
+  if (setup.startupRunning) setTimeout(() => refreshSetup(true).then(s => { if (s.operational) return refresh(); }).catch(e => notice(e.message, true)), 1000);
   return setup;
 }
 
@@ -738,106 +673,15 @@ for (const [formId, endpoint, pending, success] of [
     } finally { button.disabled = false; button.textContent = original; }
   });
 }
-$('#show-setup').addEventListener('click', async () => {try {if(wizardState?.operational){if(!window.confirm('Reconfiguration locks transport operations until validated again. Continue?'))return;await api('/api/setup/wizard',{step:6,back:true});}await refreshSetup(true);}catch(error){notice(error.message,true,$('#show-setup'));}});
-$('#setup-users').addEventListener('click', event => showAdmin('', 'access').catch(error => notice(error.message, true,$('#setup-users'))));
-$('#setup-mail').addEventListener('click', event => showAdmin(undefined, 'email').catch(error => notice(error.message, true,$('#setup-mail'))));
-$('#setup-settings-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const anchor = event.submitter || event.currentTarget.querySelector('button[type=submit], button:not([type])');
-  if (anchor.disabled) return;
-  anchor.disabled = true;
-  notice('Saving…', false, anchor); const form = new FormData(event.currentTarget);
-  try { await api('/api/setup/settings', {routes: form.getAll('routes'), approvalRequired: Object.fromEntries([...document.querySelectorAll('#setup-route-options input[name^="approval:"]')].map(input => [input.name.slice(9), input.checked]))}); await refreshSetup(true); notice('Setup choices saved. Complete the remaining steps.', false, anchor); }
-  catch (failure) { notice(failure.message, true, anchor); } finally { anchor.disabled = false; }
-});
-for (const [id, endpoint] of [['#setup-discover', '/api/setup/discover'], ['#setup-mail-test', '/api/setup/mail-test'], ['#setup-mail-check', '/api/admin/check-inbox'], ['#setup-validate', '/api/setup/validate'], ['#setup-complete', '/api/setup/complete']]) {
-  $(id).addEventListener('click', async event => {
-    const button = event.currentTarget; button.disabled = true;
-    notice('Working…',false,button);
-    try { const result=await api(endpoint, {}); await refreshSetup(true);
-      if(result.discovery){
-        const d=result.discovery, inv=d.routeInventory;
-        const el=$('#discovery-results'), summary=node('details');
-        summary.append(node('summary','Discovered systems: '+d.systems.join(', ')+' · Configuration '+inv.version));
-        for(const r of inv.consolidation)summary.append(node('p',r.INTSYS+' → '+r.CONSYS+' · '+r.TRANSLAYER));
-        for(const r of inv.delivery)summary.append(node('p',r.FROMSYSTEM+(r.FROMCLIENT?'/'+r.FROMCLIENT:'')+' → '+r.TOSYSTEM));
-        el.replaceChildren(summary);
-        const mappingEl=$('#discovery-mappings');mappingEl.replaceChildren();
-        const picker=$('#discovery-route');
-        picker.replaceChildren(...result.candidates.map((route,index)=>new Option(route.from+' → '+route.to,String(index))));
-        picker.parentElement.hidden=result.candidates.length<2;
-        for(const c of result.candidates){
-          const group=node('fieldset');group.dataset.key=c.key;
-          const selected=node('input');selected.type='checkbox';selected.checked=true;selected.name='selected';
-          const selection=node('label');selection.append(selected,node('span','Use '+c.from+' → '+c.to));
-          group.append(node('legend',c.from+' → '+c.to),selection);
-          group.dataset.from=c.from;group.dataset.to=c.to;
-          for(const side of ['source','target']){
-            const details=node('fieldset');details.append(node('legend',side==='source'?'Source RFC address':'Target RFC address'));
-            for(const [field,label] of [['host','Application host'],['sysnr','System number'],['port','TCP port (optional)'],['sncPartner','SNC partner (if enabled)']]){
-              const l=node('label',label),i=node('input');i.name=side+field;i.autocomplete='off';l.append(i);details.append(l);
-            }
-            group.append(details);
-          }
-          for(const [name,label,value] of [['sourceClient','Source client',c.sourceClient],['targetClient','Target client',c.targetClient]]){
-            const l=node('label',label), input=node('input');input.name=name;input.inputMode='numeric';input.maxLength=3;input.pattern='[0-9]{3}';input.value=value||'';input.readOnly=Boolean(value);l.append(input);group.append(l);
-          }
-          const production=node('input');production.type='checkbox';production.name='isProduction';production.checked=true;
-          const productionLabel=node('label');productionLabel.append(production,node('span','Production protection required'));group.append(productionLabel);
-          const allowReturn=node('input');allowReturn.type='checkbox';allowReturn.name='allowReturn';
-          const returnLabel=node('label');returnLabel.append(allowReturn,node('span','Allow protected forced return '+c.to+' → '+c.from));group.append(returnLabel);
-          mappingEl.append(group);
-        }
-        showDiscoveredRoute();
-        $('#save-discovery-mappings').hidden=!result.candidates.length;
-      }
-      if (endpoint.endsWith('/complete')) {
-        await refresh();
-        notice('Setup complete. Operations enabled.',false,button,destinationAnchor());
-      } else {
-        const messages = {
-          '#setup-discover': 'Landscape discovered. Review the systems and routes.',
-          '#setup-mail-test': $('#setup-mail-status').textContent,
-          '#setup-mail-check': $('#setup-mail-status').textContent || 'Inbox checked.',
-          '#setup-validate': 'Setup checks finished. Review the results below.'
-        };
-        notice(messages[id],false,button);
-      }
+$('#show-setup').addEventListener('click', async () => {
+  try {
+    const current = await api('/api/setup');
+    if (current.operational) {
+      if (!window.confirm('Changing the setup stops imports and approvals until you finish setup again. Continue?')) return;
+      await api('/api/setup/reopen', {to: 0});
     }
-    catch (failure) { notice(failure.message, true,button); }
-    finally { if (id !== '#setup-complete' || (!wizardState?.operational && wizardState?.validationCurrent && wizardState?.checks?.every(check=>check.passed))) button.disabled = false; }
-  });
-}
-function showDiscoveredRoute() {
-  const index=Number($('#discovery-route').value);
-  [...$('#discovery-mappings').children].forEach((group,i)=>{group.hidden=i!==index;});
-}
-$('#discovery-route').addEventListener('change',showDiscoveredRoute);
-$('#save-discovery-mappings').addEventListener('click',async event=>{
-  const button=event.currentTarget;button.disabled=true;
-  notice('Confirming route clients…',false,button);
-  try{
-    const mappings=[...document.querySelectorAll('#discovery-mappings > fieldset')].filter(el=>el.querySelector('[name=selected]').checked).map(el=>({key:el.dataset.key,sourceClient:el.querySelector('[name=sourceClient]').value,targetClient:el.querySelector('[name=targetClient]').value,isProduction:el.querySelector('[name=isProduction]').checked,allowReturn:el.querySelector('[name=allowReturn]').checked}));
-    if(!mappings.length)throw Error('Select at least one route.');
-    const invalid=mappings.find(m=>!/^\d{3}$/.test(m.sourceClient)||!/^\d{3}$/.test(m.targetClient));
-    if(invalid){
-      const groups=[...$('#discovery-mappings').children];
-      const index=groups.findIndex(group=>group.dataset.key===invalid.key);
-      $('#discovery-route').value=String(index);
-      showDiscoveredRoute();
-      throw Error('Enter three-digit SAP clients for '+groups[index].querySelector('legend').textContent+'.');
-    }
-    const destinations=[];
-    for(const el of document.querySelectorAll('#discovery-mappings > fieldset')){
-      if(!el.querySelector('[name=selected]').checked)continue;
-      for(const side of ['source','target']){
-        const target=(side==='source'?el.dataset.from:el.dataset.to)+'/'+el.querySelector('[name='+side+'Client]').value;
-        const get=k=>el.querySelector('[name='+side+k+']').value.trim();
-        if(get('host'))destinations.push({target,host:get('host'),sysnr:get('sysnr'),port:get('port'),sncPartner:get('sncPartner')});
-      }
-    }
-    await api('/api/setup/route-mappings',{mappings,destinations});await refreshSetup(true);notice('Route clients confirmed. Remaining RFC interface checks must pass before operations.',false,button);
-  }catch(e){notice(e.message,true,button);}finally{button.disabled=false;}
+    await refreshSetup(true);
+  } catch (error) { notice(error.message, true, $('#show-setup')); }
 });
 $('#check-directory').addEventListener('click', async event => {
   const button = event.currentTarget; button.disabled = true;
@@ -891,53 +735,6 @@ async function ownershipException(revoke, button){
 $('#save-transport-assignment').addEventListener('click',event=>ownershipException(false,event.currentTarget));
 $('#revoke-ownership-exception').addEventListener('click',event=>ownershipException(true,event.currentTarget));
 
-$('#sso-setup-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const anchor = event.submitter || event.currentTarget.querySelector('button[type=submit], button:not([type])');
-  if (anchor.disabled) return;
-  anchor.disabled = true;
-  notice('Saving…', false, anchor); const form = event.currentTarget;
-  try { await api('/api/admin/sso-setup', Object.fromEntries(new FormData(form))); form.elements.clientSecret.value = ''; form.elements.directoryClientSecret.value = ''; session = await api('/api/session'); await refreshSetup(true); notice('Company sign-in settings saved. Local accounts remain separate.', false, anchor); }
-  catch (failure) { form.elements.clientSecret.value = ''; form.elements.directoryClientSecret.value = ''; notice(failure.message, true, anchor); } finally { anchor.disabled = false; }
-});
-
-const rfcStatus = $('#sap-connection-status');
-$('#sap-setup-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const save = form.querySelector('button[type=submit]');
-  const test = $('#test-sap-connection');
-  if (save.disabled) return;
-  const data = Object.fromEntries(new FormData(form));
-  data.snc = form.elements.snc.checked;
-  save.disabled = test.disabled = true;
-  rfcStatus.textContent = 'Saving connection…';
-  try {
-    await api('/api/admin/sap-setup', data);
-    form.elements.password.value = '';
-    rfcStatus.textContent = 'Connection saved. Test it before continuing.';
-  } catch (failure) {
-    rfcStatus.textContent = failure.message;
-  } finally {
-    save.disabled = test.disabled = false;
-  }
-});
-
-$('#test-sap-connection').addEventListener('click', async event => {
-  const test = event.currentTarget;
-  const save = $('#sap-setup-form button[type=submit]');
-  save.disabled = test.disabled = true;
-  rfcStatus.textContent = 'Testing connection…';
-  try {
-    const result = await api('/api/admin/test-sap', {});
-    rfcStatus.textContent = 'Connection verified · ' + result.sid + ' / ' + result.client;
-  } catch (failure) {
-    rfcStatus.textContent = failure.message;
-  } finally {
-    save.disabled = test.disabled = false;
-  }
-});
-
 function showSsoOptions() {
   const type = $('#sso-setup-form').elements.type.value;
   $('#sso-provider-fields').hidden = type === 'none';
@@ -971,13 +768,6 @@ $('#global-override-form').addEventListener('submit',async event=>{
   notice('Saving…', false, anchor);const current=event.currentTarget;
  try{const result=await api('/api/override',Object.fromEntries(new FormData(current)));current.elements.token.value='';notice(result.transportId+' approved by '+result.override.actorName+'. The mandatory reason was recorded.',false,anchor);}
  catch(error){current.elements.token.value='';notice(error.message, true, anchor);} finally { anchor.disabled = false; }
-});
-
-$('#setup-proof-form').addEventListener('submit',async event=>{
- event.preventDefault();const form=event.currentTarget,button=form.querySelector('button');button.disabled=true;
- notice('Testing transport…',false,button);
- try{await api('/api/setup/prove',{routeId:form.elements.routeId.value,transportId:form.elements.transportId.value.trim().toUpperCase(),confirm:form.elements.confirm.checked});form.reset();await refreshSetup(true);notice('Commissioning transport test recorded.',false,button);}
- catch(e){notice(e.message,true,button);}finally{button.disabled=false;}
 });
 
 let reportPage=1,reportQuery=new URLSearchParams(),reportSequence=0;
@@ -1015,3 +805,503 @@ for(const format of ['csv','xlsx'])$('#report-'+(format==='csv'?'csv':'excel')).
  const button=event.currentTarget;button.disabled=true;notice('Preparing download…',false,button);
  try{const q=new URLSearchParams(reportQuery);q.set('format',format);const res=await fetch('/api/reports?'+q);if(!res.ok)throw new Error((await res.json()).error);const blob=await res.blob();const url=URL.createObjectURL(blob);const a=node('a');a.href=url;a.download='TD-Transport-Register.'+format;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);notice('Download started.',false,button);}catch(e){notice(e.message,true,button);}finally{button.disabled=false;}
 });
+
+// ---- Setup wizard (0.5.6): Connect to SAP, People, Email, Finish -------------------------------------------
+// Rules: never clear what someone typed (passwords stay until saved successfully); each message stays next to
+// its button; buttons and lists are never rebuilt under a finger (lists are redrawn only when their data changed,
+// everything else is updated in place); no blur or change handler redraws anything before a tap lands.
+const setupWizard = (() => {
+  const titles = ['Connect to SAP', 'People', 'Email', 'Finish'];
+  const intros = [
+    'Connect TD to your SAP development system. TD then finds the other systems and the transport routes.',
+    'Who asks for transports to move, and who approves them.',
+    'The mailbox TD sends approval requests from and reads the replies in.',
+    'TD checks everything and proves each route with one test import. Then you can start.'];
+  const screens = [...document.querySelectorAll('#setup-view .screen')];
+  const feedback = $('#wizard-feedback');
+  let setup = null, details = null, shown = -1, editingConnection = false;
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const say = (element, text, kind = '') => { element.textContent = text; element.classList.toggle('error', kind === 'error'); element.classList.toggle('ok', kind === 'ok'); };
+  // Typing marks a field as the person's own: refreshes never overwrite it.
+  for (const type of ['input', 'change']) document.querySelector('#setup-view').addEventListener(type, event => { if (event.target.matches('input,select,textarea')) event.target.dataset.touched = '1'; });
+  const prefill = (field, value) => { if (field && !field.dataset.touched && value !== undefined && value !== null && field.value !== String(value)) field.value = String(value); };
+  async function busy(button, status, working, task) {
+    if (button.getAttribute('aria-busy') === 'true') return;
+    button.setAttribute('aria-busy', 'true'); button.disabled = true;
+    say(status, working);
+    try { await task(); }
+    catch (failure) { say(status, failure.message, 'error'); }
+    finally { button.disabled = false; button.removeAttribute('aria-busy'); }
+  }
+  const labelOf = (sid, client) => sid + (client ? '/' + client : '');
+
+  // Step list: built once; only classes and states change afterwards.
+  const steps = titles.map((label, index) => {
+    const item = node('li'), button = node('button', null, 'step');
+    button.type = 'button';
+    const mark = node('span', '○', 'mark'); mark.setAttribute('aria-hidden', 'true');
+    button.append(mark, node('span', (index + 1) + '. ' + label));
+    button.addEventListener('click', () => go(index));
+    item.append(button); $('#wizard-progress').append(item);
+    return {item, button, mark};
+  });
+  function paintSteps() {
+    steps.forEach(({item, button, mark}, index) => {
+      const screen = setup.wizard.screens[index], current = index === setup.wizard.step;
+      item.className = current ? 'current' : screen.done ? 'done' : screen.reachable ? 'next' : 'todo';
+      mark.textContent = screen.done ? '✓' : current ? '●' : '○';
+      button.disabled = setup.startupRunning || (!screen.reachable && !current);
+      if (current) button.setAttribute('aria-current', 'step'); else button.removeAttribute('aria-current');
+      button.title = screen.done ? 'Done' : current ? 'Current screen' : screen.reachable ? 'Next' : 'Not yet';
+    });
+  }
+  async function go(index) {
+    if (!setup || index === setup.wizard.step) return;
+    say(feedback, 'Opening ' + titles[index] + '…');
+    try { await api('/api/setup/wizard', {to: index}); say(feedback, ''); await refreshSetup(true); }
+    catch (failure) { say(feedback, failure.message, 'error'); }
+  }
+  async function loadDetails() { details = await api('/api/setup/details'); return details; }
+
+  async function render(state) {
+    setup = state;
+    const step = state.wizard.step;
+    if (step !== shown || !details) await loadDetails();
+    paintSteps();
+    if (state.startupRunning) say(feedback, 'TD is checking SAP and email after a restart. Wait a moment.');
+    else if (state.commissioned && state.lockReason && step === 3) say(feedback, state.lockReason, 'error');
+    if (step !== shown) {
+      const first = shown === -1;
+      shown = step;
+      screens.forEach(element => { element.hidden = Number(element.dataset.screen) !== step; });
+      $('#wizard-count').textContent = 'Step ' + (step + 1) + ' of 4';
+      $('#wizard-title').textContent = titles[step];
+      $('#wizard-intro').textContent = intros[step];
+      if (!first) { document.querySelector('#wizard-title + .inline-action-feedback')?.remove(); $('#wizard-title').focus({preventScroll: true}); window.scrollTo(0, 0); }
+      fill[step]();
+      if (step === 3) await finish.enter();
+    } else fill[step]();
+  }
+
+  // ---- 1. Connect to SAP ----
+  const sapForm = $('#sap-form'), sapStatus = $('#sap-status');
+  sapForm.after(sapStatus); // the message stays visible when the form folds away after a successful test
+  let reviewKey = '';
+  function fillSap() {
+    const c = details.connection || {}, f = sapForm.elements, review = details.review;
+    for (const key of ['sid', 'host', 'sysnr', 'client', 'user', 'port', 'sncPartner', 'sncName', 'sncLib']) prefill(f[key], c[key] || '');
+    if (!f.snc.dataset.touched) f.snc.checked = Boolean(c.snc);
+    f.password.placeholder = c.hasPassword ? 'Saved (leave blank to keep it)' : '';
+    $('#lab-offer').hidden = !details.lab?.available || Boolean(review?.lab && !editingConnection);
+    const connected = Boolean(review && c.hasPassword) && !editingConnection;
+    sapForm.hidden = connected;
+    $('#sap-summary').hidden = !connected;
+    if (connected) $('#sap-summary span').textContent = (review.lab ? 'TD Simulator lab: ' : 'Connected to ') + review.entry + ' at ' + c.host + ':' + (c.port || '33' + c.sysnr) + ' as ' + c.user + '.';
+    $('#route-review').hidden = !review || editingConnection;
+    if (review) paintReview(review);
+  }
+  $('#sap-change').addEventListener('click', () => { editingConnection = true; fillSap(); sapForm.elements.password.focus(); });
+  // Systems and routes: redrawn only when TD found something new; typed values are carried over.
+  function paintReview(review, force = false) {
+    const key = JSON.stringify([review.at, review.systems, review.routes]);
+    if (key === reviewKey && !force) return;
+    reviewKey = key;
+    const typed = {};
+    for (const input of document.querySelectorAll('#review-systems input, #review-routes input')) typed[input.name] = input.type === 'checkbox' ? input.checked : input.dataset.touched ? input.value : undefined;
+    const systems = $('#review-systems');
+    systems.replaceChildren(node('li', '✓ ' + review.entry + ' (development, connected)', 'ok'), ...review.systems.map(system => {
+      const item = node('li', null, system.reachable ? 'ok' : 'error');
+      if (system.reachable) { item.textContent = '✓ ' + labelOf(system.sid, system.client) + ' at ' + system.host + ':' + (system.port || '33' + system.sysnr); return item; }
+      item.append(node('p', system.message));
+      const grid = node('div', null, 'fields compact');
+      for (const [field, label, value, mode] of [['client', 'Client', system.client, 'numeric'], ['host', 'Host', system.host, ''], ['sysnr', 'System number', system.sysnr, 'numeric'], ['port', 'Port (optional)', system.port, 'numeric']]) {
+        if (field === 'client' && system.needs !== 'client') continue;
+        const wrap = node('label', label + ' of ' + system.sid), input = node('input');
+        input.name = system.key + ':' + field; input.value = typed[input.name] ?? value ?? ''; if (typed[input.name] !== undefined) input.dataset.touched = '1';
+        if (mode) input.inputMode = mode; input.spellcheck = false; input.autocapitalize = 'off';
+        wrap.append(input); grid.append(wrap);
+      }
+      item.append(grid);
+      return item;
+    }));
+    const clientOf = sid => sid === review.entry.split('/')[0] ? review.entry.split('/')[1] : review.systems.find(system => system.sid === sid)?.client || '';
+    const routes = $('#review-routes');
+    const returns = node('details', null, 'more'); returns.append(node('summary', 'Return routes (rarely needed)'));
+    routes.replaceChildren(...review.routes.map(route => {
+      const row = node('div', null, 'route-row'); row.dataset.key = route.key;
+      const name = labelOf(route.from, route.sourceClient || clientOf(route.from)) + ' → ' + labelOf(route.to, route.targetClient || clientOf(route.to));
+      const box = (field, text, checked) => {
+        const label = node('label', null, 'check'), input = node('input'); input.type = 'checkbox'; input.name = route.key + ':' + field;
+        input.checked = typed[input.name] ?? checked; label.append(input, node('span', text)); return label;
+      };
+      const head = box('use', name, route.use !== false); head.classList.add('route-name');
+      row.append(head, box('approval', 'Needs approval', route.approval !== false), box('production', 'Production protection', route.production === true));
+      returns.append(box('allowReturn', 'Allow a protected forced return ' + labelOf(route.to, route.targetClient || clientOf(route.to)) + ' → ' + labelOf(route.from, route.sourceClient || clientOf(route.from)), route.allowReturn === true));
+      return row;
+    }), returns);
+  }
+  function afterConnect(result, text) {
+    details.review = result.review; details.connection = result.connection;
+    editingConnection = false; sapForm.elements.password.value = ''; delete sapForm.elements.password.dataset.touched;
+    fillSap();
+    const unreachable = result.review.systems.filter(system => !system.reachable).length;
+    say(sapStatus, text + ' Found ' + (result.review.systems.length + 1) + ' systems and ' + result.review.routes.length + ' routes' +
+      (unreachable ? '; ' + unreachable + ' need' + (unreachable === 1 ? 's' : '') + ' an address below.' : '. Check them below and press Confirm routes.'), 'ok');
+  }
+  sapForm.addEventListener('submit', event => {
+    event.preventDefault();
+    busy($('#sap-save'), sapStatus, 'Saving and testing the connection…', async () => {
+      const f = sapForm.elements, data = Object.fromEntries(['sid', 'host', 'sysnr', 'client', 'user', 'password', 'port', 'sncPartner', 'sncName', 'sncLib'].map(key => [key, f[key].value.trim()]));
+      data.sid = data.sid.toUpperCase(); data.snc = f.snc.checked;
+      const result = await api('/api/setup/connect', data);
+      afterConnect(result, 'Connected to ' + result.review.entry + '.');
+    });
+  });
+  $('#use-lab').addEventListener('click', event => busy(event.currentTarget, $('#use-lab-status'), 'Connecting to the TD Simulator lab…', async () => {
+    const result = await api('/api/setup/connect', {lab: true});
+    say($('#use-lab-status'), '');
+    afterConnect(result, 'Connected to the TD Simulator lab.');
+  }));
+  $('#routes-confirm').addEventListener('click', event => busy(event.currentTarget, $('#routes-status'), 'Checking every system and saving the routes…', async () => {
+    const value = name => document.querySelector('#route-review [name="' + CSS.escape(name) + '"]');
+    const review = details.review;
+    const routes = review.routes.map(route => Object.fromEntries([['key', route.key], ...['use', 'approval', 'production', 'allowReturn'].map(field => [field, value(route.key + ':' + field)?.checked === true])]));
+    const systems = review.systems.filter(system => !system.reachable).map(system => ({key: system.key, ...Object.fromEntries(['client', 'host', 'sysnr', 'port'].map(field => [field, value(system.key + ':' + field)?.value.trim()]).filter(([, v]) => v !== undefined))}));
+    const result = await api('/api/setup/routes', {routes, systems});
+    if (!result.ok) { details.review = result.review; paintReview(result.review); say($('#routes-status'), result.message, 'error'); return; }
+    say($('#routes-status'), 'Routes confirmed.', 'ok');
+    details = null; await refreshSetup(true);
+  }));
+
+  // ---- 2. People ----
+  const peopleForm = $('#people-form'), peopleStatus = $('#people-status');
+  let usersKey = '';
+  function fillPeople() {
+    const p = details.people, f = peopleForm.elements;
+    const key = JSON.stringify(p.sapUsers);
+    if (key !== usersKey) {
+      usersKey = key;
+      const selected = f.sapUser.value;
+      f.sapUser.replaceChildren(...p.sapUsers.map(user => new Option(user.user + ' · ' + user.released + ' released transport' + (user.released === 1 ? '' : 's'), user.user)), new Option('Another SAP user…', ''));
+      if ([...f.sapUser.options].some(option => option.value === selected) && f.sapUser.dataset.touched) f.sapUser.value = selected;
+      showSapOther();
+    }
+    const active = p.accounts.filter(user => user.enabled);
+    const requesters = active.filter(user => user.requester), approvers = active.filter(user => user.approver);
+    const ready = p.checks.people.passed && p.checks.admin.passed && p.checks.policy.passed;
+    $('#people-ready').hidden = !requesters.length && !approvers.length;
+    $('#people-ready').textContent = (ready ? '✓ Ready. ' : '') + (requesters.length ? 'Requesters: ' + requesters.map(user => user.name + ' (' + user.sapUserId + ')').join(', ') + '. ' : '') +
+      (approvers.length ? 'Approvers: ' + approvers.map(user => user.name).join(', ') + '.' : '') + (ready ? ' Add more people below, or press Save people to go on.' : '');
+    $('#lab-people').hidden = !details.review?.lab || requesters.some(user => user.sapUserId === 'ALICE');
+    $('#people-policy').hidden = p.checks.policy.passed;
+    const sso = p.sso, s = $('#sso-setup-form').elements;
+    for (const field of ['type', 'issuer', 'tenant', 'clientId', 'directoryClientId', 'prdAcr']) prefill(s[field], sso[field] || (field === 'type' ? 'none' : ''));
+    $('#sso-setup-fields').disabled = sso.managed;
+    $('#sso-callback').textContent = 'Register this sign-in return address with your provider: ' + location.origin + '/auth/callback';
+    showSsoOptions();
+  }
+  function showSapOther() {
+    const f = peopleForm.elements, other = !f.sapUser.value;
+    $('#people-sap-other').hidden = !other;
+    if (!f.requesterName.dataset.touched && f.sapUser.value) f.requesterName.value = f.sapUser.value[0] + f.sapUser.value.slice(1).toLowerCase();
+  }
+  for (const type of ['input', 'change']) peopleForm.elements.sapUser.addEventListener(type, showSapOther);
+  peopleForm.addEventListener('submit', event => {
+    event.preventDefault();
+    busy($('#people-save'), peopleStatus, 'Saving…', async () => {
+      const f = peopleForm.elements, value = name => f[name].value.trim();
+      const requester = {name: value('requesterName'), email: value('requesterEmail'), sapUserId: value('sapUser') || value('sapUserOther'), password: f.requesterPassword.value};
+      const approver = {name: value('approverName'), email: value('approverEmail')};
+      // A name TD filled in from the SAP user does not count as starting a requester.
+      const requesterStarted = Boolean(requester.email || requester.password || f.requesterName.dataset.touched || f.sapUserOther.value.trim());
+      const approverStarted = Boolean(approver.name || approver.email);
+      const result = await api('/api/setup/people', {requester: requesterStarted ? requester : null, approver: approverStarted ? approver : null});
+      if (requesterStarted) { f.requesterPassword.value = ''; delete f.requesterPassword.dataset.touched; }
+      if (!result.ok) { say(peopleStatus, result.message, 'error'); await loadDetails(); fillPeople(); return; }
+      say(peopleStatus, result.saved.length ? 'Saved ' + result.saved.join(' and ') + '.' : 'People are ready.', 'ok');
+      details = null; await refreshSetup(true);
+    });
+  });
+  $('#lab-people-create').addEventListener('click', event => busy(event.currentTarget, $('#lab-people-status'), 'Creating alice and the approver…', async () => {
+    const result = await api('/api/setup/people', {lab: true, approverEmail: $('#lab-approver-email').value.trim()});
+    const text = 'Created alice (SAP user ALICE) and the approver.' + (result.generated ? ' alice signs in to TD with the password ' + result.generated.password + ' (shown only once: note it now).' : '');
+    say($('#lab-people-status'), text, result.ok ? 'ok' : 'error');
+    if (!result.ok) { say($('#lab-people-status'), text + ' ' + result.message, 'error'); return; }
+    say(feedback, text, 'ok');
+    details = null; await refreshSetup(true);
+  }));
+  $('#people-policy-fix').addEventListener('click', event => busy(event.currentTarget, $('#people-policy-status'), 'Saving…', async () => {
+    await api('/api/admin/approval-policy', {requirePrdMfa: false});
+    say($('#people-policy-status'), 'Production approvals can now be given by email reply.', 'ok');
+    await loadDetails(); fillPeople();
+  }));
+  $('#sso-toggle').addEventListener('click', event => {
+    const form = $('#sso-setup-form'); form.hidden = !form.hidden;
+    event.currentTarget.setAttribute('aria-expanded', String(!form.hidden));
+    event.currentTarget.textContent = form.hidden ? 'Use company sign-in instead' : 'Hide company sign-in';
+  });
+  $('#sso-setup-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    busy(form.querySelector('button'), $('#sso-status'), 'Saving and testing company sign-in…', async () => {
+      await api('/api/admin/sso-setup', Object.fromEntries(new FormData(form)));
+      form.elements.clientSecret.value = ''; form.elements.directoryClientSecret.value = '';
+      session = await api('/api/session');
+      say($('#sso-status'), form.elements.type.value === 'none' ? 'Company sign-in is off. People sign in with a TD password.' : 'Company sign-in works. New people can use it.', 'ok');
+      await loadDetails(); fillPeople();
+    });
+  });
+
+  // ---- 3. Email ----
+  const mailForm = $('#mail-form'), mailStatus = $('#mail-status');
+  const links = {
+    gmail: ['Make an app password for TD on ', 'Google’s app password page', 'https://myaccount.google.com/apppasswords', ' (2-Step Verification must be on). Paste the 16 letters here.'],
+    icloud: ['Make an app-specific password on ', 'your Apple Account page', 'https://account.apple.com/account/manage', ' (Sign-In and Security, App-Specific Passwords) and paste it here.'],
+    microsoft: ['TD opens a Microsoft sign-in for this mailbox. No password is stored.', '', '', ''],
+    custom: ['Use the server names from your email provider or IT team.', '', '', '']};
+  function detect(address) {
+    const domain = String(address).split('@')[1]?.toLowerCase() || '';
+    if (/^(gmail|googlemail)\.com$/.test(domain)) return 'gmail';
+    if (/^(icloud|me|mac)\.com$/.test(domain)) return 'icloud';
+    if (/^(outlook|hotmail|live|msn)\.[a-z.]+$/.test(domain) || /\.onmicrosoft\.com$/.test(domain)) return 'microsoft';
+    return domain.includes('.') ? 'custom' : '';
+  }
+  function showService() {
+    const f = mailForm.elements, service = f.service.value;
+    $('#mail-app-password').hidden = !['gmail', 'icloud'].includes(service);
+    $('#mail-microsoft').hidden = service !== 'microsoft';
+    $('#mail-custom').hidden = service !== 'custom';
+    $('#mail-imap').hidden = f.receive.value !== 'imap';
+    $('#mail-gateway').hidden = f.receive.value !== 'gateway';
+    const [before, text, href, after] = links[service] || links.custom;
+    const help = $('#mail-help'); help.replaceChildren(before);
+    if (href) { const link = node('a', text); link.href = href; link.target = '_blank'; link.rel = 'noopener noreferrer'; help.append(link, after); }
+    $('#mail-save').textContent = service === 'microsoft' ? 'Sign in with Microsoft' : 'Save and send a test email';
+  }
+  // The service follows the address as it is typed (never on blur), unless it was chosen by hand.
+  mailForm.elements.address.addEventListener('input', () => {
+    const f = mailForm.elements, found = detect(f.address.value);
+    if (found && !f.service.dataset.touched && f.service.value !== found) { f.service.value = found; showService(); }
+  });
+  for (const type of ['input', 'change']) { mailForm.elements.service.addEventListener(type, showService); mailForm.elements.receive.addEventListener(type, showService); }
+  function fillMail() {
+    const m = details.mail.settings || {}, f = mailForm.elements;
+    prefill(f.address, m.address || m.smtpFrom || m.graphMailbox || '');
+    const service = {gmail: 'gmail', icloud: 'icloud', microsoft: 'microsoft', graph: 'microsoft', custom: 'custom', gateway: 'custom'}[m.provider] || detect(f.address.value) || 'gmail';
+    prefill(f.service, service);
+    prefill(f.receive, m.provider === 'gateway' ? 'gateway' : 'imap');
+    for (const key of ['smtpHost', 'smtpUser', 'imapHost', 'imapUser']) prefill(f[key], m[key] || '');
+    prefill(f.smtpPort, m.smtpPort || '');
+    if (!f.smtpSecure.dataset.touched) f.smtpSecure.checked = Boolean(m.smtpSecure);
+    prefill(f.microsoftAppId, m.provider === 'microsoft' ? m.clientId || '' : '');
+    for (const name of ['appPassword', 'smtpPassword', 'imapPassword', 'gatewayToken']) f[name].placeholder = m.savedCredentials ? 'Saved (leave blank to keep it)' : '';
+    showService();
+    if (details.mail.verification.verified && !mailStatus.textContent) say(mailStatus, '✓ Email works: the test email was received.', 'ok');
+  }
+  function mailInput() {
+    const f = mailForm.elements, value = name => f[name].value.trim(), address = value('address'), service = f.service.value;
+    if (service === 'gmail' || service === 'icloud') return {provider: service, address, imapPassword: f.appPassword.value};
+    const base = {smtpHost: value('smtpHost'), smtpPort: value('smtpPort') || '587', smtpSecure: f.smtpSecure.checked, smtpFrom: address, imapAddress: address, smtpUser: value('smtpUser'), smtpPassword: f.smtpPassword.value};
+    return f.receive.value === 'gateway' ? {provider: 'gateway', ...base, gatewayToken: f.gatewayToken.value.trim()} :
+      {provider: 'custom', ...base, imapHost: value('imapHost'), imapPort: '993', imapUser: value('imapUser') || address, imapPassword: f.imapPassword.value};
+  }
+  let mailWatch = 0;
+  async function watchMail(first) {
+    const token = ++mailWatch, started = Date.now();
+    $('#mail-retry').hidden = true;
+    let result = first;
+    for (;;) {
+      if (token !== mailWatch) return;
+      if (result.verification.verified) {
+        say(mailStatus, '✓ Received. Email works.' + (result.status ? ' Opening Finish…' : ''), 'ok');
+        if (result.status) { await sleep(1200); details = null; await refreshSetup(true); }
+        return;
+      }
+      if (result.inboxError) { say(mailStatus, 'The test email was sent, but TD could not read the mailbox: ' + result.inboxError, 'error'); $('#mail-retry').hidden = false; return; }
+      const seconds = Math.round((Date.now() - started) / 1000);
+      if (seconds >= 180) { say(mailStatus, 'The test email has not arrived after 3 minutes. Check the address and password, then press Send again.', 'error'); $('#mail-retry').hidden = false; return; }
+      say(mailStatus, 'Test email sent' + (result.verification.sentAt ? ' at ' + new Date(result.verification.sentAt).toLocaleTimeString() : '') + '. Waiting for it to arrive… ' + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'));
+      await sleep(3000);
+      if (token !== mailWatch) return;
+      try { result = await api('/api/setup/mail-check', {}); }
+      catch (failure) { say(mailStatus, failure.message, 'error'); $('#mail-retry').hidden = false; return; }
+    }
+  }
+  let microsoftFinish = null;
+  async function microsoftSignIn() {
+    const f = mailForm.elements, steps = $('#microsoft-steps');
+    const begin = await api('/api/admin/microsoft-start', {address: f.address.value.trim(), clientId: f.microsoftAppId.value.trim()});
+    const link = node('a', 'Open Microsoft sign-in', 'button'); link.href = begin.url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+    microsoftFinish ||= (() => {
+      const button = node('button', 'I have signed in'); button.type = 'button';
+      button.addEventListener('click', () => busy(button, mailStatus, 'Checking the Microsoft sign-in…', async () => {
+        const done = await api('/api/admin/microsoft-finish', {});
+        if (done.pending) { say(mailStatus, 'Microsoft sign-in is not finished yet. Finish it in the other tab, then press I have signed in.'); return; }
+        say(mailStatus, 'Signed in. Sending a test email…');
+        watchMail(await api('/api/setup/mail-test', {}));
+      }));
+      return button;
+    })();
+    steps.replaceChildren(node('p', 'Enter this code on the Microsoft page: ' + begin.code), link, microsoftFinish);
+    steps.hidden = false;
+    say(mailStatus, 'Sign in with Microsoft in the new tab, then press I have signed in.');
+  }
+  mailForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const service = mailForm.elements.service.value;
+    busy($('#mail-save'), mailStatus, service === 'microsoft' ? 'Preparing Microsoft sign-in…' : 'Saving and sending a test email…', async () => {
+      if (service === 'microsoft') return microsoftSignIn();
+      const result = await api('/api/setup/mail', mailInput());
+      for (const name of ['appPassword', 'smtpPassword', 'imapPassword', 'gatewayToken']) { mailForm.elements[name].value = ''; delete mailForm.elements[name].dataset.touched; }
+      await loadDetails(); fillMail();
+      watchMail(result);
+    });
+  });
+  $('#mail-resend').addEventListener('click', event => busy(event.currentTarget, mailStatus, 'Sending another test email…', async () => watchMail(await api('/api/setup/mail-test', {}))));
+  $('#mail-recheck').addEventListener('click', event => busy(event.currentTarget, mailStatus, 'Checking the mailbox…', async () => watchMail(await api('/api/setup/mail-check', {}))));
+
+  // ---- 4. Finish ----
+  const fixes = {
+    license: ['Activate the installation with the license key from TD-Owner.', -1],
+    mode: ['Confirm the routes on Connect to SAP.', 0],
+    storage: ['Ask IT to make the TD Server data folder readable only by the account that runs TD Server.', -1],
+    tls: ['Open the TD Server window and press Confirm configuration to make a new certificate.', -1],
+    admin: ['Create a named administrator.', 1],
+    people: ['Add the missing people on People.', 1],
+    policy: ['Allow production approval by email, or set up company sign-in, on People.', 1],
+    mail: ['Send and receive the test email on Email.', 2],
+    connection: ['Check the SAP connection on Connect to SAP.', 0],
+    adapter: ['', 0]};
+  const finish = (() => {
+    let checksKey = '', transportsKey = '', polling = 0;
+    const proofRoutes = () => details.finish?.routes || [];
+    function paintChecks() {
+      const checks = setup.checks || [], failed = checks.filter(check => !check.passed);
+      const onlyProofs = failed.length === 1 && failed[0].id === 'adapter' && /Test import required/.test(failed[0].detail) && !/Interface checks missing/.test(failed[0].detail);
+      say($('#checks-status'), !checks.length ? 'Running the setup checks…' : !failed.length ? '✓ All 10 checks passed.' :
+        onlyProofs ? '9 of 10 checks passed. Run the test imports below to pass the last one.' : failed.length + ' of 10 checks need attention. Fix them first; they are listed first.', failed.length && !onlyProofs ? 'error' : failed.length ? '' : 'ok');
+      const key = JSON.stringify(checks.map(check => [check.id, check.passed, check.detail]));
+      if (key === checksKey) return;
+      checksKey = key;
+      $('#checks-failed').replaceChildren(...failed.map(check => {
+        const item = node('li', null, 'failed'), [fix, screen] = fixes[check.id] || ['', -1];
+        item.append(node('strong', '✗ ' + check.label), node('p', check.detail));
+        const proofOnly = check.id === 'adapter' && /Test import required/.test(check.detail) && !/Interface checks missing/.test(check.detail);
+        if (fix && !proofOnly) item.append(node('p', fix, 'hint'));
+        if (screen >= 0 && !proofOnly) {
+          const jump = node('button', 'Go to ' + titles[screen], 'secondary'); jump.type = 'button';
+          jump.addEventListener('click', () => go(screen));
+          item.append(jump);
+        }
+        return item;
+      }));
+      $('#checks-passed').replaceChildren(...checks.filter(check => check.passed).map(check => {
+        const item = node('li', null, 'passed'); item.append(node('strong', '✓ ' + check.label), node('span', ' ' + check.detail, 'hint')); return item;
+      }));
+    }
+    function authorization() {
+      const transport = $('#proof-transport').value, pending = proofRoutes().filter(route => !route.proven);
+      if (!transport || !pending.length) return '';
+      return 'I authorize TD to import ' + transport + ' ' + pending.map(route => 'into ' + route.to + ' (route ' + route.label + ')').join(', then ') + '.';
+    }
+    function paintProof() {
+      const proposal = details.finish || {routes: [], pending: [], transports: []};
+      // A finished run whose proofs no longer count (the setup changed since) is not shown as current.
+      const run = setup.proofRun && (setup.proofRun.running || !setup.proofRun.routes.some(step => step.status === 'passed' && !proposal.routes.find(route => route.id === step.routeId)?.proven)) ? setup.proofRun : null;
+      const show = proposal.routes.length > 0 && (proposal.pending.length > 0 || run);
+      $('#proof').hidden = !show;
+      if (!show) return;
+      const select = $('#proof-transport'), key = JSON.stringify(proposal.transports);
+      if (key !== transportsKey) {
+        transportsKey = key;
+        const keep = select.value;
+        select.replaceChildren(...proposal.transports.map(item => new Option(item.id + (item.description ? ' · ' + item.description : '') + (item.owner ? ' · ' + item.owner : ''), item.id)));
+        select.value = proposal.transports.some(item => item.id === keep) ? keep : proposal.transportId;
+      }
+      // Route lines: proven routes are marked; a running or finished test shows its own words per route.
+      const lines = $('#proof-routes');
+      if (lines.children.length !== proposal.routes.length || lines.dataset.key !== proposal.routes.map(route => route.id).join()) {
+        lines.dataset.key = proposal.routes.map(route => route.id).join();
+        lines.replaceChildren(...proposal.routes.map(route => { const item = node('li'); item.dataset.route = route.id; item.append(node('strong', route.label), node('span', '', 'hint')); return item; }));
+      }
+      for (const item of lines.children) {
+        const route = proposal.routes.find(entry => entry.id === item.dataset.route), step = run?.routes.find(entry => entry.routeId === route.id);
+        const text = route.proven ? '✓ Proven' + (step?.status === 'passed' ? ': ' + step.text : '.') : step ? step.text : 'To be tested.';
+        item.className = route.proven ? 'passed' : step?.status === 'failed' ? 'failed' : step?.status === 'importing' ? 'running' : '';
+        item.lastChild.textContent = ' — ' + text;
+      }
+      const waiting = proposal.pending.length > 0;
+      $('#proof-authorization').textContent = authorization() || (waiting ? 'No released transport is waiting in the import queue. Release one in SAP, then open Finish again.' : 'Every route is proven.');
+      $('#proof-confirm').closest('label').hidden = !waiting || !select.value;
+      $('#proof-run').hidden = !waiting || !select.value;
+      select.closest('label').hidden = !waiting;
+      if (run?.running) say($('#proof-status'), 'Test imports running. Keep this page open.');
+      else if (run?.result) say($('#proof-status'), run.result, /passed/.test(run.result) ? 'ok' : 'error');
+      else if (!$('#proof-run').getAttribute('aria-busy')) say($('#proof-status'), '');
+    }
+    $('#proof-transport').addEventListener('input', () => { $('#proof-confirm').checked = false; $('#proof-authorization').textContent = authorization(); });
+    function paintStart() {
+      const ready = setup.validationCurrent && setup.checks?.length === 10 && setup.checks.every(check => check.passed);
+      $('#setup-start').hidden = !ready;
+    }
+    async function runChecks() {
+      if (setup.restartPending || setup.startupRunning) {
+        // Set up and validated before: TD only waits for its startup checks (SAP and email). Check again retries them.
+        $('#proof').hidden = true; $('#setup-start').hidden = true;
+        say($('#checks-status'), setup.startupRunning ? 'TD is checking SAP and email after a restart. Wait a moment.' : setup.lockReason, setup.startupRunning ? '' : 'error');
+        if (setup.startupRunning) return;
+        let result;
+        try { result = await api('/api/setup/validate', {}); } catch (failure) { say($('#checks-status'), failure.message, 'error'); return; }
+        if (result.operational) { await refreshSetup(true); await refresh(); return; }
+        setup = result; say($('#checks-status'), result.lockReason, 'error');
+        return;
+      }
+      say($('#checks-status'), 'Running the setup checks…'); say($('#start-status'), '');
+      let result;
+      try { result = await api('/api/setup/validate', {}); }
+      catch (failure) { say($('#checks-status'), failure.message, 'error'); return; }
+      if (shown !== 3) return; // the person moved on while the checks ran
+      setup = result;
+      await loadDetails();
+      if (shown !== 3) return;
+      paintChecks(); paintProof(); paintStart(); paintSteps();
+      if (setup.proofRun?.running) follow();
+    }
+    async function follow() {
+      const token = ++polling;
+      while (token === polling) {
+        await sleep(1500);
+        if (token !== polling) return;
+        try { setup = await api('/api/setup'); } catch { continue; }
+        if (!setup.proofRun?.running) {
+          await loadDetails(); paintChecks(); paintProof(); paintStart(); paintSteps();
+          return;
+        }
+        paintProof();
+      }
+    }
+    $('#proof-run').addEventListener('click', event => busy(event.currentTarget, $('#proof-status'), 'Starting the test imports…', async () => {
+      if (!$('#proof-confirm').checked) throw Error('Tick the authorization above first.');
+      const pending = proofRoutes().filter(route => !route.proven).map(route => route.id);
+      setup = await api('/api/setup/prove', {transportId: $('#proof-transport').value, routeIds: pending, confirm: true});
+      $('#proof-confirm').checked = false;
+      paintProof();
+      await follow();
+    }));
+    $('#checks-again').addEventListener('click', event => busy(event.currentTarget, $('#checks-status'), 'Running the setup checks…', runChecks));
+    $('#setup-start').addEventListener('click', event => busy(event.currentTarget, $('#start-status'), 'Checking once more and starting…', async () => {
+      await api('/api/setup/complete', {});
+      say($('#start-status'), 'Setup complete. Operations enabled.', 'ok');
+      await refreshSetup(true);
+      await refresh();
+      notice('Setup complete. Operations enabled.', false, destinationAnchor());
+    }));
+    return {enter: runChecks, paint: () => {
+      if (setup.startupRunning) { say($('#checks-status'), 'TD is checking SAP and email after a restart. Wait a moment.'); return; }
+      if (setup.restartPending) { $('#proof').hidden = true; $('#setup-start').hidden = true; say($('#checks-status'), setup.lockReason, 'error'); return; }
+      paintChecks(); paintProof(); paintStart(); }};
+  })();
+
+  const fill = [fillSap, fillPeople, fillMail, () => finish.paint()];
+  return {render, reload: async () => { await loadDetails(); fill[shown]?.(); }};
+})();

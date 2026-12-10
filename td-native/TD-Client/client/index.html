@@ -72,82 +72,162 @@
     </section>
     <p id="setup-lock-status" role="status"></p>
     <div class="wizard-layout">
-    <aside id="wizard-header" class="card" aria-label="Configuration wizard" hidden>
-      <h2>Setup steps</h2>
-      <ol id="wizard-progress" class="wizard-progress" aria-label="Configuration progress"></ol>
-      <button id="wizard-return" class="secondary" hidden>Return to wizard</button>
+    <aside id="wizard-header" class="card" aria-label="Setup steps" hidden>
+      <h2>Setup</h2>
+      <ol id="wizard-progress" class="wizard-progress" aria-label="Setup progress"></ol>
     </aside>
     <section id="setup-view" class="card" hidden>
-      <h2 id="wizard-title"></h2>
-      <p id="wizard-instructions"></p>
-      <p id="wizard-mode"></p>
-      <div data-wizard-step="1"><p>Discover the transport landscape through the configured RFC connection.</p><button id="setup-discover" type="button" class="secondary">Discover transport landscape</button><div id="discovery-results" role="status"></div><label hidden>Discovered route<select id="discovery-route"></select></label><div id="discovery-mappings"></div><button id="save-discovery-mappings" type="button" hidden>Confirm discovered route clients</button></div><form id="setup-settings-form" data-wizard-step="2">
-        <fieldset><legend>Enable routes</legend><div id="setup-route-options"></div></fieldset>
-        <button type="submit">Save setup choices</button>
-      </form>
-      <div data-wizard-step="0"><form id="sap-setup-form">
-        <h3 class="sub-heading">SAP RFC connection</h3>
-        <p>Use the application server details supplied by SAP Basis.</p>
-        <div class="rfc-fields"><label>SAP entry SID<input name="sid" required maxlength="3" pattern="[A-Z][A-Z0-9]{2}"></label>
-        <label>RFC host<input name="host" required autocomplete="off"></label>
-        <input type="hidden" name="connectionType" value="application"><label title="Default derives from the system number">RFC TCP port (optional)<input name="port" inputmode="numeric"></label><label title="Enter two digits">System number<input name="sysnr" required pattern="[0-9]{2}" maxlength="2"></label>
-        <label title="Enter three digits">Entry client<input name="client" required pattern="[0-9]{3}" maxlength="3"></label>
-        <label>SAP technical RFC user<input name="user" required autocomplete="off"></label>
-        <label>SAP password<input name="password" type="password" autocomplete="off"></label>
-        </div><details class="rfc-advanced"><summary>SNC encryption settings</summary><label class="check"><input name="snc" type="checkbox"> Use SAP SNC encryption</label>
-        <label>SNC partner name<input name="sncPartner" autocomplete="off"></label>
-        <label>Worker SNC name (if required)<input name="sncName" autocomplete="off"></label>
-        <label>Worker path to the SAP cryptographic library<input name="sncLib" autocomplete="off"></label>
-        </details>
-        <div class="wizard-actions">
-          <button type="submit" class="wizard-tile" aria-label="Save protected SAP connection"><span aria-hidden="true">↓</span>Save</button>
-          <button id="test-sap-connection" type="button" class="secondary wizard-tile" aria-label="Test genuine SAP RFC connection"><span aria-hidden="true">✓</span>Test</button>
-          <p id="sap-connection-status" role="status" aria-atomic="true"></p>
+      <p id="wizard-count" class="wizard-count"></p>
+      <h2 id="wizard-title" tabindex="-1"></h2>
+      <p id="wizard-intro" class="form-intro"></p>
+      <p id="wizard-feedback" class="feedback" role="status" aria-live="polite"></p>
+
+      <div class="screen" data-screen="0" hidden>
+        <div id="lab-offer" class="offer" hidden>
+          <p>TD Simulator is running on this computer. TD can connect to its lab systems for you.</p>
+          <button type="button" id="use-lab">Use the TD Simulator lab</button>
+          <p id="use-lab-status" class="feedback" role="status" aria-live="polite"></p>
+          <p class="or">Or connect to your own SAP system:</p>
         </div>
-      </form>
-</div><div data-wizard-step="3"><h3>Company sign-in</h3>
-      <p>Choose Local login for testing without SSO, Company SSO when configured, or Email-only approver for managers who do not sign in.</p>
-      <form id="sso-setup-form">
-        <fieldset id="sso-setup-fields"><legend>Optional company sign-in</legend>
-          <label>Company SSO option<select name="type"><option value="none">No company SSO — use local accounts</option><option value="oidc">OpenID Connect provider</option><option value="entra">Microsoft Entra ID</option></select></label>
-          <div id="sso-provider-fields" hidden>
-          <label class="sso-generic-only">OpenID Connect issuer URL<input name="issuer" type="url" autocomplete="off"></label>
-          <label class="sso-entra-only">Microsoft Entra tenant ID<input name="tenant" autocomplete="off"></label>
-          <label>Application client ID<input name="clientId" autocomplete="off"></label>
-          <label>Application client secret<input name="clientSecret" type="password" autocomplete="off"></label>
-          <label class="sso-entra-only">Directory lookup client ID (optional)<input name="directoryClientId" autocomplete="off"></label>
-          <label class="sso-entra-only">Directory lookup client secret (optional)<input name="directoryClientSecret" type="password" autocomplete="off"></label>
-          <label>PRD MFA assurance value (optional, supplied by IT)<input name="prdAcr" autocomplete="off"></label>
-          <p id="sso-callback"></p>
+        <p id="sap-summary" class="summary" hidden><span></span> <button type="button" class="link" id="sap-change">Change</button></p>
+        <form id="sap-form" novalidate autocomplete="off">
+          <div class="fields">
+            <label>System ID (SID)<input name="sid" maxlength="3" autocapitalize="characters" spellcheck="false" placeholder="DEV"></label>
+            <label>Host<input name="host" spellcheck="false" autocapitalize="off" placeholder="sap-dev.company.com"></label>
+            <label>System number<input name="sysnr" inputmode="numeric" maxlength="2" placeholder="00"></label>
+            <label>Client<input name="client" inputmode="numeric" maxlength="3" placeholder="100"></label>
+            <label>RFC user<input name="user" spellcheck="false" autocapitalize="characters"></label>
+            <label>Password<input name="password" type="password" autocomplete="off"></label>
           </div>
-          <p>Leave SSO off for local testing. When directory lookup is unavailable, enrolled SSO users remain pending until a matching verified company sign-in.</p>
-          <button>Verify and save company sign-in</button>
-        </fieldset>
-      </form>
-</div><div data-wizard-step="4"><button id="setup-users" type="button" class="secondary">Create users and approvers</button>
-</div><div data-wizard-step="5"><h3>Configure sending and receiving email</h3>
-      <button id="setup-mail" type="button" class="secondary">Configure service mailbox</button>
-      <h3 class="sub-heading">4. Prove the mail round trip</h3>
-      <p>The worker sends a signed test message to its approval inbox. No approval is granted and no transport is started by this test.</p>
-      <button id="setup-mail-test" type="button">Send setup test email</button>
-      <button id="setup-mail-check" type="button" class="secondary">Check for test email</button>
-      <p id="setup-mail-status" role="status"></p>
-</div><div data-wizard-step="6"><h3>Validate and enable operations</h3>
-      <form id="setup-proof-form">
-        <h3>Authorized transport test</h3>
-        <p>This action imports a real queued transport into the selected destination. On a configured forced-return route this can also add the request to the destination queue. Use only a dedicated, approved commissioning transport. Startup checks will not repeat the import.</p>
-        <label>Enabled route<select name="routeId" required></select></label>
-        <label>Dedicated released transport ID<input name="transportId" required pattern="[A-Z][A-Z0-9]{2}K[A-Z0-9]{6}"></label>
-        <label><input name="confirm" type="checkbox" required>I authorize this specific test import into the selected destination.</label>
-        <button type="submit">Run authorized test import</button>
-      </form>
-      <button id="setup-validate" type="button">Run setup checks</button>
-      <ol id="setup-checks"></ol>
-      <button id="setup-complete" type="button" disabled>Complete setup and enable operations</button></div>
-      <div class="wizard-footer actions">
-        <button id="wizard-back" class="secondary wizard-tile"><span aria-hidden="true">←</span>Back</button>
-        <button id="wizard-next" class="wizard-tile"><span aria-hidden="true">→</span>Next</button>
-        <p id="wizard-feedback" role="status" aria-atomic="true"></p>
+          <details class="more"><summary>More settings (port, SNC encryption)</summary>
+            <label>Port (only if not 33 + system number)<input name="port" inputmode="numeric" maxlength="5"></label>
+            <label class="check"><input name="snc" type="checkbox"><span>Use SAP SNC encryption</span></label>
+            <label>SNC partner name<input name="sncPartner" spellcheck="false"></label>
+            <label>SNC name of TD Server (if required)<input name="sncName" spellcheck="false"></label>
+            <label>Path to the SAP cryptographic library<input name="sncLib" spellcheck="false"></label>
+          </details>
+          <button type="submit" id="sap-save">Save and test</button>
+          <p id="sap-status" class="feedback" role="status" aria-live="polite"></p>
+        </form>
+        <div id="route-review" hidden>
+          <h3>Systems found</h3>
+          <ul id="review-systems" class="plain-list"></ul>
+          <h3>Routes</h3>
+          <p class="hint">Every route found is selected. Production protection is on for routes into the last system.</p>
+          <div id="review-routes"></div>
+          <button type="button" id="routes-confirm">Confirm routes</button>
+          <p id="routes-status" class="feedback" role="status" aria-live="polite"></p>
+        </div>
+      </div>
+
+      <div class="screen" data-screen="1" hidden>
+        <p id="people-ready" class="summary" hidden></p>
+        <div id="lab-people" class="offer" hidden>
+          <p>Lab example: requester <strong>alice</strong> (SAP user ALICE) and an approver who approves by email reply.</p>
+          <label>Approver's email<input id="lab-approver-email" type="email" autocomplete="email" spellcheck="false" autocapitalize="off"></label>
+          <button type="button" id="lab-people-create">Create the lab example people</button>
+          <p id="lab-people-status" class="feedback" role="status" aria-live="polite"></p>
+          <p class="or">Or add your own people:</p>
+        </div>
+        <form id="people-form" novalidate autocomplete="off">
+          <fieldset><legend>Requester <span class="hint">asks for transports to move</span></legend>
+            <label>SAP user<select name="sapUser"></select></label>
+            <label id="people-sap-other" hidden>SAP user ID<input name="sapUserOther" maxlength="12" autocapitalize="characters" spellcheck="false"></label>
+            <label>Name<input name="requesterName" maxlength="80" autocomplete="off"></label>
+            <label>Email<input name="requesterEmail" type="email" maxlength="250" spellcheck="false" autocapitalize="off"></label>
+            <label id="people-password">Password for signing in to TD (12 or more characters)<input name="requesterPassword" type="password" autocomplete="new-password"></label>
+          </fieldset>
+          <fieldset><legend>Approver <span class="hint">approves by email reply</span></legend>
+            <label>Name<input name="approverName" maxlength="80" autocomplete="off"></label>
+            <label>Email<input name="approverEmail" type="email" maxlength="250" spellcheck="false" autocapitalize="off"></label>
+          </fieldset>
+          <p class="hint">Both get every enabled route. You can change roles later in Configure access.</p>
+          <button type="submit" id="people-save">Save people</button>
+          <p id="people-status" class="feedback" role="status" aria-live="polite"></p>
+        </form>
+        <div id="people-policy" class="offer" hidden>
+          <p>Production approvals are set to need a fresh company sign-in, but company sign-in is not set up.</p>
+          <button type="button" id="people-policy-fix" class="secondary">Allow production approval by email</button>
+          <p id="people-policy-status" class="feedback" role="status" aria-live="polite"></p>
+        </div>
+        <p class="sign-in-choice"><button type="button" class="link" id="sso-toggle" aria-expanded="false">Use company sign-in instead</button></p>
+        <form id="sso-setup-form" hidden>
+          <fieldset id="sso-setup-fields"><legend>Company sign-in (single sign-on)</legend>
+            <label>Provider<select name="type"><option value="none">None: people sign in with a TD password</option><option value="entra">Microsoft Entra ID</option><option value="oidc">Other OpenID Connect provider</option></select></label>
+            <div id="sso-provider-fields" hidden>
+            <label class="sso-generic-only">Issuer address (https://…)<input name="issuer" type="url" autocomplete="off"></label>
+            <label class="sso-entra-only">Tenant ID<input name="tenant" autocomplete="off"></label>
+            <label>Application (client) ID<input name="clientId" autocomplete="off"></label>
+            <label>Client secret<input name="clientSecret" type="password" autocomplete="off"></label>
+            <details><summary>Optional settings</summary>
+            <label class="sso-entra-only">Directory lookup client ID<input name="directoryClientId" autocomplete="off"></label>
+            <label class="sso-entra-only">Directory lookup client secret<input name="directoryClientSecret" type="password" autocomplete="off"></label>
+            <label>Production MFA assurance value (from IT)<input name="prdAcr" autocomplete="off"></label>
+            </details>
+            <p id="sso-callback" class="hint"></p>
+            </div>
+            <button>Save and test company sign-in</button>
+            <p id="sso-status" class="feedback" role="status" aria-live="polite"></p>
+          </fieldset>
+        </form>
+      </div>
+
+      <div class="screen" data-screen="2" hidden>
+        <form id="mail-form" novalidate autocomplete="off">
+          <label>Mailbox address<input name="address" type="email" spellcheck="false" autocapitalize="off" placeholder="transport.desk@company.com"></label>
+          <label id="mail-service-label">Mail service<select name="service">
+            <option value="gmail">Gmail or Google Workspace</option>
+            <option value="icloud">iCloud Mail</option>
+            <option value="microsoft">Outlook or Microsoft 365</option>
+            <option value="custom">Other mail server</option>
+          </select></label>
+          <p id="mail-help" class="hint"></p>
+          <div id="mail-app-password"><label>App password<input name="appPassword" type="password" autocomplete="off" spellcheck="false"></label></div>
+          <div id="mail-microsoft" hidden>
+            <details><summary>Application ID (only if IT gave you one)</summary><label>Application ID<input name="microsoftAppId" autocomplete="off"></label></details>
+            <div id="microsoft-steps" role="status" hidden></div>
+          </div>
+          <div id="mail-custom" hidden>
+            <label>Sending server (SMTP)<input name="smtpHost" spellcheck="false" autocapitalize="off"></label>
+            <label>Port<input name="smtpPort" inputmode="numeric" maxlength="5" placeholder="587"></label>
+            <label class="check"><input name="smtpSecure" type="checkbox"><span>The port uses TLS from the start (usually 465)</span></label>
+            <label>User name (if needed)<input name="smtpUser" spellcheck="false" autocapitalize="off"></label>
+            <label>Password (if needed)<input name="smtpPassword" type="password" autocomplete="off"></label>
+            <label>Replies arrive by<select name="receive"><option value="imap">Reading the mailbox (IMAP)</option><option value="gateway">A mail gateway that forwards them to TD</option></select></label>
+            <div id="mail-imap">
+              <label>Mailbox server (IMAP)<input name="imapHost" spellcheck="false" autocapitalize="off"></label>
+              <label>Mailbox user<input name="imapUser" spellcheck="false" autocapitalize="off"></label>
+              <label>Mailbox password<input name="imapPassword" type="password" autocomplete="off"></label>
+            </div>
+            <div id="mail-gateway" hidden>
+              <label>Gateway token (43 or more characters)<input name="gatewayToken" type="password" autocomplete="off" spellcheck="false"></label>
+            </div>
+          </div>
+          <button type="submit" id="mail-save">Save and send a test email</button>
+          <p id="mail-status" class="feedback" role="status" aria-live="polite"></p>
+          <div id="mail-retry" class="row" hidden>
+            <button type="button" id="mail-resend" class="secondary">Send again</button>
+            <button type="button" id="mail-recheck" class="secondary">Check again</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="screen" data-screen="3" hidden>
+        <p id="checks-status" class="feedback" role="status" aria-live="polite"></p>
+        <button type="button" id="checks-again" class="secondary">Check again</button>
+        <ol id="checks-failed" class="checks"></ol>
+        <div id="proof" hidden>
+          <h3>Test imports</h3>
+          <p class="hint">TD imports one released transport along each route, in delivery order, to prove the routes work. Nothing else is imported.</p>
+          <label>Transport<select id="proof-transport"></select></label>
+          <ol id="proof-routes" class="checks"></ol>
+          <label class="check authorize"><input type="checkbox" id="proof-confirm"><span id="proof-authorization"></span></label>
+          <button type="button" id="proof-run">Run the test imports</button>
+          <p id="proof-status" class="feedback" role="status" aria-live="polite"></p>
+        </div>
+        <ol id="checks-passed" class="checks passed"></ol>
+        <button type="button" id="setup-start" hidden>Start using Transport Desk</button>
+        <p id="start-status" class="feedback" role="status" aria-live="polite"></p>
       </div>
     </section>
     </div>
