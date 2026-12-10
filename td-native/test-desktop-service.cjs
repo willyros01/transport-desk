@@ -17,7 +17,10 @@ try{
 }finally{try{invoke('stop')}catch{}fs.rmSync(temp,{recursive:true,force:true})}
 
 // ---- S1-S6: TD Server and TD Client windows on one computer, as Willy set them up ----------------
-const lan=Object.values(os.networkInterfaces()).flat().find(i=>i?.family==='IPv4'&&!i.internal)?.address;
+// The computer's LAN address, chosen exactly as the windows choose it (Wi-Fi or Ethernet, never virtual adapters).
+const cards=Object.values(os.networkInterfaces()).flat().filter(i=>i?.family==='IPv4'&&!i.internal).map(i=>i.address).join(',');
+process.env.TD_TEST_LAN_ADDRESSES=cards;
+const lan=require('./TD-Server/shared/network-setup.cjs').lanAddress()?.address;
 assert(lan,'This test needs a network card with an IPv4 address (the computer\'s LAN address).');
 const P=18865,Q=18866;
 const lab=fs.mkdtempSync(path.join(os.tmpdir(),'td-desktop-network-'));
@@ -30,7 +33,7 @@ fs.writeFileSync(blocker,`const net=require('node:net'),blocked=new Set(String(p
 net.Socket.prototype.connect=function(...args){const o=Array.isArray(args[0])?args[0][0]:typeof args[0]==='object'&&args[0]?args[0]:{host:args[1]};
  if(o&&blocked.has(o.host)){process.nextTick(()=>this.destroy(Object.assign(new Error('connect EHOSTUNREACH '+o.host+':'+o.port),{code:'EHOSTUNREACH',syscall:'connect'})));return this}
  return connect.apply(this,args)};`);
-const labEnv={...process.env,HOME:labHome,USERPROFILE:labHome,TD_PYTHON:path.resolve('TD-Simulator/.venv/bin/python'),TD_TEST_LAN_ADDRESSES:lan};
+const labEnv={...process.env,HOME:labHome,USERPROFILE:labHome,TD_PYTHON:path.resolve('TD-Simulator/.venv/bin/python'),TD_TEST_LAN_ADDRESSES:cards};
 const blockedEnv={...labEnv,NODE_OPTIONS:((process.env.NODE_OPTIONS||'')+' --require '+blocker).trim(),TD_BLOCK_HOSTS:lan,TD_TEST_MAC_WORDING:'1'};
 function service(p,fn,arg,environment=labEnv){
  try{return JSON.parse(execFileSync(process.execPath,['-e','Promise.resolve(require("./service.cjs").'+fn+'('+JSON.stringify(arg)+')).then(x=>console.log(JSON.stringify(x))).catch(e=>{console.error(e.message);process.exit(1)})'],{cwd:p,env:environment,encoding:'utf8',timeout:90000,stdio:['ignore','pipe','pipe']}))}

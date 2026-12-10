@@ -20,8 +20,10 @@ fs.mkdirSync(clientPayload);
 fs.cpSync('TD-Client', path.join(clientPayload, 'application'), {recursive: true});
 for (const name of ['control.cjs', 'service.cjs']) fs.copyFileSync(path.join('desktop', name), path.join(clientPayload, name));
 fs.writeFileSync(path.join(clientPayload, 'COMPONENT'), 'client');
-const lan = Object.values(os.networkInterfaces()).flat().find(i => i?.family === 'IPv4' && !i.internal)?.address;
-const env = {...process.env, HOME: home, USERPROFILE: home, TD_PYTHON: path.resolve('TD-Simulator/.venv/bin/python'), TD_TEST_LAN_ADDRESSES: lan || ''};
+const cards = Object.values(os.networkInterfaces()).flat().filter(i => i?.family === 'IPv4' && !i.internal).map(i => i.address).join(',');
+process.env.TD_TEST_LAN_ADDRESSES = cards;
+const lan = require('./TD-Server/shared/network-setup.cjs').lanAddress()?.address;
+const env = {...process.env, HOME: home, USERPROFILE: home, TD_PYTHON: path.resolve('TD-Simulator/.venv/bin/python'), TD_TEST_LAN_ADDRESSES: cards};
 
 function control(action, input = {}, where = payload) {
   return new Promise((resolve, reject) => {

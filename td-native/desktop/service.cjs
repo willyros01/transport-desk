@@ -63,6 +63,8 @@ function ourProcesses(){
    const out=powershell("foreach($x in (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*"+expected.replaceAll("'","''")+"*' })){ $l=@(Get-NetTCPConnection -OwningProcess $x.ProcessId -State Listen -ErrorAction SilentlyContinue); if($l.Count){ foreach($c in $l){ \"$($x.ProcessId) $($c.LocalAddress) $($c.LocalPort)\" } } else { \"$($x.ProcessId)\" } }");
    for(const line of out.split('\n')){const [pid,address,port]=line.trim().split(' ');if(!/^\d+$/.test(pid||'')||Number(pid)===process.pid)continue;if(!found.has(Number(pid)))found.set(Number(pid),[]);if(address&&port)found.get(Number(pid)).push({address:address==='::'?'0.0.0.0':address,port:Number(port)})}
   }catch{}
+  const record=readRecord();
+  if(record&&!found.has(record.pid)&&alive(record.pid)&&record.entry&&path.resolve(record.entry)===path.resolve(expected))found.set(record.pid,listeningOf(record.pid));
   return [...found].map(([pid,listening])=>({pid,listening}));
  }
  const found=new Set();
@@ -165,11 +167,16 @@ async function status(){
  const result=await probe(c,{listen});
  if(result.ok){
   const own=processes.find(p=>p.listening.some(l=>l.port===listen.port))||processes[0];
-  if(!own){const pid=portHolder(listen.port);return {...base,running:false,state:'other-td',stoppable:false,message:'Another Transport Desk copy, not installed here, is answering at '+url+(pid?' (process '+pid+')':'')+'. Stop it where it was started.'}}
-  return {...base,running:true,state:'running',operational:result.health.operational===true,pid:own.pid,message:'Running at '+url+' — listening on '+listen.bind+' port '+listen.port+', process '+own.pid};
+  if(!own){
+   const pid=portHolder(listen.port);
+   if(pid&&!belongsHere(pid))return {...base,running:false,state:'other-td',stoppable:false,message:'Another Transport Desk copy, not installed here, is answering at '+url+' (process '+pid+'). Stop it where it was started.'};
+  }
+  const pid=own?.pid||portHolder(listen.port)||undefined;
+  return {...base,running:true,state:'running',operational:result.health.operational===true,pid,message:'Running at '+url+' — listening on '+listen.bind+' port '+listen.port+(pid?', process '+pid:'')};
  }
  if(processes.length){
-  const own=processes.find(p=>p.listening.some(l=>l.port===listen.port&&l.address===listen.bind))||null;
+  // A process whose sockets cannot be read is taken as the configured one.
+  const own=processes.find(p=>p.listening.some(l=>l.port===listen.port&&l.address===listen.bind))||processes.find(p=>!p.listening.length)||null;
   if(!own){const p=processes[0];return {...base,running:false,state:'old-settings',pid:p.pid,message:Name+' is still running with older settings'+at(p)+' (process '+p.pid+'). Press Start to restart it with the new settings.'}}
   if(BLOCKED.has(result.code))return {...base,running:true,state:'running-unverified',pid:own.pid,warning:true,
    message:'Running'+at(own)+' (process '+own.pid+'), but it could not be checked. '+blockedMessage(result.host)};
