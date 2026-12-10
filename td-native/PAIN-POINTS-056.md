@@ -28,6 +28,12 @@ one tap works, messages stay next to their button.
 | 18 | Transport management had inner scroll boxes. | Transport management | One page scroll. |
 | 19 | Menu: "Reports" came before "Transport requests". | Menu | "Transports" first, then "Reports". |
 | 20 | After a long idle time the next refresh could take 30 s even after the person came back. | Main screen | The first touch, key or scroll brings the normal pace back at once. |
+| 21 | A local user could not change their own password: the server accepted it, but no screen offered it. | Every local account | "Change password" next to the name opens a small card (current, new, confirm, each with the eye); a wrong current password is named next to the button and the typed entries stay; after the change TD signs out and says "Password changed. Sign in with your new password." Operations stay enabled. |
+| 22 | Passwords could not be seen while typing (Willy). | Every password field: sign-in, first administrator and setup key, SAP connection, mailbox, company sign-in secrets, override token, user accounts, change password; desktop windows: TD Server administrator recovery, TD Simulator lab password, TD Owner passphrases | An eye button inside each field (also fields added later): hidden by default, "Show password" / "Hide password", a touch target of at least 40 x 40 px (tested), keeps the typed value, the cursor and the focus, never sends the form, nothing moves. A shown password is hidden again when its form is sent or cleared. |
+| 23 | A requester could only ask for moves on an iPad-size screen in the test; desktop size was not checked. | Request a move | Asking for the PRD move is now done on a phone; the no-jello and largest-text checks also run at desktop size (1280 x 800). |
+
+To add to the user manual: the show / hide eye in every password field (tap to see what you typed, tap again to
+hide; it hides by itself when the form is sent), and "Change password" next to your name for local accounts.
 
 Measured, no change needed: a transport released in the TD Simulator organizer appears in alice's list without
 reloading within a few seconds (one refresh). The approval email already shows what, where, who, why, when and the
