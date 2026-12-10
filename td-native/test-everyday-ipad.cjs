@@ -308,7 +308,8 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       assert.equal((await api(pat, '/api/dev')).body.requests.find(r => r.id === ids.t1).approvals.length, 1, 'approved once');
       await sleep(6000);
       assert(await review.locator('.feedback').isVisible(), 'the result stays next to where the buttons were after the next refresh');
-      await text(alice, '#request-' + ids.t1 + ' .status', 'Approved — imports automatically at', 20000);
+      // The requester sees the approval (or, when the automatic run came first, the import already under way or done).
+      await alice.locator('#request-' + ids.t1 + ' .status').filter({hasText: /^(Approved — imports automatically at|Importing now|Imported into)/}).waitFor({timeout: 20000});
     });
 
     await flow('Approver denies by email reply', async () => {
@@ -430,7 +431,8 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       const visible = [...document.querySelectorAll('main h2, main h3, main button, main label, main .record, main .tile, main p, main li')]
         .filter(element => { const box = element.getBoundingClientRect(); return element.getClientRects().length && box.bottom > 0 && box.top < innerHeight; });
       window.__probe = visible.map(element => [element, element.getBoundingClientRect().top, element.getBoundingClientRect().left]);
-      return {count: visible.length, y: scrollY, refreshes: window.tdLive?.refreshes || 0};
+      window.__sections = () => [...document.querySelectorAll('#work-view > *, #work-view section, #work-view .tile, #plan-text, #worker-status')].filter(e => e.getClientRects().length).map(e => (e.id || e.className) + ':' + Math.round(e.getBoundingClientRect().height) + (e.matches('.tile, #plan-text, #worker-status') ? ' ' + e.textContent.slice(0, 80) : ''));
+      return {count: visible.length, y: scrollY, refreshes: window.tdLive?.refreshes || 0, sections: window.__sections()};
     });
     const moved = page => page.evaluate(() => {
       const out = [];
@@ -453,10 +455,14 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
         await page.evaluate(y => window.scrollTo(0, y), y);
         await sleep(100);
         const before = await probe(page);
+        await page.evaluate(() => { if (window.tdLive) window.tdLive.shifted = 0; });
         if (refreshes) await waitFor(label + ': a refresh while scrolled', async () => (await page.evaluate(() => window.tdLive.refreshes)) >= before.refreshes + 1, 15000, 200);
         else await sleep(2500);
-        const after = await page.evaluate(() => scrollY);
-        assert(Math.abs(after - before.y) <= 1, label + ': the scroll position jumped from ' + before.y + ' to ' + after);
+        const after = await page.evaluate(() => scrollY), kept = await page.evaluate(() => window.tdLive?.shifted || 0);
+        // Only one scroll change is allowed: TD's own, when something above the screen changed size, so that what is
+        // on the screen stays exactly where it was (checked below, element by element).
+        if (kept) { const now = await page.evaluate(() => window.__sections()); console.log('  ' + label + ': something above the screen changed size by ' + Math.round(kept) + ' px; what is on screen stayed in place. Changed: ' + JSON.stringify([before.sections.filter(x => !now.includes(x)), now.filter(x => !before.sections.includes(x))])); }
+        assert(Math.abs(after - before.y - kept) <= 1, label + ': the scroll position jumped from ' + before.y + ' to ' + after + ' ' + JSON.stringify(await page.evaluate(() => window.tdLive.kept)) + ' ' + JSON.stringify(before.sections) + ' -> ' + JSON.stringify(await page.evaluate(() => window.__sections())));
         assert.deepEqual(await moved(page), [], label + ' (cycle ' + (cycle + 1) + ')');
         assert(before.count > 0, label + ': something is on screen');
       }

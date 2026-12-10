@@ -408,7 +408,7 @@ function keepInPlace(update) {
   update();
   if (anchor?.isConnected) {
     const shift = anchor.getBoundingClientRect().top - before;
-    if (Math.abs(shift) >= 1) { live.programmatic = Date.now(); window.scrollBy(0, shift); }
+    if (Math.abs(shift) >= 1) { const from = scrollY; live.programmatic = Date.now(); window.scrollBy(0, shift); live.shifted += scrollY - from; }
     live.kept = {anchor: anchor.tagName + (anchor.id ? '#' + anchor.id : '') + ' ' + (anchor.textContent || '').trim().slice(0, 30), shift: Math.round(shift), y: Math.round(scrollY)};
   }
 }
@@ -470,7 +470,7 @@ async function refresh() {
 
 // Automatic refresh: every 5 seconds while someone uses the page, every 30 seconds when idle, never while a finger
 // is on the screen, the page is scrolling, a field is being typed in or a button is working.
-const live = window.tdLive = {refreshes: 0, touching: false, lastScroll: 0, lastUse: Date.now(), programmatic: 0, active: 5000, idle: 30000};
+const live = window.tdLive = {refreshes: 0, shifted: 0, touching: false, lastScroll: 0, lastUse: Date.now(), programmatic: 0, active: 5000, idle: 30000};
 let tickTimer = null, tickDue = 0;
 function schedule(ms) { clearTimeout(tickTimer); tickDue = Date.now() + ms; tickTimer = setTimeout(tick, ms); }
 function used() {
