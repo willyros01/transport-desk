@@ -14,7 +14,7 @@ on:
         default: false
         description: Try the new Windows shortcut and Mac launch checks on the accepted 0.5.5 installers (no build)
 concurrency:
-  group: td-e2e-validation-${{ github.ref }}
+  group: td-e2e-validation-${{ github.ref }}-${{ inputs.installer_trial }}
   cancel-in-progress: true
 permissions:
   contents: read
