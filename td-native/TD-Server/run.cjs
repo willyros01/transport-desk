@@ -56,7 +56,10 @@ for (const part of components) {
   const processDirectory = path.join(root, 'processes');
   fs.mkdirSync(processDirectory, {recursive: true, mode: 0o700});
   const processFile = path.join(processDirectory, part + '.json');
-  if (child.pid) fs.writeFileSync(processFile, JSON.stringify({pid: child.pid, entry: path.join(__dirname, part, part + '.cjs')}), {mode: 0o600});
+  // What is really running: the desktop windows show this address and port and stop only this program.
+  if (child.pid) fs.writeFileSync(processFile, JSON.stringify({pid: child.pid, entry: path.join(__dirname, part, part + '.cjs'), launcher: process.pid,
+    bind: part === 'client' ? shared.TD_CLIENT_BIND : shared.TD_SERVER_BIND, port: Number(part === 'client' ? shared.TD_CLIENT_PORT : shared.TD_SERVER_PORT),
+    publicOrigin: configuration.publicOrigin, serverUrl: shared.TD_SERVER_URL, started: new Date().toISOString()}), {mode: 0o600});
   child.once('error', failure => { console.error(failure.message); stop(1); });
   child.once('exit', code => {
     try { if (JSON.parse(fs.readFileSync(processFile)).pid === child.pid) fs.unlinkSync(processFile); } catch {}

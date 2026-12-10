@@ -1,44 +1,303 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{spawn,execFileSync}=require('node:child_process'),https=require('node:https');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),net=require('node:net'),tls=require('node:tls'),https=require('node:https'),{X509Certificate}=require('node:crypto'),{spawn,execFileSync}=require('node:child_process');
 const application=path.join(__dirname,'application');
 const component=fs.readFileSync(path.join(__dirname,'COMPONENT'),'utf8').trim();
+const Name=component==='client'?'TD Client':'TD Server';
 const root=component==='client'?path.join(os.homedir(),'.transportdesk-client'):path.join(os.homedir(),process.platform==='darwin'?'Library/Application Support/TransportDesk-CS':'.transportdesk-cs');
 const file=path.join(root,'runtime.json');
 const env={...process.env,TD_RUNTIME_DIR:root,TD_DESKTOP_LAUNCH:'1'};
 const bundledPython=path.join(path.dirname(process.execPath),'python',process.platform==='win32'?'python.exe':'bin/python3');
 if(component==='server'&&fs.existsSync(bundledPython))env.TD_PYTHON=bundledPython;
+// The installed program file of this component: the identity checked before any process is stopped.
+const expected=path.join(application,component,component+'.cjs');
+// Connection errors that mean "this computer may not reach its own network address" (macOS Local Network privacy, firewalls).
+const BLOCKED=new Set(['EHOSTUNREACH','ENETUNREACH','EPERM','EACCES']);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const mac=()=>process.platform==='darwin'||process.env.TD_TEST_MAC_WORDING==='1';
+
 function config(){try{return JSON.parse(fs.readFileSync(file))}catch(e){if(e.code==='ENOENT')return null;throw e}}
-function defaults(){const network=require('./application/shared/network-setup.cjs'),local=network.localServer(),saved=config();return {addresses:network.choices(),saved:!!saved,bind:saved?.[component+'Bind']||'127.0.0.1',publicOrigin:saved?.publicOrigin||'https://127.0.0.1:8765',serverUrl:saved?.serverUrl||local?.url||'https://127.0.0.1:8766',serverCaCert:saved?.serverCaCert||local?.ca||''}}
-async function status(){let c=config();if(!c)return {configured:false,running:false};let url=component==='server'?c.serverUrl:c.publicOrigin;try{let result=await new Promise((resolve,reject)=>{const q=https.get(new URL('/api/health',url),{ca:fs.readFileSync(c.caCert),timeout:2000},r=>{let data='';r.on('data',b=>data+=b);r.on('end',()=>{try{resolve(r.statusCode===200?JSON.parse(data):null)}catch(e){reject(e)}})});q.on('error',reject);q.on('timeout',()=>q.destroy(Error('timeout')))});return {configured:true,running:result?.service==='td-server',operational:result?.operational===true,url,publicOrigin:c.publicOrigin}}catch{return {configured:true,running:false,url,publicOrigin:c.publicOrigin}}}
-async function configure(input){if((await status()).running)throw Error('Stop the service before changing network settings.');execFileSync(process.execPath,[path.join(application,'setup.cjs'),'--desktop-json'],{input:JSON.stringify(input),env,stdio:['pipe','pipe','pipe'],timeout:60000});return defaults()}
-async function start(){if(!config())throw Error('Configure this installation first.');if((await status()).running)return status();const log=fs.openSync(path.join(root,'desktop-launch.log'),'a',0o600);try{const child=spawn(process.execPath,[path.join(application,'run.cjs'),'--component',component],{detached:true,stdio:['ignore',log,log],env,windowsHide:true});child.on('error',()=>{});child.unref()}finally{fs.closeSync(log)}for(let i=0;i<40;i++){await new Promise(r=>setTimeout(r,500));let s=await status();if(s.running)return s}throw Error('Startup health check failed. See desktop-launch.log in '+root)}
-async function stop(){
- const c=config();if(!c)throw Error('No configuration exists.');
- const recorded=path.join(root,'processes',component+'.json');
- if(!fs.existsSync(recorded)){if((await status()).running)throw Error('Running service is not managed by this launcher.');return status()}
- const entry=JSON.parse(fs.readFileSync(recorded)),pid=entry.pid;
- if(!Number.isInteger(pid)||pid<2||pid===process.pid)throw Error('Invalid process record.');
- const expected=path.join(application,component,component+'.cjs').replaceAll('\\','/');
- let command;
- try{command=process.platform==='linux'?fs.readFileSync('/proc/'+pid+'/cmdline','utf8').replaceAll('\0',' '):process.platform==='darwin'?execFileSync('/bin/ps',['-p',String(pid),'-o','command='],{encoding:'utf8'}):execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command','(Get-CimInstance Win32_Process -Filter "ProcessId = '+pid+'").CommandLine'],{encoding:'utf8',windowsHide:true});}catch{throw Error('Unable to verify the recorded service process. Nothing was stopped.')}
- if(!command.replaceAll('\\','/').includes(expected)||path.resolve(entry.entry)!==path.resolve(expected))throw Error('The recorded process does not belong to this installed application.');
- const {alive}=require('./application/shared/launch-guard.cjs');
- try { process.kill(pid,'SIGTERM'); } catch(error) { if(error.code!=='ESRCH')throw error; }
- const deadline=Date.now()+35000;
- while(Date.now()<deadline){
-  if(!alive(pid)){
-   const s=await status();
-   if(!s.running)return s;
-   throw Error('The recorded service stopped, but a different service is still responding at this address.');
-  }
-  await new Promise(resolve=>setTimeout(resolve,200));
- }
- throw Error('The service process is still shutting down. Check status before restarting.');
+function network(){return require('./application/shared/network-setup.cjs')}
+/** Where this component listens, from a saved configuration. */
+function listenOf(c){
+ if(component==='server')return {bind:c.serverBind||'127.0.0.1',port:Number(c.serverPort||new URL(c.serverUrl).port||443)};
+ return {bind:c.clientBind||'0.0.0.0',port:Number(c.clientPort||new URL(c.publicOrigin).port||443)};
 }
+const addressOf=c=>component==='server'?c.serverUrl:c.publicOrigin;
+const ALL_NETWORKS={name:'All networks on this computer',address:'0.0.0.0'};
+
+function defaults(){
+ const net_=network(),local=net_.localServer(),saved=config(),addresses=net_.choices();
+ const lan=net_.lanAddress?net_.lanAddress(addresses):null;
+ const publicOrigin=saved?.publicOrigin||(component==='client'&&local?.publicOrigin)||'https://127.0.0.1:8765';
+ const host=new URL(publicOrigin).hostname;
+ return {addresses:[...addresses,ALL_NETWORKS],saved:!!saved,bind:saved?.[component+'Bind']||'127.0.0.1',publicOrigin,
+  serverUrl:saved?.serverUrl||local?.url||'https://127.0.0.1:8766',serverCaCert:saved?.serverCaCert||local?.ca||'',
+  lan,otherDevices:addresses.some(a=>a.address===host&&a.address!=='127.0.0.1'),browserPort:Number(new URL(publicOrigin).port||443),
+  rootCertificate:saved?.tlsSource==='company'?saved.caCert:path.join(root,'tls','root.crt'),localServer:component==='client'&&!!local};
+}
+
+// ---- processes ---------------------------------------------------------------------------
+function alive(pid){
+ if(!Number.isInteger(pid)||pid<2)return false;
+ try{process.kill(pid,0)}catch(e){return e.code==='EPERM'}
+ if(process.platform==='linux'){try{if(/^\d+ \(.*\) [ZX] /s.test(fs.readFileSync('/proc/'+pid+'/stat','utf8')))return false}catch{return false}}
+ return true;
+}
+function powershell(command){return execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',command],{encoding:'utf8',windowsHide:true,timeout:15000})}
+function commandLine(pid){
+ try{
+  if(process.platform==='linux')return fs.readFileSync('/proc/'+pid+'/cmdline','utf8').replaceAll('\0',' ');
+  if(process.platform==='darwin')return execFileSync('/bin/ps',['-ww','-p',String(pid),'-o','command='],{encoding:'utf8'});
+  return powershell('(Get-CimInstance Win32_Process -Filter "ProcessId = '+pid+'").CommandLine');
+ }catch{return ''}
+}
+const normal=s=>s.replaceAll('\\','/');
+/** Is this process this installation's own TD component? (Checked before anything is stopped.) */
+function belongsHere(pid){const command=normal(commandLine(pid));return [expected,...(()=>{try{return [fs.realpathSync(expected)]}catch{return []}})()].some(f=>command.includes(normal(f)))}
+/** All running processes of this installed component (started by this window or not). */
+function ourProcesses(){
+ if(process.platform==='win32'){
+  // One PowerShell call: matching processes and their listening sockets ("pid address port").
+  const found=new Map();
+  try{
+   const out=powershell("foreach($x in (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*"+expected.replaceAll("'","''")+"*' })){ $l=@(Get-NetTCPConnection -OwningProcess $x.ProcessId -State Listen -ErrorAction SilentlyContinue); if($l.Count){ foreach($c in $l){ \"$($x.ProcessId) $($c.LocalAddress) $($c.LocalPort)\" } } else { \"$($x.ProcessId)\" } }");
+   for(const line of out.split('\n')){const [pid,address,port]=line.trim().split(' ');if(!/^\d+$/.test(pid||'')||Number(pid)===process.pid)continue;if(!found.has(Number(pid)))found.set(Number(pid),[]);if(address&&port)found.get(Number(pid)).push({address:address==='::'?'0.0.0.0':address,port:Number(port)})}
+  }catch{}
+  return [...found].map(([pid,listening])=>({pid,listening}));
+ }
+ const found=new Set();
+ try{
+  if(process.platform==='linux'){for(const pid of fs.readdirSync('/proc'))if(/^\d+$/.test(pid)&&Number(pid)!==process.pid&&alive(Number(pid))&&belongsHere(Number(pid)))found.add(Number(pid))}
+  else{for(const line of execFileSync('/bin/ps',['-axww','-o','pid=,command='],{encoding:'utf8'}).split('\n')){const m=line.trim().match(/^(\d+)\s+(.*)$/);if(m&&normal(m[2]).includes(normal(expected)))found.add(Number(m[1]))}}
+ }catch{}
+ const record=readRecord();if(record&&!found.has(record.pid)&&alive(record.pid)&&belongsHere(record.pid))found.add(record.pid);
+ found.delete(process.pid);
+ return [...found].map(pid=>({pid,listening:listeningOf(pid)}));
+}
+function readRecord(){try{return JSON.parse(fs.readFileSync(path.join(root,'processes',component+'.json')))}catch{return null}}
+function hexAddress(hex){if(hex.length!==8)return hex==='00000000000000000000000000000000'?'0.0.0.0':'::';return [3,2,1,0].map(i=>parseInt(hex.slice(i*2,i*2+2),16)).join('.')}
+function linuxListeners(){
+ const rows=[];
+ for(const table of ['/proc/net/tcp','/proc/net/tcp6']){
+  let text='';try{text=fs.readFileSync(table,'utf8')}catch{continue}
+  for(const line of text.split('\n').slice(1)){const f=line.trim().split(/\s+/);if(f.length>9&&f[3]==='0A'){const [a,p]=f[1].split(':');rows.push({address:hexAddress(a),port:parseInt(p,16),inode:'socket:['+f[9]+']'})}}
+ }
+ return rows;
+}
+function socketsOf(pid){const set=new Set();try{for(const fd of fs.readdirSync('/proc/'+pid+'/fd')){try{set.add(fs.readlinkSync('/proc/'+pid+'/fd/'+fd))}catch{}}}catch{}return set}
+/** Addresses and ports a process is listening on. */
+function listeningOf(pid){
+ try{
+  if(process.platform==='linux'){const s=socketsOf(pid);return linuxListeners().filter(r=>s.has(r.inode)).map(({address,port})=>({address,port}))}
+  if(process.platform==='darwin')return execFileSync('/usr/sbin/lsof',['-nP','-a','-p',String(pid),'-iTCP','-sTCP:LISTEN','-Fn'],{encoding:'utf8',timeout:5000}).split('\n').filter(l=>l.startsWith('n')).map(l=>{const at=l.lastIndexOf(':'),a=l.slice(1,at);return {address:a==='*'?'0.0.0.0':a,port:Number(l.slice(at+1))}});
+  return powershell('Get-NetTCPConnection -OwningProcess '+pid+' -State Listen -ErrorAction SilentlyContinue | ForEach-Object { $_.LocalAddress + " " + $_.LocalPort }').split('\n').map(l=>l.trim().split(' ')).filter(x=>x.length===2).map(([address,port])=>({address,port:Number(port)}));
+ }catch{return []}
+}
+/** Process listening on a local port, when the system tells us. */
+function portHolder(port){
+ try{
+  if(process.platform==='linux'){
+   const inodes=new Set(linuxListeners().filter(r=>r.port===port).map(r=>r.inode));if(!inodes.size)return null;
+   for(const pid of fs.readdirSync('/proc'))if(/^\d+$/.test(pid)){const s=socketsOf(pid);for(const i of inodes)if(s.has(i))return Number(pid)}
+   return null;
+  }
+  if(process.platform==='darwin'){const m=execFileSync('/usr/sbin/lsof',['-nP','-iTCP:'+port,'-sTCP:LISTEN','-Fp'],{encoding:'utf8',timeout:5000}).match(/^p(\d+)/m);return m?Number(m[1]):null}
+  const id=powershell('(Get-NetTCPConnection -LocalPort '+port+' -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess').trim();
+  return /^\d+$/.test(id)?Number(id):null;
+ }catch{return null}
+}
+function programName(pid){const c=commandLine(pid).trim();return c?path.basename(c.split(/\s+/)[0]):''}
+/** Plain description of whoever holds a port that is not this installation's TD. */
+function describeHolder(port){
+ const pid=portHolder(port);
+ if(!pid)return 'another program';
+ const command=normal(commandLine(pid));
+ if(/\/(client\/client|server\/server)\.cjs/.test(command))return 'another Transport Desk copy that was not installed here (process '+pid+')';
+ return (programName(pid)||'another program')+' (process '+pid+')';
+}
+/** Can this component listen on bind:port now? 'free', 'busy' or 'unavailable' (address not on this computer). */
+function portState(bind,port){
+ return new Promise(resolve=>{const s=net.createServer();s.once('error',e=>resolve(e.code==='EADDRINUSE'?'busy':e.code==='EADDRNOTAVAIL'?'unavailable':'free'));s.listen({port,host:bind,exclusive:true},()=>s.close(()=>resolve('free')))});
+}
+
+// ---- health check ------------------------------------------------------------------------
+/**
+ * HTTPS health check of a configuration. A service listening on all networks or on this computer
+ * only is checked through 127.0.0.1 (no network round trip), presenting its public name.
+ */
+function probe(c,{url=addressOf(c),listen=listenOf(c),ca=c.caCert,timeout=2500}={}){
+ const target=new URL(url),local=['0.0.0.0','127.0.0.1','::'].includes(listen.bind);
+ const host=local?'127.0.0.1':listen.bind;
+ return new Promise(resolve=>{
+  let caBytes;try{caBytes=ca?fs.readFileSync(ca):undefined}catch(e){return resolve({ok:false,code:'NO_CA',error:e})}
+  const request=https.get({host,port:listen.port,path:'/api/health',headers:{Host:target.host},ca:caBytes,agent:false,timeout,
+   servername:net.isIP(target.hostname)?undefined:target.hostname,checkServerIdentity:(_,cert)=>tls.checkServerIdentity(target.hostname,cert)},response=>{
+   let body='';response.setEncoding('utf8');response.on('data',b=>{if(body.length<65536)body+=b});
+   response.on('end',()=>{let health=null;try{health=JSON.parse(body)}catch{}resolve(response.statusCode===200&&health?.service==='td-server'?{ok:true,health}:{ok:false,status:response.statusCode,body:body.trim().slice(0,200)})});
+  });
+  request.on('timeout',()=>request.destroy(Object.assign(Error('timeout'),{code:'ETIMEDOUT'})));
+  request.on('error',error=>resolve({ok:false,code:error.code||'ERROR',error,host}));
+ });
+}
+function blockedMessage(host){
+ return mac()?'This computer could not reach its own network address '+host+': macOS may be blocking local network access. Open System Settings > Privacy & Security > Local Network and turn on '+Name+'.'
+  :'This computer could not reach its own network address '+host+': a firewall or network setting may be blocking it.';
+}
+function reason(result){
+ if(result.code==='ECONNREFUSED')return 'nothing is answering';
+ if(result.code==='ETIMEDOUT')return 'no answer within a few seconds';
+ if(/CERT|SELF_SIGNED|ERR_TLS/.test(result.code||''))return 'its certificate is not trusted or does not cover this address';
+ if(result.status)return 'it answered with error '+result.status;
+ return result.code||'unknown error';
+}
+
+// ---- status -------------------------------------------------------------------------------
+async function status(){
+ const c=config();
+ const processes=ourProcesses();
+ if(!c){
+  if(processes.length)return {configured:false,running:false,state:'leftover',stoppable:true,processes,message:Name+' is running without a configuration (process '+processes[0].pid+'). Press Stop service.'};
+  return {configured:false,running:false,state:'unconfigured',message:'Configuration required'};
+ }
+ const listen=listenOf(c),url=addressOf(c);
+ const base={configured:true,url,publicOrigin:c.publicOrigin,bind:listen.bind,port:listen.port,processes,stoppable:processes.length>0};
+ const at=(p)=>{const l=p.listening[0];return l?' on '+l.address+' port '+l.port:''};
+ const result=await probe(c,{listen});
+ if(result.ok){
+  const own=processes.find(p=>p.listening.some(l=>l.port===listen.port))||processes[0];
+  if(!own){const pid=portHolder(listen.port);return {...base,running:false,state:'other-td',stoppable:false,message:'Another Transport Desk copy, not installed here, is answering at '+url+(pid?' (process '+pid+')':'')+'. Stop it where it was started.'}}
+  return {...base,running:true,state:'running',operational:result.health.operational===true,pid:own.pid,message:'Running at '+url+' — listening on '+listen.bind+' port '+listen.port+', process '+own.pid};
+ }
+ if(processes.length){
+  const own=processes.find(p=>p.listening.some(l=>l.port===listen.port&&l.address===listen.bind))||null;
+  if(!own){const p=processes[0];return {...base,running:false,state:'old-settings',pid:p.pid,message:Name+' is still running with older settings'+at(p)+' (process '+p.pid+'). Press Start to restart it with the new settings.'}}
+  if(BLOCKED.has(result.code))return {...base,running:true,state:'running-unverified',pid:own.pid,warning:true,
+   message:'Running'+at(own)+' (process '+own.pid+'), but it could not be checked. '+blockedMessage(result.host)};
+  if(component==='client'&&result.status===502)return {...base,running:true,state:'server-unavailable',pid:own.pid,warning:true,
+   message:'TD Client is running (process '+own.pid+'), but TD Server is not answering at '+c.serverUrl+'. Start TD Server.'};
+  if(component==='client'&&result.status===400)return {...base,running:false,state:'old-settings',pid:own.pid,message:'TD Client is still running with an older browser address (process '+own.pid+'). Press Start to restart it with the new settings.'};
+  return {...base,running:false,state:'not-answering',pid:own.pid,message:Name+' is running (process '+own.pid+') but not answering at '+url+': '+reason(result)+'. Press Stop service, then Start.'};
+ }
+ const free=await portState(listen.bind,listen.port);
+ if(free==='busy')return {...base,running:false,state:'port-busy',message:'Stopped. Port '+listen.port+' is in use by '+describeHolder(listen.port)+'.'};
+ if(free==='unavailable')return {...base,running:false,state:'address-unavailable',message:'Stopped. This computer no longer has the address '+listen.bind+'. Choose the listening address again and press Confirm configuration.'};
+ return {...base,running:false,state:'stopped',message:'Configured — stopped'};
+}
+
+// ---- stop ---------------------------------------------------------------------------------
+async function stopProcesses(processes){
+ for(const {pid} of processes){
+  if(!belongsHere(pid))throw Error('Process '+pid+' does not belong to this installed application. Nothing was stopped.');
+  try{process.kill(pid,'SIGTERM')}catch(e){if(e.code!=='ESRCH')throw e}
+ }
+ const deadline=Date.now()+35000;
+ while(processes.some(p=>alive(p.pid))){
+  if(Date.now()>deadline)throw Error(Name+' is still shutting down. Press Check status, then try again.');
+  await sleep(200);
+ }
+ const record=path.join(root,'processes',component+'.json');
+ try{if(!alive(JSON.parse(fs.readFileSync(record)).pid))fs.rmSync(record)}catch{}
+}
+async function stop(){
+ const c=config();if(!c&&!ourProcesses().length)throw Error('No configuration exists.');
+ const processes=ourProcesses();
+ if(!processes.length){
+  const s=await status();
+  if(s.running||s.state==='other-td')throw Error(s.state==='other-td'?s.message:'The running service is not managed by this installation.');
+  return s;
+ }
+ await stopProcesses(processes);
+ const s=await status();
+ if(s.running||s.state==='other-td')throw Error('This installation stopped, but a different service is still responding at '+s.url+'.');
+ return s;
+}
+
+// ---- configure ----------------------------------------------------------------------------
+function setupError(error){
+ const text=String(error.stderr||error.message||error).split('\n').map(l=>l.trim()).filter(l=>l&&!/^at |^Command failed|^node:|^\^|^Node\.js v/.test(l));
+ return Error((text.pop()||'Configuration failed.').replace(/^Error: /,''));
+}
+async function configure(input){
+ const before=await status();
+ const ours=before.processes||[],restart=before.running||ours.length>0;
+ let bind=input.bind,port;
+ try{port=Number(new URL(component==='server'?input.serverUrl:input.publicOrigin).port||443)}catch{port=null}
+ if(port&&bind&&net.isIP(bind)&&!ours.some(p=>p.listening.some(l=>l.port===port))&&await portState(bind,port)==='busy')
+  throw Error('Port '+port+' is in use by '+describeHolder(port)+'. Close that program or choose another port. Nothing was saved.');
+ // Never leave an older copy running on the old address: stop it, save, then start again.
+ if(ours.length)await stopProcesses(ours);
+ try{execFileSync(process.execPath,[path.join(application,'setup.cjs'),'--desktop-json'],{input:JSON.stringify(input),env,stdio:['pipe','pipe','pipe'],timeout:60000})}
+ catch(error){
+  if(restart)await start().catch(()=>{});
+  throw setupError(error);
+ }
+ const result=defaults();
+ if(restart){result.restarted=true;result.status=await start()}
+ return result;
+}
+
+// ---- start --------------------------------------------------------------------------------
+function logSizes(){const sizes={};for(const name of ['desktop-launch.log',component+'.log']){try{sizes[name]=fs.statSync(path.join(root,name)).size}catch{sizes[name]=0}}return sizes}
+function logSince(sizes){
+ let text='';
+ for(const [name,offset] of Object.entries(sizes)){try{const all=fs.readFileSync(path.join(root,name));text+=all.subarray(Math.min(offset,all.length)).toString('utf8').slice(-20000)+'\n'}catch{}}
+ return text;
+}
+/** Turn the component's own error output into a plain reason. */
+function plainFailure(text,c){
+ const listen=listenOf(c);let m;
+ if((m=text.match(/EADDRINUSE[^\n]*?:(\d+)\b/)))return 'Port '+m[1]+' is already in use by '+describeHolder(Number(m[1]))+'. Close that program or choose another port.';
+ if(/EADDRNOTAVAIL/.test(text))return 'This computer no longer has the address '+listen.bind+'. The network may have changed: choose the listening address again and press Confirm configuration.';
+ if((m=text.match(/listen EACCES[^\n]*?:(\d+)/)))return 'This computer does not allow port '+m[1]+'. Choose a port above 1024.';
+ if((m=text.match(/already running \(PID (\d+)/)))return 'An earlier '+Name+' is still running (process '+m[1]+'). Press Stop service, then Start.';
+ if(/Another Transport Desk launcher is active/.test(text))return 'Another start of '+Name+' is still in progress. Wait a moment, then press Check status.';
+ if((m=text.match(/The server expects client address (\S+?)\.?\s/)))return 'TD Server expects the browser address '+m[1]+'. Use the same browser address in both windows.';
+ if(/Cannot find module/.test(text))return 'Part of the installation is missing. Reinstall '+Name+'.';
+ if(/PEM|no start line|ERR_OSSL|\.(?:crt|key)'/.test(text))return 'A certificate file is missing or damaged. Press Confirm configuration to create it again.';
+ const lines=text.split('\n').map(l=>l.trim()).filter(l=>l&&!/^at |^\^|^node:|^Node\.js v|^Open https|^TD (client|server) 0\.|^Automatic scheduler|^\{|^\}|^code:|^errno:|^syscall:|^address:|^port:/.test(l));
+ const last=lines.filter(l=>/error|fail|cannot|could not|denied|invalid|missing/i.test(l)).pop()||lines.pop();
+ return last?last.replace(/^(?:Uncaught )?\w*Error: /,''):'It stopped without giving a reason.';
+}
+function certificateCovers(c){
+ try{const cert=new X509Certificate(fs.readFileSync(c.cert)),host=new URL(addressOf(c)).hostname;return !!(cert.checkHost(host,{subject:'never'})||cert.checkIP(host))}catch{return true}
+}
+async function checkServerFirst(c){
+ const url=new URL(c.serverUrl);
+ const result=await probe(c,{url:c.serverUrl,listen:{bind:url.hostname,port:Number(url.port||443)},ca:c.serverCaCert||c.caCert,timeout:5000});
+ if(BLOCKED.has(result.code))throw Error('TD Server could not be reached at '+c.serverUrl+'. '+blockedMessage(url.hostname));
+ if(!result.ok)throw Error('TD Server is not running or not answering at '+c.serverUrl+' ('+reason(result)+'). Start TD Server first, then start TD Client.');
+ if(result.health.publicOrigin&&result.health.publicOrigin!==c.publicOrigin)throw Error('TD Server expects the browser address '+result.health.publicOrigin+', but TD Client uses '+c.publicOrigin+'. Use the same browser address in both windows and press Confirm configuration.');
+}
+async function start(){
+ const c=config();if(!c)throw Error('Configure this installation first.');
+ if(!certificateCovers(c))throw Error('The certificate does not cover '+new URL(addressOf(c)).hostname+'. Press Confirm configuration to renew it.');
+ let s=await status();
+ if(s.running)return s;
+ if(s.processes?.length)await stopProcesses(s.processes);   // an older copy on old settings, or one that stopped answering
+ if(s.state==='other-td')throw Error(s.message);
+ if(s.state==='port-busy')throw Error('Port '+s.port+' is in use by '+describeHolder(s.port)+'. Close that program or choose another port.');
+ if(s.state==='address-unavailable')throw Error(s.message.replace(/^Stopped\. /,''));
+ if(component==='client')await checkServerFirst(c);
+ const sizes=logSizes();
+ const log=fs.openSync(path.join(root,'desktop-launch.log'),'a',0o600);let ended=null,child;
+ try{child=spawn(process.execPath,[path.join(application,'run.cjs'),'--component',component],{detached:true,stdio:['ignore',log,log],env,windowsHide:true});child.on('error',e=>{ended=e.message});child.on('exit',code=>{ended=code});child.unref()}finally{fs.closeSync(log)}
+ const deadline=Date.now()+20000;
+ while(Date.now()<deadline){
+  await sleep(400);
+  s=await status();
+  if(s.running)return s;
+  if(ended!==null&&!ourProcesses().length)throw Error(Name+' did not start: '+plainFailure(logSince(sizes),c));
+ }
+ // Never leave a copy running that did not pass its check.
+ const left=ourProcesses();if(left.length)await stopProcesses(left).catch(()=>{});
+ throw Error(Name+' did not answer at '+addressOf(c)+' within 20 seconds and was stopped. '+(s.message&&s.state!=='stopped'?s.message:plainFailure(logSince(sizes),c)));
+}
+
 async function recoverAdministrator(input) {
   if (component !== 'server') throw Error('Use TD Server on the server computer.');
   if (!config()) throw Error('Configure TD Server first.');
-  if ((await status()).running) throw Error('Stop TD Server before resetting an administrator password.');
+  const current = await status();
+  if (current.running || current.processes?.length) throw Error('Stop TD Server before resetting an administrator password.');
 
   process.env.TRANSPORT_DESK_REQUEST_DIR = path.join(root, 'data');
   const server = path.join(application, 'server');

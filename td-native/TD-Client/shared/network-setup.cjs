@@ -6,8 +6,16 @@ function privateAddress(value){
 function choices(){
  const result=[{name:'This computer only',address:'127.0.0.1'}];
  let interfaces;try{interfaces=os.networkInterfaces();}catch{interfaces={};}
- for(const [name,items]of Object.entries(interfaces))for(const item of items||[])if(item.family==='IPv4'&&!item.internal&&privateAddress(item.address))result.push({name,address:item.address});
+ // TD_TEST_LAN_ADDRESSES: test laboratories whose network card has a non-private address may list it (it must exist on this computer).
+ const allowed=new Set(String(process.env.TD_TEST_LAN_ADDRESSES||'').split(',').map(s=>s.trim()).filter(Boolean));
+ for(const [name,items]of Object.entries(interfaces))for(const item of items||[])if(item.family==='IPv4'&&!item.internal&&(privateAddress(item.address)||allowed.has(item.address)))result.push({name,address:item.address});
  return result;
+}
+/** The address other devices on the home or office network use to reach this computer (Wi-Fi or Ethernet first; never VPN or virtual adapters). */
+function lanAddress(list=choices()){
+ const candidates=list.filter(item=>item.address!=='127.0.0.1'&&!/^(utun|tun|tap|ppp|ipsec|wg|docker|br-|veth|virbr|vmnet|vboxnet|bridge|awdl|llw|zt|tailscale)/i.test(item.name));
+ const rank=item=>/^(en0|eth0|wlan0|wi-?fi|wireless|wlp)/i.test(item.name)?0:/^(en\d|eth\d|eno|enp|ens|ethernet|wl)/i.test(item.name)?1:2;
+ return candidates.sort((a,b)=>rank(a)-rank(b))[0]||null;
 }
 function origin(value){
  let url;try{url=new URL(value);}catch{throw new Error('Enter a full HTTPS address, for example https://td-worker.company.internal:8766.');}
@@ -17,7 +25,7 @@ function origin(value){
 function port(value){const number=Number(value);if(!Number.isInteger(number)||number<1||number>65535)throw new Error('Choose a port from 1 to 65535.');return number;}
 function localServer(){
  const root=process.env.TD_LOCAL_SERVER_RUNTIME||path.join(os.homedir(),process.platform==='darwin'?'Library/Application Support/TransportDesk-CS':'.transportdesk-cs');
- try{const config=JSON.parse(fs.readFileSync(path.join(root,'runtime.json')));if(!config.serverUrl||!config.caCert||!fs.existsSync(config.caCert))return null;return {url:origin(config.serverUrl),ca:config.caCert};}catch{return null;}
+ try{const config=JSON.parse(fs.readFileSync(path.join(root,'runtime.json')));if(!config.serverUrl||!config.caCert||!fs.existsSync(config.caCert))return null;return {url:origin(config.serverUrl),ca:config.caCert,publicOrigin:config.publicOrigin?origin(config.publicOrigin):undefined};}catch{return null;}
 }
 function inspectServer(url,ca){
  return new Promise((resolve,reject)=>{
@@ -64,4 +72,4 @@ async function collect({ask,previous={},interfaces=choices(),fixedComponent,disc
  if(answer.component!=='client'&&answer.clientPort===answer.serverPort&&answer.component==='both')throw new Error('The server and client must have different ports when installed together.');
  return answer;
 }
-module.exports={localServer,inspectServer,choices,collect,origin,port,privateAddress};
+module.exports={localServer,inspectServer,choices,lanAddress,collect,origin,port,privateAddress};
