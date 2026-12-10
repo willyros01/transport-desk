@@ -673,7 +673,12 @@ $('#worker').addEventListener('click', async event => {
   button.disabled = true;
   notice('Working…',false,button);
   try {
-    const result = await api('/api/run-worker', {});
+    // Import now: the server imports exactly the list shown here, for one target, or refuses if it changed.
+    const plan = (await api('/api/dev')).importPlan;
+    const target = plan?.importNow?.[0];
+    if (!target) { notice('Nothing approved is due for import. ' + (plan?.text || ''), false, button); return; }
+    if (!confirm(target.confirmText)) { notice('Nothing was imported.', false, button); return; }
+    const result = await api('/api/import-now', {confirm: {target: target.target, requestIds: target.requestIds, transportIds: target.transportIds}});
     notice(result.output.trim(), result.code !== 0,button);
     await refresh();
   } catch (error) { notice(error.message, true,button); }

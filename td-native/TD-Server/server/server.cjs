@@ -14,6 +14,7 @@ const {timingSafeEqual,randomUUID} = require('node:crypto');
 const override = require('./override.cjs');
 const licensing = require('./licensing.cjs');
 const {createCommission} = require('./commission.cjs');
+const plain = require('./plain.cjs');
 const port = Number(process.env.TD_SERVER_PORT || 8766);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid TD_SERVER_PORT.');
 const address = 'https://127.0.0.1:' + port;
@@ -65,16 +66,51 @@ async function start() {
   let commission;
   const mail = createMail(auth.mode, {isOperational: () => commission?.operational() === true, publicOrigin});
   const rfc = await connect();
-  commission = createCommission({mail, auth, publicOrigin, serverOrigin, cert: tls.cert, backend: rfc});
+  // Item 3: renew a TD-made certificate at start when fewer than 30 days remain (same local CA).
+  let secureServer = null, certificateStatus = null;
+  const certificates = require('../shared/certificates.cjs');
+  async function renewCertificate() {
+    try {
+      const result = await certificates.renewIfDue({key: process.env.TD_TLS_KEY, cert: process.env.TD_TLS_CERT, days: Number(process.env.TD_CERT_RENEW_DAYS || 30)});
+      if (result.renewed) {
+        tls.key = fs.readFileSync(process.env.TD_TLS_KEY); tls.cert = fs.readFileSync(process.env.TD_TLS_CERT);
+        // Hot reload: new connections get the renewed certificate; nothing has to restart.
+        secureServer?.setSecureContext({key: tls.key, cert: tls.cert, minVersion: 'TLSv1.2'});
+        console.log('HTTPS certificate renewed with the same local CA; valid until ' + result.validTo + '.');
+      }
+      certificateStatus = {...result, checkedAt: new Date().toISOString()};
+      return result;
+    } catch (failure) {
+      console.error('Certificate renewal check failed:', failure.message);
+      certificateStatus = {error: failure.message, checkedAt: new Date().toISOString()};
+      return null;
+    }
+  }
+  // A company certificate is never replaced; administrators are told by email 30 days before it expires.
+  function companyCertificateWarning(result) {
+    if (!result?.company || result.daysLeft >= Number(process.env.TD_CERT_RENEW_DAYS || 30)) return;
+    mail.notifyAdmins({key: 'company-certificate:' + result.validTo, subject: 'Transport Desk: the company HTTPS certificate expires soon',
+      text: 'The company-supplied HTTPS certificate of TD Server expires on ' + plain.when(result.validTo) + ' (' + Math.max(0, result.daysLeft) + ' days left).\n\n' +
+        'TD does not replace company certificates. Ask your certificate team for a renewed certificate and key, then install them with Confirm configuration in the TD Server window.'});
+  }
+  const startCertificate = tls.cert;
+  const renewal = await renewCertificate();
+  commission = createCommission({mail, auth, publicOrigin, serverOrigin, certificate: () => tls.cert, legacyCertificate: startCertificate, backend: rfc,
+    beforeStartupAttempt: () => refreshBackend(true)});
   let importTail = Promise.resolve();
-  const scheduler = {running: false, lastRun: null, lastError: null};
+  const interval = Number(process.env.TD_SCHEDULER_MS || 10_000);
+  if (!Number.isInteger(interval) || interval < 1000) throw new Error('Use a scheduler interval of at least 1000 milliseconds.');
+  const scheduler = {running: false, lastRun: null, lastError: null, nextRun: null};
+  if (renewal?.company) companyCertificateWarning(renewal);
 
 
   async function callDev(operation, fields = {}) {
     try {
       return await rfc.call({operation, ...fields});
     } catch (error) {
-      throw Object.assign(model.error(502, (error.code ? error.code + ' · ' : '') + error.message), {code: error.code});
+      // Plain SAP errors already name the system and address; keep internal codes out of the text.
+      const message = error.plain ? error.message : (error.code ? error.code + ' · ' : '') + error.message;
+      throw Object.assign(model.error(502, message), {code: error.code, notDispatched: error.notDispatched === true, sapError: error.sapError});
     }
   }
 
@@ -102,69 +138,232 @@ async function start() {
     const cfg=require('./sap-connection.cjs').configuration();
     return require('node:crypto').createHash('sha256').update(JSON.stringify({sid:cfg.sid,host:cfg.host,sysnr:cfg.sysnr,client:cfg.client,port:cfg.port,destinations:cfg.destinations,user:cfg.user,snc:cfg.snc,sncPartner:cfg.sncPartner})).digest('hex');
   }
-  async function asynchronousImport(id, trigger, actor) {
-    let operation = model.operationFor(id);
-    if (!operation) operation = model.beginOperation(id, backendIdentity());
-    const existing = model.snapshot().attempts.find(item => item.requestId === id); if (existing) return existing;
-    if(operation.backendIdentity!==backendIdentity())throw model.error(409,'This operation belongs to a different or older backend configuration. Reconcile its original SAP operation before changing the connection.');
-    let job;
-    try {
-      if(operation.status==='Prepared'){
-        model.updateOperation(operation.operationId,{status:'Dispatching',initiator:actor?actor.name+' ('+actor.id+')':'Transport Desk scheduler',technicalUser:require('./sap-connection.cjs').configuration().user,dispatchAt:new Date().toISOString()});
-        const {record}=model.getRequest(id);
-        const result=await callDev('IMPORT',{target:operation.target,transportId:operation.transportId,operationId:operation.operationId,actorId:record.override?.actorId||record.approvals.at(-1)?.actorId||record.requesterId,reason:record.override?.reason||record.force?.reason||record.reason,force:record.force?.enabled===true});
-        operation=model.updateOperation(operation.operationId,{status:'EvidenceReceived',evidence:result});
-      }
-      if(operation.status!=='EvidenceReceived'||!operation.evidence)throw model.error(409,'Import dispatch outcome is uncertain. Reconcile in SAP; automatic redispatch is prohibited.');
-      const evidence=operation.evidence;
-      job={operationId:operation.operationId,transportId:operation.transportId,target:operation.target,jobId:operation.operationId,status:'Completed',code:evidence.code,finishedAt:new Date().toISOString(),steps:evidence.steps.map(row=>({message:row.TRSTEP+' '+row.TRTIME+' '+row.TARSYSTEM,code:Number(row.RETCODE)}))};
-      return model.finishOperation(id,job,trigger,rfc.mode);
-    } catch (failure) {
-      model.updateOperation(operation.operationId, {status: 'Unknown', lastError: failure.message});
-      throw failure;
+
+  // Approved, due, not yet imported and not withdrawn: what the next scheduler run will import.
+  function approved(record) {
+    return !record.cancellation && (record.override || (!record.rejection && record.route.approvers.every((role, index) => record.approvals[index]?.role === role)));
+  }
+  function dueRequests(now = Date.now()) {
+    const state = model.snapshot(), processed = new Set(state.attempts.map(item => item.requestId));
+    const operations = new Map((state.operations || []).map(item => [item.requestId, item]));
+    return state.requests.filter(record => !processed.has(record.id) && approved(record) && Date.parse(record.runAt) <= now &&
+      (!operations.has(record.id) || ['Prepared', 'EvidenceReceived'].includes(operations.get(record.id).status)));
+  }
+  // Group by target and put each group in the target's import-queue order.
+  function importGroups(records) {
+    const queues = model.snapshot().queues || {}, groups = new Map();
+    for (const record of records) {
+      if (!groups.has(record.route.to)) groups.set(record.route.to, []);
+      groups.get(record.route.to).push(record);
     }
+    for (const [target, list] of groups) {
+      const queue = queues[target] || [], position = id => { const at = queue.indexOf(id); return at < 0 ? Infinity : at; };
+      list.sort((a, b) => position(a.transportId) - position(b.transportId) || a.createdAt.localeCompare(b.createdAt));
+    }
+    return groups;
+  }
+  function checkStillValid(record) {
+    const currentRoute = model.landscape.routes.find(route => route.id === record.route.id);
+    if (!commission.routeEnabled(record.route.id) || !currentRoute || currentRoute.from !== record.route.from || currentRoute.to !== record.route.to || Boolean(currentRoute.forceOnly)!==Boolean(record.route.forceOnly)) throw model.error(409, record.transportId + ': this route is disabled or its target changed. The request must be reviewed before import.');
+    if (!record.override && JSON.stringify(currentRoute.approvers) !== JSON.stringify(record.route.approvers)) throw model.error(409, record.transportId + ': approval requirements changed after submission. Review this request before import.');
   }
 
-  function importThroughDev(id, trigger, actor) {
-    const work = importTail.then(async () => {
-      await refreshBackend();
-      commission.assertOperational();
-      const {record: submitted} = model.getRequest(id);
-      const currentRoute = model.landscape.routes.find(route => route.id === submitted.route.id);
-      if (!commission.routeEnabled(submitted.route.id) || !currentRoute || currentRoute.from !== submitted.route.from || currentRoute.to !== submitted.route.to || Boolean(currentRoute.forceOnly)!==Boolean(submitted.route.forceOnly)) throw model.error(409, 'This route is disabled or its target changed. The request must be reviewed before import.');
-      if (!submitted.override && JSON.stringify(currentRoute.approvers) !== JSON.stringify(submitted.route.approvers)) throw model.error(409, 'Approval requirements changed after submission. Review this request explicitly before import.');
-      const result = await asynchronousImport(id, trigger, actor); mail.tick(); return result;
-    });
+  // Import several approved transports for ONE target in one CTS call, in queue order. Each operation is
+  // recorded Prepared → Dispatching before the call; anything uncertain becomes Unknown and is never sent again.
+  async function importBatch(target, records, trigger, actor) {
+    const results = [], toSend = [];
+    for (const record of records) {
+      try {
+        checkStillValid(record);
+        let operation = model.operationFor(record.id) || model.beginOperation(record.id, backendIdentity());
+        if (operation.backendIdentity !== backendIdentity()) throw model.error(409, record.transportId + ': this operation belongs to a different or older SAP connection. Reconcile its original SAP operation before changing the connection.');
+        if (operation.status === 'EvidenceReceived') { results.push(finish(record, operation, trigger)); continue; }
+        if (operation.status !== 'Prepared') throw model.error(409, record.transportId + ': the import result is uncertain. Check it in SAP; TD never sends it again automatically.');
+        toSend.push({record, operation});
+      } catch (failure) { results.push({transportId: record.transportId, requestId: record.id, error: failure.message}); }
+    }
+    if (!toSend.length) return results;
+    const batchId = randomUUID(), at = new Date().toISOString(), technicalUser = require('./sap-connection.cjs').configuration().user;
+    for (const [index, item] of toSend.entries()) {
+      item.operation = model.updateOperation(item.operation.operationId, {status: 'Dispatching', batchId, batchOrder: index, batchSize: toSend.length,
+        initiator: actor ? actor.name + ' (' + actor.id + ')' : 'Transport Desk scheduler', technicalUser, dispatchAt: at, lastError: null});
+    }
+    let evidence;
+    try {
+      evidence = await callDev('IMPORT_BATCH', {target, transportIds: toSend.map(item => item.record.transportId), operationIds: toSend.map(item => item.operation.operationId)});
+    } catch (failure) {
+      for (const item of toSend) {
+        // Only when the SAP bridge proves the import call never started may the operation be tried again.
+        model.updateOperation(item.operation.operationId, failure.notDispatched ? {status: 'Prepared', lastError: failure.message} : {status: 'Unknown', lastError: failure.message});
+        results.push({transportId: item.record.transportId, requestId: item.record.id, error: failure.message, retry: failure.notDispatched === true});
+      }
+      return results;
+    }
+    for (const item of toSend) {
+      const proof = evidence.requests.find(row => row.transportId === item.record.transportId);
+      if (!proof || proof.uncertain) {
+        model.updateOperation(item.operation.operationId, {status: 'Unknown', lastError: 'SAP gave no import evidence for this transport.'});
+        results.push({transportId: item.record.transportId, requestId: item.record.id, error: item.record.transportId + ': the import result could not be confirmed. Check its import log in SAP; TD will not send it again.'});
+        continue;
+      }
+      const operation = model.updateOperation(item.operation.operationId, {status: 'EvidenceReceived', evidence: {...proof, batchOrder: evidence.order.indexOf(item.record.transportId), batchSize: evidence.order.length}});
+      try { results.push(finish(item.record, operation, trigger)); }
+      catch (failure) { model.updateOperation(operation.operationId, {status: 'Unknown', lastError: failure.message}); results.push({transportId: item.record.transportId, requestId: item.record.id, error: failure.message}); }
+    }
+    return results;
+  }
+  function finish(record, operation, trigger) {
+    const evidence = operation.evidence;
+    const job = {operationId: operation.operationId, transportId: operation.transportId, target: operation.target, jobId: operation.operationId, status: 'Completed', code: evidence.code,
+      finishedAt: new Date().toISOString(), steps: evidence.steps.map(row => ({message: row.TRSTEP + ' ' + row.TRTIME + ' ' + row.TARSYSTEM, code: Number(row.RETCODE)}))};
+    const attempt = model.finishOperation(record.id, job, trigger, rfc.mode);
+    return {...attempt, batchOrder: evidence.batchOrder, batchSize: evidence.batchSize};
+  }
+
+  function serialized(task) {
+    const work = importTail.then(task);
     importTail = work.catch(() => {});
     return work;
   }
 
-  async function runWorker(actor) {
-    if (!commission.operational()) return {code: 0, output: 'Operations locked: complete installation activation and configuration.'};
-    if (scheduler.running) return {code: 0, output: 'A scheduler cycle is already running.'};
+  async function runWorker(actor, {target: onlyTarget, expected} = {}) {
+    if (!commission.operational()) return {code: 0, output: 'Operations are locked: ' + commission.lockReason().reason, results: []};
+    if (scheduler.running) return {code: 0, output: 'An import run is already in progress.', results: []};
     scheduler.running = true;
-    const output = [];
+    const output = [], all = [];
     let code = 0;
     try {
-      const processed = new Set(model.snapshot().attempts.map(item => item.requestId));
-      for (const record of model.requests()) {
-        if (record.cancellation || processed.has(record.id) || Date.parse(record.runAt) > Date.now() ||
-            (!record.override && (record.rejection ||
-            !record.route.approvers.every((role, index) => record.approvals[index]?.role === role)))) continue;
-        try {
-          const result = await importThroughDev(record.id, actor?'Manual scheduler cycle':'Scheduled',actor);
-          output.push(result.transportId + ' · ' + result.result + (result.code === null ? '' : ' · RC ' + result.code));
-          if (result.code >= 8) code = 1;
-        } catch (failure) { code = 1; output.push(failure.message); }
-      }
-      scheduler.lastError = code ? output.join('\n') : null;
-      return {code, output: output.join('\n') || 'No approved transports are due.'};
+      return await serialized(async () => {
+        await refreshBackend();
+        commission.assertOperational();
+        const groups = importGroups(dueRequests());
+        if (onlyTarget) {
+          const list = groups.get(onlyTarget) || [];
+          // The administrator confirmed a specific list; refuse if what is due has changed since.
+          const ids = list.map(record => record.id), transports = list.map(record => record.transportId);
+          if (JSON.stringify([...ids].sort()) !== JSON.stringify([...expected.requestIds].sort()) ||
+              JSON.stringify([...transports].sort()) !== JSON.stringify([...expected.transportIds].sort()))
+            throw model.error(409, 'What is due for ' + onlyTarget + ' changed since you confirmed it. Review the list and confirm again.');
+          for (const key of [...groups.keys()]) if (key !== onlyTarget) groups.delete(key);
+        }
+        for (const [target, list] of groups) {
+          const results = await importBatch(target, list, actor ? 'Import now by administrator' : 'Scheduled', actor);
+          for (const result of results) {
+            all.push(result);
+            if (result.error) { if (!result.retry) code = 1; output.push(result.error); }
+            else { output.push(result.transportId + ' · ' + plain.resultText({...result, to: target})); if (result.code >= 8) code = 1; }
+          }
+        }
+        scheduler.lastError = code ? output.join('\n') : null;
+        mail.tick();
+        return {code, output: output.join('\n') || 'No approved transports are due.', results: all};
+      });
     } finally {
       scheduler.lastRun = new Date().toISOString();
+      scheduler.nextRun = new Date(Date.now() + interval).toISOString();
       scheduler.running = false;
     }
   }
 
+  // What the next import run will do, in plain words, grouped by target in queue order.
+  function importPlan(user) {
+    const state = model.snapshot(), next = scheduler.nextRun || new Date(Date.now() + interval).toISOString();
+    const pending = state.requests.filter(record => approved(record) && !state.attempts.some(item => item.requestId === record.id) &&
+      !(state.operations || []).some(item => item.requestId === record.id && !['Prepared', 'EvidenceReceived'].includes(item.status)) &&
+      (user.admin || access.canSee(user, record)));
+    const groups = importGroups(pending.filter(record => Date.parse(record.runAt) <= Date.parse(next)));
+    const later = pending.filter(record => Date.parse(record.runAt) > Date.parse(next)).sort((a, b) => a.runAt.localeCompare(b.runAt));
+    const dueNow = importGroups(dueRequests());
+    return {
+      nextRunAt: next, nextRunText: plain.when(next), intervalSeconds: interval / 1000, running: scheduler.running,
+      nextRun: [...groups].map(([target, list]) => ({target, transports: list.map(record => ({requestId: record.id, transportId: record.transportId, route: plain.routeLabel(record.route)}))})),
+      later: later.map(record => ({requestId: record.id, transportId: record.transportId, target: record.route.to, route: plain.routeLabel(record.route), runAt: record.runAt, runAtText: plain.when(record.runAt)})),
+      // What "Import now" would send for each target right now; an administrator confirms exactly this list.
+      importNow: user.admin ? [...dueNow].map(([target, list]) => ({target, requestIds: list.map(record => record.id), transportIds: list.map(record => record.transportId),
+        confirmText: 'Import ' + list.map(record => record.transportId).join(', ') + ' into ' + target + ' now, in this order?'})) : [],
+      text: groups.size ? 'Next import run at ' + plain.when(next) + ': ' + [...groups].map(([target, list]) => list.map(record => record.transportId).join(', ') + ' into ' + target).join('; ') + '.' :
+        later.length ? 'Nothing is due at the next run (' + plain.when(next) + '). Next scheduled: ' + later[0].transportId + ' into ' + later[0].target + ' at ' + plain.when(later[0].runAt) + '.' :
+        'Nothing approved is waiting to be imported. TD checks every ' + interval / 1000 + ' seconds.'
+    };
+  }
+  function importOne(id, trigger, actor) {
+    return serialized(async () => {
+      await refreshBackend();
+      commission.assertOperational();
+      const {record} = model.getRequest(id);
+      const existing = model.snapshot().attempts.find(item => item.requestId === id);
+      if (existing) return existing;
+      const [result] = await importBatch(record.route.to, [record], trigger, actor);
+      mail.tick();
+      if (result.error) throw model.error(409, result.error);
+      return result;
+    });
+  }
+
+  // Item 7: warn (never block) when this transport changes objects that are also in
+  //  - an older transport still waiting ahead of it in the same import queue, or
+  //  - a newer transport already imported into the target.
+  const objectKey = item => item.programId + ' ' + item.objectType + ' ' + item.name;
+  async function overlapFor(transportId, target) {
+    const state = model.snapshot(), queue = state.queues?.[target] || [];
+    const position = queue.indexOf(transportId);
+    const ahead = position > 0 ? queue.slice(0, position) : [];
+    const newer = (state.catalog || []).map(item => item.id)
+      .filter(id => id !== transportId && id.slice(0, 4) === transportId.slice(0, 4) && id.length === transportId.length && id > transportId && !queue.includes(id));
+    const candidates = [...new Set([...ahead, ...newer])].slice(0, 299);
+    const {objects} = await callDev('OBJECTS', {transportIds: [transportId, ...candidates]});
+    const mine = new Map((objects[transportId] || []).map(item => [objectKey(item), item]));
+    const shared = id => (objects[id] || []).filter(item => mine.has(objectKey(item))).map(item => item.name);
+    const warnings = [];
+    for (const id of ahead) {
+      const names = [...new Set(shared(id))];
+      if (names.length) warnings.push({kind: 'older-waiting', transportId: id, objects: names.slice(0, 20),
+        text: 'Older transport ' + id + ' also changes ' + names.slice(0, 5).join(', ') + (names.length > 5 ? ' and ' + (names.length - 5) + ' more' : '') +
+          ' and is still waiting in the ' + target + ' queue. If it is imported after this one, it will overwrite these changes.'});
+    }
+    const overlappingNewer = newer.filter(id => shared(id).length);
+    if (overlappingNewer.length) {
+      const {imported} = await callDev('IMPORTED', {target, transportIds: overlappingNewer});
+      for (const id of imported) {
+        const names = [...new Set(shared(id))];
+        warnings.push({kind: 'newer-imported', transportId: id, objects: names.slice(0, 20),
+          text: 'Newer transport ' + id + ' also changes ' + names.slice(0, 5).join(', ') + (names.length > 5 ? ' and ' + (names.length - 5) + ' more' : '') +
+            ' and is already imported into ' + target + '. Importing this older transport would overwrite the newer version.'});
+      }
+    }
+    return {checkedAt: new Date().toISOString(), objectCount: mine.size, warnings};
+  }
+  async function checkOverlap(record) {
+    try {
+      const result = await overlapFor(record.transportId, record.route.to);
+      return model.annotate(record.id, {objectCount: result.objectCount, overlap: {checkedAt: result.checkedAt, warnings: result.warnings}});
+    } catch (failure) {
+      return model.annotate(record.id, {overlap: {checkedAt: new Date().toISOString(), warnings: [], error: 'TD could not check for overlapping objects: ' + failure.message}});
+    }
+  }
+
+  // Plain status for each request and a few useful numbers for the dashboard.
+  function describe(records, state, users) {
+    const attempts = new Map(state.attempts.map(item => [item.requestId, item])), operations = new Map((state.operations || []).map(item => [item.requestId, item]));
+    const nextRunAt = scheduler.nextRun || new Date(Date.now() + interval).toISOString();
+    return records.map(record => ({...record, routeLabel: plain.routeLabel(record.route), ...plain.requestStatus(record, {attempt: attempts.get(record.id), operation: operations.get(record.id),
+      approverNames: users.filter(user => access.canReview(user, record)).map(user => user.name), nextRunAt})}));
+  }
+  function summary(described, plan) {
+    const today = new Date().toISOString().slice(0, 10);
+    const count = status => described.filter(record => (Array.isArray(status) ? status : [status]).includes(record.status)).length;
+    const waiting = count('waiting'), approvedCount = count(['due', 'scheduled']), importing = count('importing');
+    const importedToday = described.filter(record => ['imported', 'warnings'].includes(record.status) && String(record.statusAt).slice(0, 10) === today).length;
+    const problems = count(['failed', 'uncertain']);
+    const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+    return {waitingForApproval: waiting, approvedWaiting: approvedCount, importing, importedToday, needsAttention: problems,
+      tiles: [
+        {key: 'waiting', label: 'Waiting for approval', value: waiting, text: waiting ? plural(waiting, 'request waits', 'requests wait') + ' for an approver.' : 'Nothing is waiting for approval.'},
+        {key: 'approved', label: 'Approved, not yet imported', value: approvedCount + importing, text: importing ? 'Importing now.' : approvedCount ? plan.text : 'Nothing approved is waiting.'},
+        {key: 'imported', label: 'Imported today', value: importedToday, text: importedToday ? plural(importedToday, 'transport', 'transports') + ' imported today.' : 'No imports yet today.'},
+        {key: 'attention', label: 'Needs attention', value: problems, text: problems ? plural(problems, 'import failed or is uncertain', 'imports failed or are uncertain') + '. Open it to see what to do.' : 'No failed imports.'}
+      ]};
+  }
   const web = http.createServer(tls, async (request, response) => {
     try {
       const raw = request.url;
@@ -237,7 +436,7 @@ async function start() {
           return json(response, 200, {attempts: model.snapshot().attempts});
         }
         if (method === 'POST' && route === '/api/worker/import') {
-          return json(response, 200, await importThroughDev(data.id, 'Scheduled'));
+          return json(response, 200, await importOne(data.id, 'Scheduled'));
         }
         throw model.error(403, 'The worker account has no user permissions.');
       }
@@ -245,7 +444,12 @@ async function start() {
       const user = identity?.user;
       if (!user) throw model.error(401, 'Sign in to continue.');
       if (method === 'POST' && route === '/auth/password') return json(response, 200, auth.changePassword(request, response, data));
-      if (method === 'GET' && route === '/api/setup') return json(response, 200, user.admin ? commission.status() : {operational: commission.operational(), needsSetup: !commission.operational(), startupRunning: commission.status().startupRunning});
+      if (method === 'GET' && route === '/api/setup') {
+        if (user.admin) return json(response, 200, {...commission.status(), certificateRenewal: certificateStatus});
+        const operational = commission.operational();
+        return json(response, 200, {operational, needsSetup: !operational, startupRunning: commission.status().startupRunning,
+          lockReason: operational ? '' : 'Transport Desk is locked until an administrator checks the setup. The administrators have been told by email.'});
+      }
       if (route.startsWith('/api/setup/')) {
         if (!user.admin) throw model.error(403, 'Administrator access required.');
         if (method === 'POST' && route === '/api/setup/wizard') { if(data.step===1&&!data.back) await refreshBackend(); return json(response, 200, await commission.advance(data,user)); }
@@ -284,16 +488,18 @@ async function start() {
         const ids=new Set(own.map(t=>t.id));
         const ownQueues=Object.fromEntries(Object.entries(state.queues).map(([target,items])=>[target,items.filter(id=>ids.has(id))]));
         const visible = state.requests.filter(record => access.canSee(user, record));
+        const described = describe(visible, state, access.accounts()), plan = importPlan(user);
         const allowed = model.landscape.routes.filter(item => commission.routeEnabled(item.id) && access.permitted(user, item.id, 'request'));
         let connectionMode = fresh ? 'sap' : 'offline';
         if(Object.values(state.systemStatus||{}).length&&!Object.values(state.systemStatus||{}).some(item=>item.online))connectionMode='offline';
         return json(response, 200, {
           ...state, samples:user.admin?state.samples:own, catalog:user.admin?state.catalog:own, queues:user.admin?state.queues:ownQueues, myTransports:own, eligibleByRoute:Object.fromEntries(allowed.map(r=>[r.id,fresh&&state.systemStatus?.[r.to]?.online===true?(ownQueues[r.to]||[]).filter(id=>own.some(t=>t.id===id&&['Released','Released (protected)'].includes(t.status))):[]])), connectionMode,
-          requests: visible.map(record => ({...record, canReview: access.canReview(user, record)})),
+          requests: described.map(record => ({...record, canReview: access.canReview(user, record)})),
+          importPlan: plan, summary: summary(described, plan),
           attempts: state.attempts.filter(attempt => visible.some(record => record.id === attempt.requestId)),
           operations: (state.operations || []).filter(operation => visible.some(record => record.id === operation.requestId)),
           occupied: state.requests.filter(record => (user.admin||ids.has(record.transportId)) && !state.attempts.some(attempt=>attempt.requestId===record.id)&&!record.cancellation && (!record.rejection || record.override)).map(({transportId, route}) => ({transportId, to: route.to})),
-          requestRoutes: allowed, approvalPolicy: access.approvalPolicy(), scheduler, overrideConfigured: override.configured()
+          requestRoutes: allowed.map(item => ({...item, label: plain.routeLabel(item)})), approvalPolicy: access.approvalPolicy(), scheduler, overrideConfigured: override.configured()
         });
       }
       if (method === 'GET' && route === '/api/transport-log') {
@@ -308,7 +514,9 @@ async function start() {
         await refreshBackend();
         if (!commission.routeEnabled(data.routeId)) throw model.error(403, 'This route is not enabled for this installation.');
         const scopes = access.routeIds.filter(id => access.permitted(user, id, 'request'));
-        const record = model.submit(data, user, scopes);
+        const submitted = model.submit(data, user, scopes);
+        // The overlap check never blocks: if SAP cannot be asked, the request says so and continues.
+        const record = await checkOverlap(submitted);
         mail.tick();
         return json(response, 201, record);
       }
@@ -333,7 +541,7 @@ async function start() {
       if (method === 'GET' && route === '/api/admin/transports') {
         return json(response, 200, {catalog: (await callDev('CATALOG')).requests,
           users: access.accounts().filter(item => item.enabled && item.authType !== 'email'),
-          routes:model.landscape.routes,requestRoutes:model.landscape.routes.filter(route=>route.from.startsWith(model.landscape.entry+'/'))});
+          routes:model.landscape.routes.map(item=>({...item,label:plain.routeLabel(item)})),requestRoutes:model.landscape.routes.filter(route=>route.from.startsWith(model.landscape.entry+'/'))});
       }
       if (method === 'POST' && route === '/api/admin/add-queue') {
         await refreshBackend();commission.assertOperational();
@@ -371,20 +579,28 @@ async function start() {
       if (method === 'POST' && route === '/api/admin/check-inbox') return json(response, 200, await mail.checkInbox());
       if (method === 'POST' && route === '/api/admin/approval-policy') {
         const policy = access.saveApprovalPolicy(data, user);
-        mail.tick();
+        commission.watch(); mail.tick();
         return json(response, 200, policy);
       }
       if (method === 'POST' && route === '/api/admin/email-settings') return json(response, 200, access.saveEmailSettings(data));
       if (method === 'POST' && route === '/api/admin/users') {
         if (data.password && data.password !== data.confirmPassword) throw model.error(400, 'Enter and confirm the same password.');
         const saved = await access.saveUser(data, user);
-        mail.tick();
+        commission.watch(); mail.tick();
         return json(response, 200, saved);
       }
       if (method === 'POST' && route === '/api/dev/import') {
-        return json(response, 200, await importThroughDev(data.id, 'Manual', user));
+        return json(response, 200, await importOne(data.id, 'Manual import by administrator', user));
       }
-      if (method === 'POST' && route === '/api/run-worker') return json(response, 200, await runWorker(user));
+      // Import now (administrators only): imports exactly the due transports the administrator was shown for one
+      // target, in queue order, and refuses if that list changed. /api/run-worker is kept as the same gated action.
+      if (method === 'POST' && (route === '/api/import-now' || route === '/api/run-worker')) {
+        const confirm = data.confirm;
+        if (!confirm || typeof confirm.target !== 'string' || !/^[A-Z][A-Z0-9]{2}\/\d{3}$/.test(confirm.target) || !Array.isArray(confirm.requestIds) || !Array.isArray(confirm.transportIds) ||
+            !confirm.requestIds.length || confirm.requestIds.length !== confirm.transportIds.length || confirm.requestIds.length > 50)
+          throw model.error(400, 'Confirm the target and the exact transports to import now.');
+        return json(response, 200, await runWorker(user, {target: confirm.target, expected: confirm}));
+      }
       throw model.error(404, 'Endpoint not found.');
     } catch (err) {
       if (!err.status) console.error(err.message);
@@ -392,14 +608,17 @@ async function start() {
     }
   });
   web.once('error', error => { console.error(error.message); process.exit(1); });
-  const interval = Number(process.env.TD_SCHEDULER_MS || 10_000);
-  if (!Number.isInteger(interval) || interval < 1000) throw new Error('Use a scheduler interval of at least 1000 milliseconds.');
-  setInterval(() => runWorker().catch(() => { scheduler.lastError = 'The scheduler cycle failed.'; }), interval).unref();
+  secureServer = web;
+  scheduler.nextRun = new Date(Date.now() + interval).toISOString();
+  setInterval(() => runWorker().catch(failure => { scheduler.lastError = 'The import run failed: ' + failure.message; }), interval).unref();
+  // Once a day: renew the certificate if due (hot reload) and warn about an expiring company certificate.
+  setInterval(() => renewCertificate().then(companyCertificateWarning), Number(process.env.TD_CERT_CHECK_MS || 86_400_000)).unref();
   web.requestTimeout = 30_000;
   web.headersTimeout = 15_000;
   web.listen(port, process.env.TD_SERVER_BIND || '127.0.0.1', () => {
     console.log('TD server 0.5.6 listening at ' + serverOrigin);
-    (async()=>{if(require('./sap-connection.cjs').configuration().host)await refreshBackend();await commission.startup();})().catch(e=>console.error('Startup check:',e.message));
+    // A failed SAP refresh must not stop the startup checks: they retry on their own schedule.
+    (async()=>{if(require('./sap-connection.cjs').configuration().host)await refreshBackend().catch(e=>console.error('SAP refresh at start:',e.message));await commission.startup();})().catch(e=>console.error('Startup check:',e.message));
     console.log('Automatic scheduler runs every ' + interval / 1000 + ' seconds.');
   });
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {

@@ -206,3 +206,10 @@ module.exports = {initialize, requests, getRequest, submit, decide, prepareImpor
   storeRoot: requestDir, landscape, read, write};
 Object.assign(module.exports, {syncBackend, operationFor, beginOperation, updateOperation, finishOperation, refreshWorkflow});
 module.exports.cancel=cancel;
+// Informational fields only (object count, overlap warnings); never approvals, route or schedule.
+function annotate(id, fields) {
+  const {file, record} = getRequest(id);
+  for (const key of Object.keys(fields)) if (!['objectCount', 'overlap'].includes(key)) throw error(500, 'Unsupported request annotation.');
+  Object.assign(record, fields); write(file, record); return record;
+}
+module.exports.annotate=annotate;
