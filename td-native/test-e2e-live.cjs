@@ -298,7 +298,14 @@ try{
    await docs.shot(page,'implementor-queue',page.locator('#queues .queue').filter({hasText:'QAS/200'}).first());
  }
  await sleep(Math.max(0, Date.parse(payload.runAt) - Date.now()) + 500);
- await ok('/api/run-worker',{});
+ {
+   // Import now: administrators only, and only for the exact list they were shown.
+   assert.equal((await requestApi('/api/import-now',{confirm:{target:route.to,requestIds:[record.body.id],transportIds:[payload.transportId]}})).status,403,'requesters cannot import now');
+   assert.equal((await api('/api/import-now',{})).status,400,'import now needs a confirmation');
+   assert.equal((await api('/api/import-now',{confirm:{target:route.to,requestIds:[record.body.id],transportIds:['DEVK999999']}})).status,409,'import now refuses a list that differs from what is due');
+   const plan=(await ok('/api/dev')).importPlan,due=plan.importNow.find(item=>item.target===route.to);
+   if(due)await ok('/api/import-now',{confirm:{target:due.target,requestIds:due.requestIds,transportIds:due.transportIds}});
+ }
  let imported;
  for (let i=0;i<80;i++) {
    const state = await ok('/api/dev');
@@ -369,6 +376,138 @@ try{
  assert(recovered.body.licensing.activated);
  assert.equal(recovered.body.user.id,'admin');
  for(const [index,file] of savedFiles.entries()) assert.deepEqual(fs.readFileSync(path.join(dataRoot,file)),originalFiles[index],file+' survives recovery');
+ const setupState=async()=>(await ok('/api/setup'));
+ const staysOperational=async(label,ms=2000)=>{const until=Date.now()+ms;while(Date.now()<until){const s=await setupState();assert(s.operational,label+': '+s.lockReason);await sleep(500)}};
+ const waitFor=async(label,check,ms=30000,step=500)=>{const until=Date.now()+ms;let last;while(Date.now()<until){last=await check();if(last)return last;await sleep(step)}assert.fail(label)};
+ const mailTo=(address,test)=>messages.filter(m=>m.to?.value?.some(r=>r.address===address)&&test(m));
+ const signIn=async(p,user,pw)=>{await p.goto(origin);await p.locator('#demo-sign-in [name=user]').fill(user);await p.locator('#demo-sign-in [name=password]').fill(pw);await p.locator('#demo-sign-in button').click();await p.locator('#workspace').waitFor({state:'visible'})};
+ const rawIncoming=(subject,from,body,type='text/plain; charset=utf-8')=>new Promise((resolve,reject)=>{const req=https.request(server+'/api/mail/incoming',{method:'POST',ca:fs.readFileSync(ca),headers:{Authorization:'Bearer '+token,'Content-Type':'message/rfc822'}},r=>{r.resume();r.on('end',()=>resolve(r.statusCode))});req.on('error',reject);req.end('From: '+from+'\r\nTo: '+mailAddress+'\r\nSubject: '+subject+'\r\nContent-Type: '+type+'\r\n\r\n'+body+'\r\n')});
+ const serverRoot=path.dirname(dataRoot),serverRuntime=JSON.parse(fs.readFileSync(path.join(serverRoot,'runtime.json'))),clientRuntime=JSON.parse(fs.readFileSync(path.join(home,'.transportdesk-client','runtime.json')));
+ await waitFor('operations available after the restart',async()=>(await setupState()).operational,60000);
+ console.log('12 Recovering the administrator password does not lock operations');
+ await staysOperational('after administrator password recovery',1500);
+
+ console.log('13 A user changing their own password does not lock operations');
+ await signIn(requester,'requester','Cedar!Mountain-92-Lab');
+ const changedPassword=await requestApi('/auth/password',{currentPassword:'Cedar!Mountain-92-Lab',password:'Maple!Harbor-57-Lab',confirmPassword:'Maple!Harbor-57-Lab'});
+ assert.equal(changedPassword.status,200,JSON.stringify(changedPassword.body));
+ await staysOperational('after a user password change');
+ await signIn(requester,'requester','Maple!Harbor-57-Lab');
+
+ console.log('14 A Microsoft-style token refresh saved in the vault does not lock operations');
+ execFileSync(nativeNode(worker),['-e',"const v=require('./server/vault.cjs');const c=v.open();c.mail.secrets.refreshToken='rotated-'+Date.now();v.save(c);"],{cwd:path.join(worker,'application'),env:{...env,TRANSPORT_DESK_REQUEST_DIR:dataRoot,...(serverRuntime.vaultBackend?{TD_VAULT_BACKEND:serverRuntime.vaultBackend}:{})},timeout:30000});
+ await staysOperational('after a token refresh');
+
+ console.log('15 A real setup change locks operations, names the change and emails the administrators');
+ const approverAccount=(await ok('/api/admin')).users.find(u=>u.id==='approver');
+ const prdRoute=layout.routes.find(r=>r.from.startsWith('QAS/'));
+ const approverInput=permissions=>({id:'approver',name:approverAccount.name,email:approverAccount.email,authType:'email',enabled:true,admin:false,permissions});
+ await ok('/api/admin/users',approverInput({...approverAccount.permissions,[prdRoute.id]:[]}));
+ const locked=await waitFor('operations lock after a setup change',async()=>{const s=await setupState();return s.operational?null:s},15000);
+ assert.match(locked.lockReason,/account approver: roles changed for QAS\/200 → PRD\/300/,locked.lockReason);
+ assert.doesNotMatch(locked.lockReason,/route-[0-9a-f]{6}/,'route ids never appear in the reason');
+ assert.equal((await requestApi('/api/dev')).status,423,'operations are refused while locked');
+ const lockMail=await waitFor('administrators are emailed about the lock',async()=>mailTo('admin@example.test',m=>m.subject==='Transport Desk is locked'&&String(m.text).includes('QAS/200 → PRD/300'))[0],20000);
+ assert(String(lockMail.text).includes('What to do'),'the lock email says what to do');
+ await ok('/api/admin/users',approverInput(approverAccount.permissions));
+ await waitFor('operations return when the setup is restored',async()=>(await setupState()).operational,15000);
+ assert.equal(mailTo('admin@example.test',m=>m.subject==='Transport Desk is locked').length,1,'one email per lock');
+
+ console.log('16 Overlap warning names the older transport waiting in the same queue and the newer one already imported');
+ assert.equal((await (await call('generate',{count:60})).json()).generated,60);
+ let ownState;for(let i=0;i<30;i++){ownState=(await requestApi('/api/dev')).body;if(ownState.eligibleByRoute?.[route.id]?.length>=3)break;await sleep(500)}
+ const qasQueue=(await ok('/api/dev')).queues[route.to];
+ const candidates=[...ownState.eligibleByRoute[route.id]].filter(id=>id<commissioningTransport.id).sort((a,b)=>qasQueue.indexOf(a)-qasQueue.indexOf(b));
+ assert(candidates.length>=3,'three released transports of the requester are waiting for QAS');
+ const [older,newer,stale]=candidates;
+ const stateFile=path.join(tmp,'state.json'),labState=JSON.parse(fs.readFileSync(stateFile,'utf8'));
+ labState.catalog.E071.push([older,'R3TR','PROG','ZTD_SHARED_PRICING'],[newer,'R3TR','PROG','ZTD_SHARED_PRICING'],[stale,'R3TR','PROG','ZTD_SHARED_REPORT'],[commissioningTransport.id,'R3TR','PROG','ZTD_SHARED_REPORT']);
+ fs.writeFileSync(stateFile+'.tmp',JSON.stringify(labState));fs.renameSync(stateFile+'.tmp',stateFile);
+ const runAt=new Date(Date.now()+18000).toISOString();
+ const ask=async id=>{const r=await requestApi('/api/requests',{routeId:route.id,transportId:id,reason:'Batch and overlap check',runAt});assert.equal(r.status,201,JSON.stringify(r.body));return r.body};
+ const newerRequest=await ask(newer),olderRequest=await ask(older),staleRequest=await ask(stale);
+ assert.deepEqual(newerRequest.overlap.warnings.map(w=>[w.kind,w.transportId]),[['older-waiting',older]],JSON.stringify(newerRequest.overlap));
+ assert(newerRequest.overlap.warnings[0].text.includes(older)&&newerRequest.overlap.warnings[0].text.includes('ZTD_SHARED_PRICING'));
+ assert.deepEqual(olderRequest.overlap.warnings,[],'no warning for the transport first in the queue');
+ assert.deepEqual(staleRequest.overlap.warnings.map(w=>[w.kind,w.transportId]),[['newer-imported',commissioningTransport.id]],JSON.stringify(staleRequest.overlap));
+ assert(Number.isInteger(newerRequest.objectCount)&&newerRequest.objectCount>0,'objects counted');
+ const adminView=(await ok('/api/dev')).requests.find(r=>r.id===newerRequest.id);
+ assert(adminView.overlap.warnings[0].text.includes(older),'overlap warning is in the request data');
+ assert(adminView.statusText.startsWith('Waiting for approval by ')&&adminView.statusText.includes('Test approver'),adminView.statusText);
+ const approvalMail=id=>mailTo('approver@example.test',m=>m.subject?.includes(id)&&/\[Ref TD-REPLY-[a-f0-9]{32}\]$/.test(m.subject))[0];
+ const newerMail=await waitFor('approval email with the overlap warning',async()=>approvalMail(newer),20000);
+ for(const text of ['Warning: Older transport '+older,'Where: '+route.from+' → '+route.to,'Asked by: Test requester','Why: Batch and overlap check','To approve: reply to this email with the word APPROVE','reply with DENY and the reason'])assert(String(newerMail.text).includes(text),'approval email says: '+text);
+ assert(String(newerMail.html).includes('Warning:'),'phone email shows the warning');
+
+ console.log('17 A plain email reply approves or denies, from Apple Mail, Gmail or Outlook style replies');
+ const olderMail=await waitFor('approval email for the older transport',async()=>approvalMail(older),20000),staleMail=await waitFor('approval email for the third transport',async()=>approvalMail(stale),20000);
+ assert.equal(await rawIncoming('Re: '+olderMail.subject,'Test approver <approver@example.test>','APPROVE\r\n\r\nSent from my iPhone\r\n\r\n> On 10 Dec 2026, at 10:00, Transport Desk <td@example.test> wrote:\r\n> To deny: reply with DENY'),202);
+ assert.equal(await rawIncoming('RE: '+newerMail.subject,'approver@example.test','<div dir="ltr">Approve - checked the overlap</div><div><br></div><hr><div><b>From:</b> Transport Desk<br><b>Sent:</b> Tuesday<br>To deny: reply with DENY</div>','text/html; charset=utf-8'),202);
+ assert.equal(await rawIncoming('Re: '+staleMail.subject,'approver@example.test','Deny: would overwrite the newer pricing report\r\n\r\nOn Tue, 10 Dec 2026 at 10:00, Transport Desk <\r\ntd@example.test> wrote:\r\n> APPROVE'),202);
+ assert.equal(await rawIncoming('Re: '+olderMail.subject,'someone@example.test','DENY not mine'),202);
+ const decided=await waitFor('decisions recorded',async()=>{const rs=(await ok('/api/dev')).requests;const get=id=>rs.find(r=>r.id===id);return get(olderRequest.id).approvals.length===1&&get(newerRequest.id).approvals.length===1&&get(staleRequest.id).rejection?rs:null},15000);
+ const staleDecided=decided.find(r=>r.id===staleRequest.id);
+ assert.equal(staleDecided.rejection.reason,'would overwrite the newer pricing report');
+ assert.equal(staleDecided.statusText,'Denied by Test approver: would overwrite the newer pricing report');
+ assert(decided.find(r=>r.id===olderRequest.id).approvals[0].via==='email');
+ assert.equal(await rawIncoming('Re: '+olderMail.subject,'approver@example.test','DENY replay'),202);
+ assert(!(await ok('/api/dev')).requests.find(r=>r.id===olderRequest.id).rejection,'a replayed reply changes nothing');
+
+ console.log('18 Two approved transports for the same target go in one import call, in queue order, with evidence for each');
+ const planned=(await ok('/api/dev')).importPlan;
+ assert([...planned.later,...planned.nextRun.flatMap(g=>g.transports)].some(t=>t.transportId===older),'the import plan lists what will be imported');
+ const both=await waitFor('both transports imported',async()=>{const s=await ok('/api/dev');const a=s.attempts.filter(x=>[olderRequest.id,newerRequest.id].includes(x.requestId));return a.length===2?s:null},60000,1000);
+ const ops=[older,newer].map(id=>both.operations.find(o=>o.transportId===id&&[olderRequest.id,newerRequest.id].includes(o.requestId)));
+ assert.equal(ops[0].batchId,ops[1].batchId,'one import call');
+ assert.deepEqual(ops.map(o=>[o.batchOrder,o.batchSize]),[[0,2],[1,2]],'queue order: older first');
+ for(const id of [olderRequest.id,newerRequest.id]){const a=both.attempts.find(x=>x.requestId===id);assert.equal(a.code,0);assert(a.steps.length>0,'TPALOG evidence per transport');assert.equal(both.requests.find(r=>r.id===id).statusText,'Imported into '+route.to+' (return code 0: success)')}
+ assert(both.summary.tiles.find(t=>t.key==='imported').value>=2,'dashboard counts imports in plain words');
+
+ console.log('19 Approvers and requesters get confirmation emails after each decision and after the import');
+ await waitFor('approver confirmation of approval',async()=>mailTo('approver@example.test',m=>m.subject==='Transport Desk: you approved '+older)[0],20000);
+ await waitFor('approver confirmation of denial',async()=>mailTo('approver@example.test',m=>m.subject==='Transport Desk: you denied '+stale&&String(m.text).includes('would overwrite'))[0],20000);
+ await waitFor('approver gets the import result',async()=>mailTo('approver@example.test',m=>m.subject==='Transport Desk: '+older+' — result'&&String(m.text).includes('return code 0: success'))[0],20000);
+ for(const [id,event] of [[older,'approved'],[older,'result'],[stale,'denied']])await waitFor('requester email '+id+' '+event,async()=>mailTo('requester@example.test',m=>m.subject==='Transport Desk: '+id+' — '+event)[0],20000);
+
+ console.log('20 A wrong SAP password gives a plain message naming the user and system, never the password');
+ const sapSettings=await ok('/api/admin/sap-setup');
+ await ok('/api/admin/sap-setup',{...sapSettings,password:'Wrong-Lab-Password-1'});
+ const wrong=await api('/api/admin/test-sap',{});
+ assert.equal(wrong.status,502);
+ assert(wrong.body.error.startsWith('Logon failed for user TDLAB on DEV/100: wrong password or user locked.'),wrong.body.error);
+ assert(wrong.body.error.includes('The TD Simulator password differs from the one saved in TD'),wrong.body.error);
+ assert(!wrong.body.error.includes('Wrong-Lab-Password-1'),'the password is never shown');
+ await ok('/api/admin/sap-setup',{...sapSettings,password:'test-only-pass'});
+ assert((await ok('/api/admin/test-sap',{})).pingVerified);
+ await staysOperational('a password correction is not a setup change',1000);
+
+ console.log('21 A certificate near expiry is renewed at start with the same CA, and startup retries through an SAP outage');
+ assert(!service(client,'stop').running);assert(!service(worker,'stop').running);
+ const certs=require(path.join(worker,'application','shared','certificates.cjs'));
+ const tlsFiles=[serverRuntime,clientRuntime].map(r=>({key:r.key,cert:r.cert,root:r.caCert,rootBytes:fs.readFileSync(r.caCert)}));
+ for(const f of tlsFiles)await certs.issueLeaf({rootKey:path.join(path.dirname(f.root),'root.key'),rootCert:f.root,key:f.key,cert:f.cert,...certs.coverage(f.cert),validDays:10});
+ sim.kill('SIGTERM');await once(sim,'exit');
+ const outageEnv={...env,TD_STARTUP_RETRY_MS:'2000',TD_STARTUP_ALERT_MS:'3000',TD_STARTUP_MAIL_WAIT_MS:'30000'};
+ const startWith=(p,e)=>JSON.parse(execFileSync(nativeNode(p),['-e','Promise.resolve(require("./service.cjs").start()).then(x=>console.log(JSON.stringify(x))).catch(e=>{console.error(e);process.exit(1)})'],{cwd:p,env:e,encoding:'utf8',timeout:90000}));
+ assert(startWith(worker,outageEnv).running);assert(service(client,'start').running);
+ const servedCertificate=port=>new Promise((resolve,reject)=>{const socket=tls.connect({host:'127.0.0.1',port,servername:'localhost',rejectUnauthorized:false},()=>{const c=socket.getPeerX509Certificate();socket.end();resolve(c)});socket.on('error',reject)});
+ for(const [index,port] of [[0,Number(new URL(server).port)],[1,Number(new URL(origin).port)]]){
+   const served=await servedCertificate(port),f=tlsFiles[index];
+   assert(Date.parse(served.validTo)>Date.now()+300*86400000,'renewed certificate is served without a manual step');
+   assert(served.verify(new (require('node:crypto').X509Certificate)(f.rootBytes).publicKey),'signed by the same local CA');
+   assert.deepEqual(fs.readFileSync(f.root),f.rootBytes,'the local CA did not change');
+ }
+ await signIn(page,'admin',newPassword);
+ const outage=await waitFor('startup reports the SAP outage plainly',async()=>{const s=await setupState();return s.startup?.lastFailure?s:null},30000);
+ assert.equal(outage.operational,false);
+ assert(outage.startup.lastFailure.startsWith('Cannot reach SAP system DEV at 127.0.0.1:3300 (nothing is answering)'),outage.startup.lastFailure);
+ assert(outage.lockReason.includes('tries again automatically'),outage.lockReason);
+ const down=await api('/api/admin/test-sap',{});
+ assert.equal(down.status,502);assert(down.body.error.startsWith('Cannot reach SAP system DEV at 127.0.0.1:3300 (nothing is answering)'),down.body.error);
+ await waitFor('administrators are told TD is still locked after a restart',async()=>mailTo('admin@example.test',m=>m.subject==='Transport Desk is still locked after a restart'&&String(m.text).includes('Cannot reach SAP system DEV'))[0],30000);
+ sim=spawn(python,[installed?path.join(installed,'simulator','application','start_lab.py'):'TD-Simulator/start_lab.py','--state-file',path.join(tmp,'state.json')],{env:{...env,TD_LAB_TRANS_DIR:path.join(tmp,'trans'),TD_LAB_RFC_PASSWORD:'test-only-pass',TD_LAB_CONTROL_TOKEN:'test-only-control-token'},stdio:'ignore'});
+ await waitFor('operations unlock when SAP is back',async()=>(await setupState()).operational,60000);
+ assert((await setupState()).startup.attempts>=2,'startup retried');
  console.log('PASS live five-component onboarding, startup gate, RFC discovery and restart');
 }catch(e){if(browser){for(const context of browser.contexts())for(const page of context.pages()){console.error('UI feedback:',await page.locator('#message, .inline-action-feedback').allTextContents().catch(()=>[]));await page.screenshot({path:path.join('test-results','failure.png'),fullPage:true}).catch(()=>{});}}
  for(const log of [path.join(home,'.transportdesk-client','desktop-launch.log'),path.join(home,process.platform==='darwin'?'Library/Application Support/TransportDesk-CS':'.transportdesk-cs','desktop-launch.log')]){
