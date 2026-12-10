@@ -80,123 +80,74 @@ try{
  let session;for(let i=0;i<40;i++){session=await api('/api/session');if(session.body.user)break;await sleep(250)}assert(session.body.user,'authenticated session');
  console.log('05 Startup gate rejects operations until commissioning');
  const setup=await api('/api/setup');assert.equal(setup.body.operational,false);assert.notEqual((await api('/api/dev')).status,200);
- console.log('06 Real RFC credentials, ping and landscape discovery');
- const cfg={sid:'DEV',host:'127.0.0.1',sysnr:'00',client:'100',port:'3300',user:'TDLAB',password:'test-only-pass'};
+ console.log('06 Connect to SAP: real RFC logon, discovery and every other system answering');
+ const cfg={sid:'DEV',host:'127.0.0.1',sysnr:'00',client:'100',user:'TDLAB',password:'test-only-pass'};
  await page.setViewportSize({width:1175,height:806});
  await page.evaluate(()=>document.documentElement.dataset.text='extra');
- const connection = page.locator('#sap-setup-form');
+ const connection = page.locator('#sap-form');
  await connection.waitFor({state:'visible'});
  assert(await page.locator('.brand-mark img').evaluate(img=>img.complete&&img.naturalWidth>0));
+ assert.equal(await page.locator('#lab-offer').isVisible(),false,'no lab offer without a TD Simulator hand-off on this computer');
  fs.mkdirSync('test-results',{recursive:true});
  await page.screenshot({path:path.join('test-results','wizard-large-text.png')});
- const sid = connection.locator('[name=sid]');
- assert.equal(await sid.inputValue(),'','initial RFC values remain blank');
- for(const [key,value] of Object.entries(cfg)) await connection.locator('[name='+key+']').fill(value);
- await connection.getByRole('button',{name:'Save protected SAP connection'}).click();
- await page.locator('#sap-connection-status').getByText('Connection saved.',{exact:false}).waitFor();
- await connection.getByRole('button',{name:'Test genuine SAP RFC connection'}).click();
- await page.locator('#sap-connection-status').getByText('Connection verified · DEV / 100').waitFor();
- if(process.env.GITHUB_REF_NAME==='td-e2e-validation-055'){
-   await page.evaluate(()=>{document.documentElement.dataset.text='normal';document.documentElement.dataset.theme='light';});
-   await connection.screenshot({path:path.join('test-results','guide-rfc.png')});
- }
- const discovery=await api('/api/setup/discover',{});assert.equal(discovery.status,200,JSON.stringify(discovery.body));assert(discovery.body.candidates.length>0,'RFC route candidates');
- 
- console.log('07 Complete wizard, configure independent approver and verify actual email');
+ assert.equal(await connection.locator('[name=sid]').inputValue(),'','initial RFC values remain blank');
+ await docs.shot(page,'connect-company','#setup-view');
+ for(const [key,value] of Object.entries({...cfg,password:'Wrong-Lab-Password-1'})) await connection.locator('[name='+key+']').fill(value);
+ await page.locator('#sap-save').click();
+ await page.locator('#sap-status.error').getByText('Logon failed for user TDLAB on DEV/100: wrong password or user locked.',{exact:false}).waitFor();
+ assert.equal(await connection.locator('[name=password]').inputValue(),'Wrong-Lab-Password-1','a failed test keeps the password field');
+ assert.equal((await api('/api/setup/wizard',{to:1})).status,409,'People cannot be opened before SAP is verified');
+ await connection.locator('[name=password]').fill(cfg.password);
+ await page.locator('#sap-save').click();
+ await page.locator('#sap-status').getByText('Connected to DEV/100.',{exact:false}).waitFor();
+ assert.equal(await connection.locator('[name=password]').inputValue(),'','the password field is emptied only after a successful save');
  const ok=async(route,data)=>{const r=await api(route,data);assert(r.status>=200&&r.status<300,route+' '+JSON.stringify(r));return r.body};
- const step=n=>ok('/api/setup/wizard',{step:n,confirm:true});
- await page.locator('#wizard-next').click();
- await page.locator('#setup-discover').click();
- await page.locator('#discovery-route').waitFor({state:'visible'});
- await docs.shot(page,'discovery-inventory','#discovery-results');
- await page.evaluate(()=>document.documentElement.dataset.text='extra');
- const routeConfirm=page.locator('#save-discovery-mappings');
+ const review=(await ok('/api/setup')).sapReview;
+ assert.deepEqual(review.systems.map(s=>[s.key,s.reachable]),[['QAS/200',true],['PRD',false]],'QAS is found by itself; PRD needs its client: '+JSON.stringify(review.systems));
+ assert.deepEqual(review.routes.map(r=>[r.from,r.to,r.use,r.production]),[['DEV','QAS',true,false],['QAS','PRD',true,true]],'all routes chosen; production protection only into the last system');
+ await docs.shot(page,'connect-review','#route-review');
+ const routeConfirm=page.locator('#routes-confirm');
  await routeConfirm.click();
- const routeFeedback=page.locator('#save-discovery-mappings + .inline-action-feedback');
- await routeFeedback.getByText('Enter three-digit SAP clients',{exact:false}).waitFor();
+ await page.locator('#routes-status.error').getByText('Enter the client of PRD',{exact:false}).waitFor();
  assert.equal(await page.locator('#message').isVisible(),false);
- const sidClients={DEV:'100',QAS:'200',PRD:'300'},sys={DEV:'00',QAS:'01',PRD:'02'};
- for(const [index,c] of discovery.body.candidates.entries()){
-   await page.locator('#discovery-route').selectOption(String(index));
-   const group=page.locator('#discovery-mappings > fieldset').nth(index);
-   for(const [side,system] of [['source',c.from],['target',c.to]]){
-     const client=group.locator('[name='+side+'Client]');
-     if(await client.isEditable())await client.fill(sidClients[system]);
-     for(const [name,value] of Object.entries({host:'127.0.0.1',sysnr:sys[system],port:String(3300+Number(sys[system]))}))await group.locator('[name='+side+name+']').fill(value);
-   }
-   await group.locator('[name=isProduction]').setChecked(c.to==='PRD');
- }
+ await page.locator('#review-systems input[name="PRD:client"]').fill('300');
  await routeConfirm.click();
- await routeFeedback.getByText('Route clients confirmed.',{exact:false}).waitFor();
- if(process.env.GITHUB_REF_NAME==='td-e2e-validation-055'){
-   await page.setViewportSize({width:1175,height:1500});
-   await page.evaluate(()=>{document.documentElement.dataset.text='normal';document.documentElement.dataset.theme='light';});
-   await routeFeedback.scrollIntoViewIfNeeded();
-   await page.evaluate(()=>{ document.querySelector('#setup-view .wizard-footer').style.position='static'; });
-   assert(await routeFeedback.evaluate(node=>node.contains(document.elementFromPoint(node.getBoundingClientRect().left+12,node.getBoundingClientRect().top+12))),'route confirmation is in view');
-   const buttonBox=await routeConfirm.boundingBox(), feedbackBox=await routeFeedback.boundingBox();
-   await page.screenshot({path:path.join('test-results','guide-discovery.png')});
-   fs.writeFileSync(path.join('test-results','guide-discovery-box.json'),JSON.stringify({left:Math.max(0,Math.floor(buttonBox.x-8)),top:Math.max(0,Math.floor(buttonBox.y-112)),right:Math.ceil(Math.max(buttonBox.x+buttonBox.width,feedbackBox.x+feedbackBox.width)+9),bottom:Math.ceil(feedbackBox.y+feedbackBox.height+12)}));
-   await page.evaluate(()=>{ document.querySelector('#setup-view .wizard-footer').style.removeProperty('position'); });
-   await page.setViewportSize({width:1175,height:806});
- }
- assert.equal(await page.locator('#message').isVisible(),false);
+ await page.locator('#wizard-title').getByText('People',{exact:true}).waitFor({timeout:60000});
+ const setupAfterRoutes=await ok('/api/setup');
+ assert.equal(setupAfterRoutes.settings.routes.length,2,'both routes enabled');
+ assert(Object.values(setupAfterRoutes.settings.approvalRequired).every(Boolean),'approval required on every route');
+ const sapSaved=await ok('/api/admin/sap-setup');
+ assert.deepEqual(Object.keys(sapSaved.destinations).sort(),['PRD/300','QAS/200'],'addresses of QAS and PRD found and saved');
+ assert.equal(sapSaved.password,undefined,'the SAP password never comes back to the browser');
+ assert.deepEqual(sapSaved.routeMappings.map(m=>m.isProduction),[false,true],'production protection saved as confirmed');
+
+ console.log('07 People: requester with the SAP user of most released transports and an independent email approver; email verified');
  const catalogResponse=await ok('/api/admin');
  const layout={routes:catalogResponse.routes};
- await page.locator('#wizard-next').click();
- await page.locator('#setup-route-options input[name=routes]').first().waitFor();
- for(const box of await page.locator('#setup-route-options input[name=routes]').all()) await box.check();
- await docs.shot(page,'routes','#setup-settings-form');
- await page.getByRole('button',{name:'Save setup choices'}).click();
- await page.locator('#setup-settings-form .inline-action-feedback').getByText('Setup choices saved.',{exact:false}).waitFor();
- await page.locator('#wizard-next').click();
- if(docs.enabled){
-   const sso=page.locator('#sso-setup-form select[name=type]');
-   await docs.shot(page,'sso-local','#sso-setup-form');
-   for(const option of ['entra','oidc']){
-     await sso.selectOption(option);
-     await docs.shot(page,'sso-'+option,'#sso-setup-form');
-   }
-   await sso.selectOption('none');
- }
- await page.locator('#sso-setup-form button').click();
- await page.locator('#sso-setup-form .inline-action-feedback').getByText('Company sign-in settings saved.',{exact:false}).waitFor();
- await page.locator('#wizard-next').click();
- if(docs.enabled){
-   await docs.shot(page,'users-wizard','[data-wizard-step="4"]');
-   await page.locator('#setup-users').click();
-   await docs.shot(page,'policy','#approval-policy-form');
-   await docs.shot(page,'override-settings','#override-token-form');
-   const kind=page.locator('#access-form select[name=authType]');
-   for(const option of ['local','sso','email']){
-     if(option==='sso')await kind.locator('option[value=sso]').evaluate(node=>{node.disabled=false;});
-     await kind.selectOption(option);
-     await docs.shot(page,'account-'+option,'#access-form');
-   }
-   await page.evaluate(()=>refreshSetup(true));
- }
  const catalog=await ok('/api/admin/transports');
- console.log('Catalog shape',Object.keys(catalog));
- const transports=Array.isArray(catalog)?catalog:catalog.transports||catalog.catalog||catalog.samples||catalog.requests;
+ const transports=catalog.catalog;
  assert(Array.isArray(transports)&&transports.length,'RFC catalog');
  const released=transports.filter(t=>['Released','Released (protected)'].includes(t.status));assert(released.length>3,'released test transports');
  const groups=Object.groupBy(released,t=>t.owner);const ownerId=Object.keys(groups).sort((a,b)=>groups[b].length-groups[a].length)[0];
- await ok('/api/admin/users',{id:'requester',name:'Test requester',email:'requester@example.test',authType:'local',enabled:true,admin:false,sapUserId:ownerId,password:'Cedar!Mountain-92-Lab',confirmPassword:'Cedar!Mountain-92-Lab',permissions:Object.fromEntries(layout.routes.map(r=>[r.id,['request']]))});
- await ok('/api/admin/users',{id:'approver',name:'Test approver',email:'approver@example.test',authType:'email',enabled:true,admin:false,permissions:Object.fromEntries(layout.routes.map(r=>[r.id,r.approvers]))});
- if(docs.enabled)await ok('/api/admin/users',{id:'appapprover',name:'Lab app approver',email:'appapprover@example.test',authType:'local',password:'Illustration-Approver-98!',confirmPassword:'Illustration-Approver-98!',enabled:true,admin:false,permissions:Object.fromEntries(layout.routes.map(r=>[r.id,r.approvers]))});
- await ok('/api/admin/approval-policy',{requirePrdMfa:false});await step(4);
+ const requesterId=ownerId.toLowerCase();
+ const people=page.locator('#people-form');
+ assert.equal(await people.locator('[name=sapUser]').inputValue(),ownerId,'the SAP user with most released transports is offered first');
  if(docs.enabled){
-   await page.evaluate(()=>refreshSetup(true));
-   await docs.shot(page,'mail-wizard','[data-wizard-step="5"]');
-   await page.locator('#setup-mail').click();
-   const provider=page.locator('#mail-setup-form select[name=provider]');
-   for(const option of ['gmail','icloud','microsoft','custom','gateway','graph','workspace','disabled']){
-     await provider.selectOption(option);
-     await docs.shot(page,'mail-'+option,'#mail-setup-form');
-   }
-   await docs.shot(page,'mail-settings','#email-settings-form');
-   await page.evaluate(()=>refreshSetup(true));
+   await docs.shot(page,'people-company','#setup-view');
+   await page.locator('#sso-toggle').click();
+   const sso=page.locator('#sso-setup-form select[name=type]');
+   for(const option of ['entra','oidc']){await sso.selectOption(option);await docs.shot(page,'sso-'+option,'#sso-setup-form');}
+   await sso.selectOption('none');await page.locator('#sso-toggle').click();
  }
+ for(const [name,value] of Object.entries({requesterName:'Test requester',requesterEmail:'requester@example.test',requesterPassword:'Cedar!Mountain-92-Lab',approverName:'Test approver',approverEmail:'approver@example.test'}))await people.locator('[name='+name+']').fill(value);
+ await page.locator('#people-save').click();
+ await page.locator('#wizard-title').getByText('Email',{exact:true}).waitFor({timeout:30000});
+ const accounts=(await ok('/api/admin')).users;
+ const requesterAccount=accounts.find(u=>u.id===requesterId),approverAccount0=accounts.find(u=>u.id==='approver');
+ assert.equal(requesterAccount.sapUserId,ownerId);assert.equal(approverAccount0.authType,'email');
+ assert(layout.routes.every(r=>requesterAccount.permissions[r.id].includes('request')&&r.approvers.every(role=>approverAccount0.permissions[r.id].includes(role))),'both get every enabled route');
+ if(docs.enabled)await ok('/api/admin/users',{id:'appapprover',name:'Lab app approver',email:'appapprover@example.test',authType:'local',password:'Illustration-Approver-98!',confirmPassword:'Illustration-Approver-98!',enabled:true,admin:false,permissions:Object.fromEntries(layout.routes.map(r=>[r.id,r.approvers]))});
+ await ok('/api/admin/approval-policy',{requirePrdMfa:false});
  const token='test-only-gateway-token-'.padEnd(48,'X');
  const mailAddress='td@example.test';
  const messages=[];
@@ -206,24 +157,61 @@ try{
  const req=https.request(server+'/api/mail/incoming',{method:'POST',ca:fs.readFileSync(ca),headers:{Authorization:'Bearer '+auth,'Content-Type':'message/rfc822'}},r=>{r.resume();r.on('end',()=>resolve(r.statusCode))});req.on('error',reject);req.end('From: '+from+'\r\nTo: '+mailAddress+'\r\nSubject: '+subject+'\r\n\r\nReason: '+reason+'\r\n'.replaceAll('\\\\r\\\\n','\r\n'))});
  smtp=tls.createServer({key:fs.readFileSync(path.join(tmp,'smtp-key.pem')),cert:fs.readFileSync(path.join(tmp,'smtp-cert.pem'))},socket=>{socket.setEncoding('utf8');socket.write('220 test SMTP\r\n');let buf='',data=false,lines=[];socket.on('data',chunk=>{buf+=chunk;let i;while((i=buf.indexOf('\r\n'))>=0){const line=buf.slice(0,i);buf=buf.slice(i+2);if(data){if(line==='.') {data=false;socket.write('250 accepted\r\n');const raw=lines.join('\r\n');lines=[];simpleParser(raw).then(m=>{messages.push(m);if(m.subject?.startsWith('TD-REPLY VERIFY'))(()=>{const task=new Promise(r=>setTimeout(r,300)).then(()=>incoming(m.subject,mailAddress));pending.add(task);task.catch(console.error).finally(()=>pending.delete(task));})()}).catch(console.error)}else lines.push(line);continue}if(/^DATA/i.test(line)){data=true;socket.write('354 send content\r\n')}else if(/^QUIT/i.test(line)){socket.end('221 bye\r\n')}else socket.write('250 OK\r\n')}});socket.on('error',()=>{})});
  await new Promise(r=>smtp.listen(18465,'127.0.0.1',r));smtp.unref();
- await ok('/api/admin/mail-setup',{provider:'gateway',smtpHost:'127.0.0.1',smtpPort:18465,smtpSecure:true,smtpFrom:mailAddress,imapAddress:mailAddress,gatewayToken:token});
- await ok('/api/setup/mail-test',{});for(let i=0;i<30;i++){if((await ok('/api/setup')).mailVerification.verified)break;await sleep(500)}assert((await ok('/api/setup')).mailVerification.verified,'round-trip mail verification');await step(5);
+ const mailForm=page.locator('#mail-form');
  if(docs.enabled){
-   await page.evaluate(()=>refreshSetup(true));
-   await docs.shot(page,'commission','#setup-proof-form');
+   for(const address of ['transport.desk@gmail.com','transport.desk@icloud.com','transport.desk@outlook.com']){await mailForm.locator('[name=address]').fill(address);await docs.shot(page,'mail-'+address.split('@')[1].split('.')[0],'#mail-form');}
  }
- console.log('08 Commission actual RFC imports and enable operations');
- const ordered=[...layout.routes].sort((a,b)=>['DEV','QAS','PRD'].indexOf(a.from.slice(0,3))-['DEV','QAS','PRD'].indexOf(b.from.slice(0,3)));
- let commissioningTransport;
- for(const route of ordered){console.log('Proving route',route.from,route.to);const candidates=commissioningTransport?[commissioningTransport]:released;let proven=false;for(const t of candidates){const r=await api('/api/setup/prove',{routeId:route.id,transportId:t.id,confirm:true});if(r.status===200){proven=true;commissioningTransport=t;break}console.log('Commissioning candidate rejected',t.id,r.body.error)}assert(proven,'commissioning import '+route.from+' → '+route.to)}
- await ok('/api/setup/validate',{});
+ await mailForm.locator('[name=address]').fill(mailAddress);
+ assert.equal(await mailForm.locator('[name=service]').inputValue(),'custom','a company address asks for the mail server');
+ await mailForm.locator('[name=smtpHost]').fill('127.0.0.1');await mailForm.locator('[name=smtpPort]').fill('18465');await mailForm.locator('[name=smtpSecure]').check();
+ await mailForm.locator('[name=receive]').selectOption('gateway');await mailForm.locator('[name=gatewayToken]').fill(token);
+ await docs.shot(page,'mail-custom','#mail-form');
+ await page.locator('#mail-save').click();
+ await page.locator('#wizard-title').getByText('Finish',{exact:true}).waitFor({timeout:200000});
+ assert((await ok('/api/setup')).mailVerification.verified,'round-trip mail verification');
+
+ console.log('08 Finish: all ten checks, one explicit authorization, test imports in delivery order, enable operations');
+ await page.locator('#checks-status').getByText('Run the test imports below',{exact:false}).waitFor({timeout:120000});
+ assert.equal(await page.locator('#checks-failed li').count()+await page.locator('#checks-passed li').count(),10,'all ten checks shown');
+ const proposal=(await ok('/api/setup/details')).finish;
+ const ordered=proposal.routes.map(r=>r.label);
+ assert.deepEqual(ordered,['DEV/100 → QAS/200','QAS/200 → PRD/300'],'routes in delivery order');
+ assert.equal((await api('/api/setup/prove',{transportId:proposal.transportId,routeIds:proposal.pending,confirm:false})).status,400,'no test import without explicit authorization');
+ assert.equal((await api('/api/setup/complete',{})).status,409,'operations cannot be enabled before the test imports');
+ await page.locator('#proof-run').click();
+ await page.locator('#proof-status.error').getByText('Tick the authorization above first.').waitFor();
+ // Choose the newest released transport in the queue (the person may pick another than the proposal), keeping older ones for later checks.
+ const options=await page.locator('#proof-transport option').evaluateAll(list=>list.map(o=>o.value));
+ const chosen=[...options].sort().at(-1);
+ await page.locator('#proof-transport').selectOption(chosen);
+ assert.equal(await page.locator('#proof-authorization').textContent(),'I authorize TD to import '+chosen+' into QAS/200 (route DEV/100 → QAS/200), then into PRD/300 (route QAS/200 → PRD/300).');
+ await docs.shot(page,'commission','#proof');
+ await page.locator('#proof-confirm').check();
+ await page.locator('#proof-run').click();
+ await page.locator('#proof-status').getByText('All test imports passed.').waitFor({timeout:180000});
+ const commissioningTransport={id:chosen};
+ const run=(await ok('/api/setup')).proofRun;
+ assert.deepEqual(run.routes.map(r=>[r.label,r.status]),[['DEV/100 → QAS/200','passed'],['QAS/200 → PRD/300','passed']],'each route imported in delivery order');
+ await page.locator('#checks-status').getByText('All 10 checks passed.').waitFor({timeout:60000});
+ await docs.shot(page,'validation','#checks-passed');
+ await docs.shot(page,'enable','#setup-start');
+ await page.locator('#setup-start').click();
+ await page.locator('#setup-lock-status').getByText('Operations enabled').waitFor({timeout:60000});
+ assert((await ok('/api/setup')).operational);
  if(docs.enabled){
-   await page.evaluate(()=>refreshSetup(true));
-   await page.locator('#setup-checks').evaluate(node=>{node.style.maxHeight='none';});
-   await docs.shot(page,'validation','#setup-checks');
-   await docs.shot(page,'enable','#setup-complete');
+   await page.locator('#show-admin').click();
+   await docs.shot(page,'policy','#approval-policy-form');
+   await docs.shot(page,'override-settings','#override-token-form');
+   await page.locator('#account').selectOption('');
+   const kind=page.locator('#access-form select[name=authType]');
+   for(const option of ['local','sso','email']){
+     if(option==='sso')await kind.locator('option[value=sso]').evaluate(node=>{node.disabled=false;});
+     await kind.selectOption(option);
+     await docs.shot(page,'account-'+option,'#access-form');
+   }
+   await page.locator('#show-email').click();
+   await docs.shot(page,'mail-settings','#email-settings-form');
  }
- assert((await ok('/api/setup/complete',{})).operational);
  console.log('09 Requester login, ownership, email approval, import, report exports');
  await page.reload();
  await page.locator('#show-reports').click();
@@ -242,7 +230,7 @@ try{
  assert(await page.locator('.operations-panes').isVisible());
  await page.screenshot({path:path.join('test-results','transport-operations.png')});
  const requester=await browser.newPage({ignoreHTTPSErrors:true});await requester.goto(origin);
- await requester.locator('#demo-sign-in [name=user]').fill('requester');await requester.locator('#demo-sign-in [name=password]').fill('Cedar!Mountain-92-Lab');await requester.locator('#demo-sign-in button').click();
+ await requester.locator('#demo-sign-in [name=user]').fill(requesterId);await requester.locator('#demo-sign-in [name=password]').fill('Cedar!Mountain-92-Lab');await requester.locator('#demo-sign-in button').click();
  const requestApi=async(route,data)=>requester.evaluate(async({route,data})=>{const r=await fetch(route,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});return {status:r.status,body:await r.json()}},{route,data});
  let state;for(let i=0;i<30;i++){state=await requestApi('/api/dev');if(state.status===200)break;await sleep(500)}
  assert.equal(state.status,200,JSON.stringify(state.body));
@@ -388,11 +376,11 @@ try{
  await staysOperational('after administrator password recovery',1500);
 
  console.log('13 A user changing their own password does not lock operations');
- await signIn(requester,'requester','Cedar!Mountain-92-Lab');
+ await signIn(requester,requesterId,'Cedar!Mountain-92-Lab');
  const changedPassword=await requestApi('/auth/password',{currentPassword:'Cedar!Mountain-92-Lab',password:'Maple!Harbor-57-Lab',confirmPassword:'Maple!Harbor-57-Lab'});
  assert.equal(changedPassword.status,200,JSON.stringify(changedPassword.body));
  await staysOperational('after a user password change');
- await signIn(requester,'requester','Maple!Harbor-57-Lab');
+ await signIn(requester,requesterId,'Maple!Harbor-57-Lab');
 
  console.log('14 A Microsoft-style token refresh saved in the vault does not lock operations');
  execFileSync(nativeNode(worker),['-e',"const v=require('./server/vault.cjs');const c=v.open();c.mail.secrets.refreshToken='rotated-'+Date.now();v.save(c);"],{cwd:path.join(worker,'application'),env:{...env,TRANSPORT_DESK_REQUEST_DIR:dataRoot,...(serverRuntime.vaultBackend?{TD_VAULT_BACKEND:serverRuntime.vaultBackend}:{})},timeout:30000});
