@@ -97,6 +97,7 @@ async function start() {
   const renewal = await renewCertificate();
   commission = createCommission({mail, auth, publicOrigin, serverOrigin, certificate: () => tls.cert, legacyCertificate: startCertificate, backend: rfc,
     beforeStartupAttempt: () => refreshBackend(true)});
+  const setupSteps = require('./setup-steps.cjs').createSetupSteps({commission, refreshBackend: force => refreshBackend(force), mail});
   let importTail = Promise.resolve();
   const interval = Number(process.env.TD_SCHEDULER_MS || 10_000);
   if (!Number.isInteger(interval) || interval < 1000) throw new Error('Use a scheduler interval of at least 1000 milliseconds.');
@@ -452,20 +453,19 @@ async function start() {
       }
       if (route.startsWith('/api/setup/')) {
         if (!user.admin) throw model.error(403, 'Administrator access required.');
-        if (method === 'POST' && route === '/api/setup/wizard') { if(data.step===1&&!data.back) await refreshBackend(); return json(response, 200, await commission.advance(data,user)); }
-        if (method === 'POST' && route === '/api/setup/settings') return json(response, 200, commission.save(data, user));
+        // Setup screens (0.5.6): every Save tests at once; the gates are kept in commission.cjs.
+        if (method === 'GET' && route === '/api/setup/details') return json(response, 200, await setupSteps.details(user));
+        if (method === 'POST' && route === '/api/setup/wizard') return json(response, 200, await commission.advance(data, user));
+        if (method === 'POST' && route === '/api/setup/reopen') return json(response, 200, commission.reopen(user, Number.isInteger(data.to) ? data.to : 0));
+        if (method === 'POST' && route === '/api/setup/connect') return json(response, 200, await setupSteps.connect(data, user));
+        if (method === 'POST' && route === '/api/setup/routes') return json(response, 200, await setupSteps.confirmRoutes(data, user));
+        if (method === 'POST' && route === '/api/setup/people') { const result = await setupSteps.people(data, user); return json(response, 200, result); }
+        if (method === 'POST' && route === '/api/setup/mail') return json(response, 200, await setupSteps.saveMail(data, user));
+        if (method === 'POST' && route === '/api/setup/mail-test') { await setupSteps.sendTest(user); return json(response, 200, await setupSteps.mailStatus(user)); }
+        if (method === 'POST' && route === '/api/setup/mail-check') return json(response, 200, await setupSteps.mailStatus(user));
         if (method === 'POST' && route === '/api/setup/validate') return json(response, 200, await commission.validate(user));
-        if (method === 'POST' && route === '/api/setup/prove') return json(response, 200, await commission.prove(data,user));
-        if (method === 'POST' && route === '/api/setup/complete') return json(response, 200, commission.complete(user));
-        if (method === 'POST' && route === '/api/setup/mail-test') return json(response, 200, await mail.verifyRoundTrip(user));
-        if (method === 'POST' && route === '/api/setup/discover') { const discovery=await callDev('DISCOVER');return json(response, 200, {...commission.status(), discovery, candidates:require('./route-discovery.cjs').candidates(discovery)}); }
-        if (method==='POST'&&route==='/api/setup/route-mappings'){
-          if(commission.status().wizardStep!==1)throw model.error(409,'Complete connection setup first.');
-          if(!Array.isArray(data.mappings)||data.mappings.length>1000)throw model.error(400,'Choose valid route mappings.');
-          const landscape=await require('./sap-connection.cjs').saveMappings(data.mappings,Array.isArray(data.destinations)?data.destinations:[]);
-          await refreshBackend();
-          return json(response,200,{landscape});
-        }
+        if (method === 'POST' && route === '/api/setup/prove') return json(response, 200, Array.isArray(data.routeIds) ? commission.provePlan(data, user) : await commission.prove(data, user));
+        if (method === 'POST' && route === '/api/setup/complete') return json(response, 200, await commission.complete(user));
         throw model.error(404, 'Setup endpoint not found.');
       }
       if (!route.startsWith('/api/admin')) commission.assertOperational();

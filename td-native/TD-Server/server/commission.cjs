@@ -13,7 +13,19 @@ const fingerprintVersion = 2;
 const envMs = (name, fallback) => { const value = Number(process.env[name]); return Number.isFinite(value) && value >= 100 ? value : fallback; };
 
 function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, legacyCertificate, backend, beforeStartupAttempt = async () => {}}) {
-  const load = () => fs.existsSync(file) ? read(file) : {schema: 1, settings: {}, checks: [], commissioned: null};
+  // Wizard screens (0.5.6): 0 Connect to SAP, 1 People, 2 Email, 3 Finish. A 0.5.5 wizardStep (0-6) is carried over:
+  // connection/discovery/routes -> Connect to SAP, company sign-in/users -> People, email -> Email, final validation -> Finish.
+  const legacySteps = [0, 0, 0, 1, 1, 2, 3];
+  const load = () => {
+    const state = fs.existsSync(file) ? read(file) : {schema: 1, settings: {}, checks: [], commissioned: null};
+    state.settings ||= {}; state.checks ||= [];
+    if (state.wizardVersion !== 2) {
+      if (Number.isInteger(state.wizardStep)) state.wizardStep = legacySteps[Math.max(0, Math.min(6, state.wizardStep))];
+      state.wizardVersion = 2;
+    }
+    if (!Number.isInteger(state.wizardStep)) state.wizardStep = 0;
+    return state;
+  };
   const certificateBytes = () => typeof certificate === 'function' ? certificate() : certificate;
 
   // Only real setup decisions. Passwords, password revisions, tokens, secrets and SSO
@@ -72,7 +84,9 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
 
   let startupPassed = false, startupRunning = false;
   const startup = {attempts: 0, firstAttemptAt: null, lastAttemptAt: null, nextAttemptAt: null, lastFailure: null, alertedAt: null, timer: null};
-  const steps = ["connection","discovery","routes","sso","people","mail","validation"];
+  const steps = ['sap', 'people', 'mail', 'finish'];
+  const stepLabels = ['Connect to SAP', 'People', 'Email', 'Finish'];
+  const FINISH = 3;
   function operational() {
     const state = load();
     return Boolean(startupPassed && require('./licensing.cjs').status().activated && state.commissioned && state.commissioned.fingerprint === fingerprint() && certificateCheck().ok);
@@ -158,26 +172,88 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     return now;
   }
 
-  function save(input, actor) {
+  // The SAP connection as set up (no password): a verified connection stays verified until one of these changes.
+  function sapIdentity() {
+    const sap = require('./sap-connection.cjs').configuration();
+    return hash(['sid', 'host', 'sysnr', 'client', 'port', 'user', 'snc', 'sncPartner', 'sncName', 'sncLib', 'routeMappings', 'destinations'].map(key => sap[key] ?? null));
+  }
+  // Routes and approval rules confirmed in the single route review of "Connect to SAP" (W1). Called only after
+  // every chosen SAP system answered and its route mappings were saved.
+  function confirmRoutes({routeIds, approvalRequired: chosen = {}}, actor) {
     if (!actor?.admin) throw error(403, 'Administrator access required.');
-    if (!Array.isArray(input.routes) || !input.routes.length ||
-        input.routes.some(id => !landscape.routes.some(route => route.id === id))) throw error(400, 'Choose at least one valid discovered route.');
     const state = load();
-    if (state.wizardStep !== 2) throw error(409, "Complete connection and discovery first.");
+    if (state.wizardStep !== 0) throw error(409, 'Open "Connect to SAP" first.');
+    if (!Array.isArray(routeIds) || !routeIds.length || routeIds.some(id => !landscape.routes.some(route => route.id === id))) throw error(400, 'Choose at least one route.');
     const approvalRequired = {};
     for (const route of landscape.routes) {
-      const required = input.approvalRequired?.[route.id] ?? true;
-      if (route.forceOnly && !required) throw error(400,'Forced return requires independent approval.');
+      const required = chosen[route.id] ?? true;
       if (typeof required !== 'boolean') throw error(400, 'Choose whether approval is required for each route.');
+      if (route.forceOnly && !required) throw error(400, 'A forced return always needs approval by an independent approver.');
       approvalRequired[route.id] = required;
     }
-    state.settings = {routes: [...new Set(input.routes)], approvalRequired, emailRequired: true};
-    state.commissioned = null; state.checks = []; state.changedBy = actor.id; state.changedAt = new Date().toISOString();
-    write(file, state); require('./model.cjs').refreshWorkflow(); watch(); return status();
+    state.settings = {routes: [...new Set(routeIds)], approvalRequired, emailRequired: true};
+    state.sapVerified = sapIdentity(); state.sapVerifiedAt = new Date().toISOString();
+    state.commissioned = null; state.checks = []; state.validatedFingerprint = null; state.changedBy = actor.id; state.changedAt = new Date().toISOString();
+    state.wizardStep = 1;
+    write(file, state); require('./model.cjs').refreshWorkflow(); startupPassed = false; watch(); return status();
+  }
+  // What a "Save" on Connect to SAP found (systems and routes to review). No password is kept here.
+  function saveReview(review) { const state = load(); state.sapReview = review; state.sapVerified = null; write(file, state); }
+  function sapReady(state = load()) {
+    const enabled = state.settings.routes || [];
+    return Boolean(state.sapVerified && state.sapVerified === sapIdentity() && enabled.length && enabled.every(id => landscape.routes.some(route => route.id === id)));
+  }
+  const enabledRoutes = (state = load()) => landscape.routes.filter(route => state.settings.routes?.includes(route.id));
+  // People gate: a named administrator, and for every enabled route a requester with an SAP user and an
+  // independent approver with a real email; production MFA policy compatible with the sign-in method.
+  function peopleChecks(state = load()) {
+    const enabled = access.accounts().filter(u => u.enabled);
+    const routes = enabledRoutes(state);
+    const missing = [];
+    for (const route of routes) {
+      const requesters = enabled.filter(u => u.authType !== 'email' && require('./ownership.cjs').valid(require('./ownership.cjs').normalize(u.sapUserId)) && access.permitted(u, route.id, 'request'));
+      if (!requesters.length) missing.push(plain.routeLabel(route) + ': requester');
+      for (const role of route.approvers) if (!enabled.some(u => u.email && !u.email.endsWith('@example.invalid') &&
+          access.permitted(u, route.id, role) && requesters.some(r => r.id !== u.id))) missing.push(plain.routeLabel(route) + ': ' + role);
+    }
+    const sso = require('./sso-config.cjs').settings();
+    const needsMfa = routes.some(route => require('./policy.cjs').isProductionRoute(route) && route.approvers.length > 0) && access.approvalPolicy().requirePrdMfa;
+    const mfaCoverage = routes.filter(route => require('./policy.cjs').isProductionRoute(route)).every(route => route.approvers.every(role => enabled.some(user => user.authType === 'sso' && user.verification === 'sso-verified' && access.permitted(user, route.id, role))));
+    return {
+      admin: {passed: !access.bootstrapRequired(), detail: 'No demonstration identities are created.'},
+      people: {passed: Boolean(routes.length && !missing.length), missing,
+        detail: missing.length ? 'Missing eligible accounts: ' + missing.join(', ') : routes.length ? 'Each enabled route has a requester and independent approver coverage.' : 'Confirm the transport routes first.'},
+      policy: {passed: !needsMfa || Boolean(sso.configured && sso.prdAcr && mfaCoverage),
+        detail: needsMfa ? 'PRD MFA requires a configured assurance value and a verified SSO approver for every required role. Email then notifies the approver to sign in.' : 'Email-only production decisions are permitted by the current policy.'}
+    };
+  }
+  const peopleReady = state => { const c = peopleChecks(state); return c.admin.passed && c.people.passed && c.policy.passed; };
+  // Each screen is done when its server-side gate passes; a screen can be opened when every earlier one is done.
+  function wizard(state = load()) {
+    const done = [sapReady(state), false, false, Boolean(state.commissioned && state.commissioned.fingerprint === fingerprint())];
+    done[1] = done[0] && peopleReady(state);
+    done[2] = mail.verification().verified;
+    let reachable = 0;
+    while (reachable < FINISH && done[reachable]) reachable++;
+    return {step: Math.min(state.wizardStep ?? 0, reachable), reachable,
+      screens: stepLabels.map((label, index) => ({key: steps[index], label, done: done[index], reachable: index <= reachable}))};
+  }
+  function navigate(to, actor) {
+    if (!actor?.admin) throw error(403, 'Administrator access required.');
+    if (startupRunning) throw error(409, 'Startup checks are running. Wait a moment.');
+    if (!Number.isInteger(to) || to < 0 || to > FINISH) throw error(400, 'Choose a setup screen.');
+    const state = load(), view = wizard(state);
+    if (to > view.reachable) throw error(409, 'Finish "' + stepLabels[view.reachable] + '" first.');
+    const reload = load();
+    state.wizardStep = to;
+    state.commissioned = null; state.checks = []; state.validatedFingerprint = null;
+    if (reload.proofs) state.proofs = reload.proofs;
+    state.reopenedBy = actor.id; state.changedAt = new Date().toISOString();
+    write(file, state); startupPassed = false; watch(); return status();
   }
   function status() {
-    const state = load(), current = fingerprint(), lock = lockReason();
-    return {...state, wizardStep: state.wizardStep ?? 0, steps, startupRunning, startupPassed, operational: !lock.locked, needsSetup: lock.locked,
+    const state = load(), current = fingerprint(), lock = lockReason(), view = wizard(state);
+    return {...state, wizardStep: view.step, steps, wizard: view, proofRun, startupRunning, startupPassed, operational: !lock.locked, needsSetup: lock.locked,
       lockReason: lock.reason, lockDetails: lock.details, lastLock,
       startup: {attempts: startup.attempts, firstAttemptAt: startup.firstAttemptAt, lastAttemptAt: startup.lastAttemptAt, nextAttemptAt: startup.nextAttemptAt, lastFailure: startup.lastFailure, alertedAt: startup.alertedAt},
       certificate: certificateCheck(),
@@ -195,7 +271,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
   }
   async function validate(actor, internal = false, {persist = true} = {}) {
     if (!actor?.admin) throw error(403, 'Administrator access required.');
-    if (!internal && load().wizardStep !== 6) throw error(409, "Finish the preceding wizard steps first.");
+    if (!internal && load().wizardStep !== FINISH) throw error(409, 'Finish the earlier setup screens first.');
     const checks = [];
     const check = (id, label, passed, detail) => checks.push({id, label, passed: Boolean(passed), detail});
     const state = load();
@@ -208,22 +284,10 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     check('storage', 'Private server storage', writable, 'The worker must write to a private data directory; no shared database is needed.');
     const tls = certificateCheck();
     check('tls', 'HTTPS certificate matches the server address', tls.ok, tls.ok ? 'Certificate validity and host matching are checked. Company/device trust must also be configured.' : tls.detail);
-    check('admin', 'Named administrator exists', !access.bootstrapRequired(), 'No demonstration identities are created.');
-    const enabled = access.accounts().filter(u => u.enabled);
-    const routes = landscape.routes.filter(r => state.settings.routes?.includes(r.id));
-    const missing = [];
-    for (const route of routes) {
-      const requesters = enabled.filter(u => u.authType !== 'email' && require('./ownership.cjs').valid(require('./ownership.cjs').normalize(u.sapUserId)) && access.permitted(u, route.id, 'request'));
-      if (!requesters.length) missing.push(plain.routeLabel(route) + ': requester');
-      for (const role of route.approvers) if (!enabled.some(u => u.email && !u.email.endsWith('@example.invalid') &&
-          access.permitted(u, route.id, role) && requesters.some(r => r.id !== u.id))) missing.push(plain.routeLabel(route) + ': ' + role);
-    }
-    check('people', 'Requesters and approvers assigned', routes.length && !missing.length, missing.length ? 'Missing eligible accounts: ' + missing.join(', ') : 'Each enabled route has a requester and independent approver coverage.');
-    const sso=require('./sso-config.cjs').settings();
-    const needsMfa=routes.some(route=>require('./policy.cjs').isProductionRoute(route)&&route.approvers.length>0)&&access.approvalPolicy().requirePrdMfa;
-    const mfaCoverage=routes.filter(route=>require('./policy.cjs').isProductionRoute(route)).every(route=>route.approvers.every(role=>enabled.some(user=>user.authType==='sso'&&user.verification==='sso-verified'&&access.permitted(user,route.id,role))));
-    check('policy', 'Approval channel and MFA are compatible', !needsMfa||(sso.configured&&sso.prdAcr&&mfaCoverage),
-      needsMfa?'PRD MFA requires a configured assurance value and a verified SSO approver for every required role. Email then notifies the approver to sign in.':'Email-only production decisions are permitted by the current policy.');
+    const routes = enabledRoutes(state), people = peopleChecks(state);
+    check('admin', 'Named administrator exists', people.admin.passed, people.admin.detail);
+    check('people', 'Requesters and approvers assigned', people.people.passed, people.people.detail);
+    check('policy', 'Approval channel and MFA are compatible', people.policy.passed, people.policy.detail);
     const verification = mail.verification();
     check('mail', 'Sending and receiving verified', verification.verified, verification.detail);
     const sapFailure = await sapProblem(routes);
@@ -243,78 +307,131 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     check('adapter', 'Selected backend interfaces verified', adapterReady, adapterDetail);
     if (fingerprint() !== initialFingerprint) throw error(409, 'Configuration changed during validation. Run validation again.');
     if (!persist) return {checks, fingerprint: initialFingerprint};
-    state.checks = checks; state.validatedAt = new Date().toISOString(); state.validatedFingerprint = fingerprint(); state.commissioned = null;
-    write(file, state); watch(); return status();
+    // Write only the results onto the current state: a screen change made while SAP was being asked must survive.
+    const fresh = load();
+    if (fresh.wizardStep !== state.wizardStep) return status();
+    fresh.checks = checks; fresh.validatedAt = new Date().toISOString(); fresh.validatedFingerprint = fingerprint(); fresh.commissioned = null;
+    write(file, fresh); watch(); return status();
   }
-  let proving=false;
-  async function prove(input,actor){
-    if(!actor?.admin||load().wizardStep!==6)throw error(403,'Only an administrator at final setup may perform the test import.');
-    if(proving||startupRunning)throw error(409,'A setup test is already running.');
-    if(input.confirm!==true||!/^([A-Z][A-Z0-9]{2}K[A-Z0-9]{6})$/.test(input.transportId||''))throw error(400,'Explicitly authorize a dedicated released test transport and enter its ID.');
-    const route=landscape.routes.find(r=>r.id===input.routeId&&load().settings.routes?.includes(r.id));
-    if(!route)throw error(400,'Choose an enabled route.');
-    proving=true;
-    try{
-      const validated=await validate(actor,true);
-      if(validated.checks.some(c=>c.id!=='adapter'&&!c.passed))throw error(409,'Resolve every non-SAP validation check before running a test import: '+validated.checks.filter(c=>c.id!=='adapter'&&!c.passed).map(c=>c.label+' — '+c.detail).join(' '));
-      const before=fingerprint(),cap=await backend.call({operation:'CAPABILITIES',target:route.to});
-      if(!cap.ready)throw error(409,'Resolve target RFC interface checks first: '+cap.pending.join(', '));
-      const state=load();state.testAttempts ||= [];
-      if(state.testAttempts.some(p=>p.routeId===route.id&&p.transportId===input.transportId))throw error(409,'Test request already attempted. Do not repeat an uncertain mutation.');
-      const id=require('node:crypto').randomUUID();
-      state.testAttempts.push({id,routeId:route.id,transportId:input.transportId,actor:actor.id,at:new Date().toISOString(),status:'Dispatching'});write(file,state);
-      if(route.forceOnly)await backend.call({operation:'ADD_QUEUE',target:route.to,transportId:input.transportId,force:true,actorId:actor.id,reason:'Authorized commissioning forced return test'});
-      const result=await backend.call({operation:'IMPORT',target:route.to,transportId:input.transportId,operationId:id,actorId:actor.id,reason:'Authorized commissioning test',force:route.forceOnly===true});
-      const current=load(),attempt=current.testAttempts.find(p=>p.id===id);
-      Object.assign(attempt,{status:'Completed',code:result.code,steps:result.steps});
-      if(before!==fingerprint()) {write(file,current);throw error(409,'Configuration changed during test. Review the test log before commissioning.');}
-      if(result.code!==0&&result.code!==4){write(file,current);throw error(409,'Test import into '+route.to+' failed ('+plain.codeMeaning(result.code)+').');}
-      current.proofs ||= [];current.proofs.push({routeId:route.id,transportId:input.transportId,code:result.code,fingerprint:before,at:new Date().toISOString()});write(file,current);
-      return await validate(actor,true);
-    }finally{proving=false;}
+  // Commissioning test imports (W4). One explicit authorization names the transport and every route; the routes
+  // run in delivery order (DEV -> QAS, then QAS -> PRD), each recorded as a proof for the current setup.
+  let proving = false, proofRun = null;
+  function deliveryOrder(routes) {
+    const depth = new Map(landscape.systems.filter(system => system.split('/')[0] === landscape.entry).map(system => [system, 0]));
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const route of landscape.routes) if (!route.forceOnly && depth.has(route.from) && !depth.has(route.to)) { depth.set(route.to, depth.get(route.from) + 1); changed = true; }
+    }
+    const rank = route => (route.forceOnly ? 1000 : 0) + (depth.get(route.from) ?? 500);
+    return [...routes].sort((a, b) => rank(a) - rank(b) || plain.routeLabel(a).localeCompare(plain.routeLabel(b)));
   }
-  function complete(actor, internal = false) {
-    if (!actor?.admin) throw error(403, 'Administrator access required.');
+  const proven = (state, route, current = fingerprint()) => Boolean(state.proofs?.some(p => p.routeId === route.id && p.fingerprint === current && p.code < 8));
+  // A released transport waiting in the target queue of the first route still to prove (lab: DEVK900101).
+  function proofProposal() {
+    const state = load(), current = fingerprint(), ordered = deliveryOrder(enabledRoutes(state));
+    const pending = ordered.filter(route => !proven(state, route, current));
+    const out = {routes: ordered.map(route => ({id: route.id, label: plain.routeLabel(route), to: route.to, proven: proven(state, route, current)})), pending: pending.map(route => route.id), transports: [], transportId: ''};
+    if (!pending.length) return out;
+    const snapshot = require('./model.cjs').snapshot(), first = pending[0];
+    const released = new Map((snapshot.samples || []).filter(item => /^Released/.test(item.status || '')).map(item => [item.id, item]));
+    const tried = new Set((state.testAttempts || []).filter(item => item.routeId === first.id).map(item => item.transportId));
+    out.transports = (snapshot.queues?.[first.to] || []).filter(id => released.has(id) && !tried.has(id))
+      .map(id => ({id, description: released.get(id).description || '', owner: released.get(id).owner || ''}));
+    const previous = [...(state.proofs || [])].reverse().find(p => p.fingerprint === current)?.transportId;
+    out.transportId = out.transports.some(item => item.id === previous) ? previous : out.transports[0]?.id || '';
+    return out;
+  }
+  async function proveRoute(route, transportId, actor) {
+    const validated = await validate(actor, true, {persist: false});
+    const failing = validated.checks.filter(c => c.id !== 'adapter' && !c.passed);
+    if (failing.length) throw error(409, 'Test imports run only when every other check passes. Failing: ' + failing.map(c => c.label + ' (' + c.detail + ')').join('; '));
+    const before = fingerprint(), cap = await backend.call({operation: 'CAPABILITIES', target: route.to});
+    if (!cap.ready) throw error(409, 'SAP system ' + route.to + ' is missing interfaces TD needs: ' + cap.pending.join(', ') + '. Ask SAP Basis to check the RFC authorizations.');
+    const state = load(); state.testAttempts ||= [];
+    if (state.testAttempts.some(p => p.routeId === route.id && p.transportId === transportId)) throw error(409, 'A test import of ' + transportId + ' on ' + plain.routeLabel(route) + ' was already tried. TD does not repeat it; choose another released transport.');
+    const id = require('node:crypto').randomUUID();
+    state.testAttempts.push({id, routeId: route.id, transportId, actor: actor.id, at: new Date().toISOString(), status: 'Dispatching'}); write(file, state);
+    if (route.forceOnly) await backend.call({operation: 'ADD_QUEUE', target: route.to, transportId, force: true, actorId: actor.id, reason: 'Authorized commissioning forced return test'});
+    const result = await backend.call({operation: 'IMPORT', target: route.to, transportId, operationId: id, actorId: actor.id, reason: 'Authorized commissioning test', force: route.forceOnly === true});
+    const current = load(), attempt = current.testAttempts.find(p => p.id === id);
+    Object.assign(attempt, {status: 'Completed', code: result.code, steps: result.steps});
+    if (before !== fingerprint()) { write(file, current); throw error(409, 'The setup changed during the test. Review the test log before commissioning.'); }
+    if (result.code !== 0 && result.code !== 4) { write(file, current); throw error(409, 'Test import into ' + route.to + ' failed (' + plain.codeMeaning(result.code) + ').'); }
+    current.proofs ||= []; current.proofs.push({routeId: route.id, transportId, code: result.code, fingerprint: before, at: new Date().toISOString()}); write(file, current);
+    return result;
+  }
+  function authorizedRoutes(input) {
     const state = load();
-    if (!internal && state.wizardStep !== 6) throw error(409, "Finish the wizard first.");
-    if (state.checks.length !== 10 || state.checks.some(check => !check.passed) || state.validatedFingerprint !== fingerprint()) throw error(409, 'Run validation and resolve every failed check before enabling operations.');
+    if (!/^([A-Z][A-Z0-9]{2}K[A-Z0-9]{6})$/.test(input.transportId || '')) throw error(400, 'Choose a released transport for the test imports.');
+    if (input.confirm !== true) throw error(400, 'Tick the authorization for the test imports first.');
+    const ids = Array.isArray(input.routeIds) ? input.routeIds : [input.routeId];
+    if (!ids.length || ids.length > 20 || new Set(ids).size !== ids.length) throw error(400, 'Choose the routes to test.');
+    const routes = ids.map(id => landscape.routes.find(route => route.id === id && state.settings.routes?.includes(route.id)));
+    if (routes.some(route => !route)) throw error(400, 'Choose enabled routes.');
+    return deliveryOrder(routes);
+  }
+  // Single-route test import (kept for scripts): waits for the result.
+  async function prove(input, actor) {
+    if (!actor?.admin || load().wizardStep !== FINISH) throw error(403, 'Only an administrator on the Finish screen may run a test import.');
+    if (proving || startupRunning) throw error(409, 'A setup test is already running.');
+    const [route] = authorizedRoutes({...input, routeIds: undefined});
+    proving = true;
+    try { await proveRoute(route, input.transportId, actor); return await validate(actor, true); }
+    finally { proving = false; }
+  }
+  // One authorization for all routes; runs in the background and reports per route in status().proofRun.
+  function provePlan(input, actor) {
+    if (!actor?.admin || load().wizardStep !== FINISH) throw error(403, 'Only an administrator on the Finish screen may run the test imports.');
+    if (proving || startupRunning) throw error(409, 'A setup test is already running.');
+    const routes = authorizedRoutes(input);
+    proving = true;
+    proofRun = {transportId: input.transportId, by: actor.id, at: new Date().toISOString(), running: true, result: '',
+      routes: routes.map(route => ({routeId: route.id, label: plain.routeLabel(route), status: 'waiting', text: 'Waiting'}))};
+    const run = proofRun;
+    (async () => {
+      let failed = false;
+      for (const [index, route] of routes.entries()) {
+        const item = run.routes[index];
+        if (failed) { item.status = 'skipped'; item.text = 'Not run because the route before it failed.'; continue; }
+        item.status = 'importing'; item.text = 'Importing ' + input.transportId + ' into ' + route.to + '…';
+        try {
+          const result = await proveRoute(route, input.transportId, actor);
+          item.status = 'passed'; item.code = result.code; item.text = 'Imported into ' + route.to + ' (' + plain.codeMeaning(result.code) + ').';
+        } catch (failure) { failed = true; item.status = 'failed'; item.text = failure.message; }
+      }
+      try { await validate(actor, true); } catch (failure) { console.error('Validation after the test imports failed:', failure.message); }
+      run.result = failed ? 'A test import failed. Nothing after it was imported.' : 'All test imports passed.';
+    })().catch(failure => { run.result = failure.message; }).finally(() => { run.running = false; run.finishedAt = new Date().toISOString(); proving = false; });
+    return status();
+  }
+  async function complete(actor, internal = false) {
+    if (!actor?.admin) throw error(403, 'Administrator access required.');
+    if (!internal && load().wizardStep !== FINISH) throw error(409, 'Finish the setup screens first.');
+    if (proving) throw error(409, 'Wait for the test imports to finish.');
+    // The checks run again here, so nothing that changed since they were shown can slip through.
+    if (!internal) await validate(actor, true);
+    const state = load();
+    if (state.checks.length !== 10 || state.checks.some(check => !check.passed) || state.validatedFingerprint !== fingerprint()) throw error(409, 'Resolve every failed check before enabling operations: ' + state.checks.filter(check => !check.passed).map(check => check.label).join(', ') + '.');
     const current = fingerprint();
-    state.commissioned = {by: actor.id, at: new Date().toISOString(), fingerprint: current, fingerprintVersion, decisions: decisions()}; state.wizardStep = 6; write(file, state); startupPassed = true;
+    state.commissioned = {by: actor.id, at: new Date().toISOString(), fingerprint: current, fingerprintVersion, decisions: decisions()}; state.wizardStep = FINISH; write(file, state); startupPassed = true;
     clearTimeout(startup.timer); startup.nextAttemptAt = null; startup.lastFailure = null;
     wasOperational = operational(); return status();
   }
+  // Moves between setup screens. {to: n} opens screen n (any done screen, or the next one); the 0.5.5 form
+  // {step, back} is still understood. Every forward move is checked against the server-side gates.
   async function advance(input, actor) {
-    if (!actor?.admin) throw error(403, 'Administrator access required.');
-    if (startupRunning) throw error(409, 'Startup checks are running.');
-    const state = load(), step = state.wizardStep ?? 0;
-    if (input.step !== step) throw error(409, 'Reload the current wizard step.');
-    if (input.back === true) {
-      state.wizardStep = Math.max(0, step - 1);
-    } else {
-      if (step === 0) {
-        await backend.call({operation:'PING'});
-        delete state.settings.mode;
-      } else if (step === 1) {
-        const result=await backend.call({operation:'CAPABILITIES'});
-        if(!result.checks?.LANDSCAPE||!result.checks?.CATALOG||!result.checks?.QUEUE||!landscape.routes.length)throw error(409,'Discover a working SAP landscape before continuing.');
-      } else if (step === 2) {
-        if (!state.settings.routes?.length) throw error(409,'Save at least one enabled transport route.');
-      } else if (step === 3) {
-        if (input.confirm !== true) throw error(400,'Confirm the sign-in configuration.');
-      } else if (step === 4 || step === 5) {
-        const result = await validate(actor, true);
-        const ids = step === 4 ? ['admin','people','policy'] : ['mail'];
-        const failures = result.checks.filter(c => ids.includes(c.id) && !c.passed);
-        if (failures.length) throw error(409, failures.map(c=>c.detail).join(' '));
-      } else throw error(409,'Run final validation and complete setup.');
-      state.wizardStep = step + 1;
-    }
-    const reload = load();
-    state.commissioned = null; state.checks = []; state.validatedFingerprint = null;
-    if (reload.proofs) state.proofs = reload.proofs;
-    state.reopenedBy = actor.id; state.changedAt = new Date().toISOString();
-    write(file,state); startupPassed = false; watch(); return status();
+    if (Number.isInteger(input.to)) return navigate(input.to, actor);
+    const step = load().wizardStep ?? 0;
+    if (input.step !== step) throw error(409, 'Reload the current setup screen.');
+    return navigate(input.back === true ? Math.max(0, step - 1) : step + 1, actor);
   }
+  // From an operational installation: lock and open setup again on a screen (everything set up is kept).
+  function reopen(actor, to = 0) {
+    if (!actor?.admin) throw error(403, 'Administrator access required.');
+    return navigate(Math.min(to, wizard().reachable), actor);
+  }
+  // After a screen's own Save succeeded: open the next screen (navigate checks the gates).
+  function next(from, actor) { return load().wizardStep === from ? navigate(from + 1, actor) : status(); }
 
   // After a restart: check SAP first (fast, plain message naming the system), then the email round trip
   // (up to 3 minutes), then the full validation. Retry every 5 minutes, then every 15 minutes after an hour,
@@ -373,7 +490,8 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
   }
   const watcher = setInterval(watch, envMs('TD_LOCK_WATCH_MS', 5000));
   watcher.unref?.();
-  return {status, save, validate, prove, complete, advance, startup: startupAttempt, operational, assertOperational, lockReason, watch, decisions,
+  return {status, validate, prove, provePlan, proofProposal, complete, advance, navigate, reopen, next, confirmRoutes, saveReview, peopleChecks, wizard,
+    startup: startupAttempt, operational, assertOperational, lockReason, watch, decisions,
     routeEnabled: id => load().settings.routes?.includes(id) === true};
 }
 module.exports = {createCommission};

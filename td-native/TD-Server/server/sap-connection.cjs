@@ -24,13 +24,14 @@ function save(input){
  if(same&&previous.sid===fields.sid&&previous.port===fields.port){fields.routeMappings=previous.routeMappings||[];fields.destinations=previous.destinations||{};}
  const value=vault.open();value.sapConnection=fields;vault.save(value);return publicSettings();
 }
-async function call(request){
+async function call(request,{as,timeoutMs}={}){
  if(request.operation==='LANDSCAPE'){
   const cfg=configuration();
   return {landscape:require('./route-discovery.cjs').landscape(await call({operation:'DISCOVER'}),cfg.routeMappings,cfg.sid,cfg.client)};
  }
  require('./sap-contract.cjs').input(request);
  let cfg=configuration();
+ if(as)cfg={...cfg,...as};
  if(request.target&&['IMPORT','IMPORT_BATCH','IMPORTED','LOG','QUEUE','CAPABILITIES','ADD_QUEUE'].includes(request.operation)&&request.target!==cfg.sid+'/'+cfg.client){
   const dest=cfg.destinations?.[request.target];
   if(!dest)throw error(409,'Confirm the RFC destination for '+request.target+' in the setup wizard.');
@@ -40,7 +41,7 @@ async function call(request){
  if(cfg.connectionType!=='application')throw error(409,'Configure a direct SAP application-server RFC destination.');
  const env={...process.env,TD_RFC_CONFIG:JSON.stringify(cfg),TD_RFC_CALL:JSON.stringify(request)};
  try{
-  const result=await exec(process.env.TD_PYTHON||'python3',[path.join(__dirname,'rfc-runtime.py')],{env,timeout:['IMPORT','IMPORT_BATCH'].includes(request.operation)?3660000:request.operation==='OBJECTS'||request.operation==='IMPORTED'?120000:25000,windowsHide:true,maxBuffer:8*1024*1024});
+  const result=await exec(process.env.TD_PYTHON||'python3',[path.join(__dirname,'rfc-runtime.py')],{env,timeout:timeoutMs||(['IMPORT','IMPORT_BATCH'].includes(request.operation)?3660000:request.operation==='OBJECTS'||request.operation==='IMPORTED'?120000:25000),windowsHide:true,maxBuffer:8*1024*1024});
   const frames=result.stdout.split(/\r?\n/).filter(line=>line.startsWith('TD_RFC_V1 '));
   if(frames.length!==1)throw error(502,'The SAP bridge did not return one authenticated-system response.');
   const response=JSON.parse(frames[0].slice(10));
@@ -100,4 +101,6 @@ async function saveMappings(input,destinationInput=[]){
  return layout;
 }
 const ping=()=>call({operation:'PING'});
-module.exports={configuration,publicSettings,save,ping,call,saveMappings,plainMessage};
+// Logs on to another SAP system of the landscape with the same RFC user (setup only); SAP must answer as sid/client.
+const probe=(system,timeoutMs=15000)=>call({operation:'PING'},{as:{sid:system.sid,client:system.client,host:system.host,sysnr:system.sysnr,port:system.port||'',...(system.sncPartner?{sncPartner:system.sncPartner}:{})},timeoutMs});
+module.exports={configuration,publicSettings,save,ping,probe,call,saveMappings,plainMessage};
