@@ -1,12 +1,15 @@
 """Transport Desk RFC runtime. Local subprocess framing is not the SAP wire protocol."""
+import errno
 import json
 import os
+import socket
 import sys
 import saprfclib
+from saprfclib import exceptions as rfc_errors
 from rfc_catalog import catalog, detail, route_inventory, release
 
 from rfc_catalog import ID
-from rfc_import import import_request, logs, add_queue
+from rfc_import import import_request, import_requests, imported, logs, add_queue
 from rfc_catalog import read
 
 def discover_systems(conn):
@@ -24,17 +27,31 @@ def read_queue(conn,target):
                  AS4TEXT=str(r["TEXT"]).strip()) for r in rows
             if ID.fullmatch(str(r["OBJ_NAME"]).strip()) and str(r["CLIENT"]).strip()==client]
 
+CURRENT={"function":""}
+
+class Tracked:
+    """Remember the function module being called, so a failure can name it."""
+    def __init__(self, conn): self._conn=conn
+    def call(self, name, **fields):
+        CURRENT["function"]=name
+        if name=="CTS_API_IMPORT_CHANGE_REQUEST": CURRENT["dispatched"]=True
+        return self._conn.call(name, **fields)
+    def __getattr__(self, name): return getattr(self._conn, name)
+
 def execute(cfg, request):
     options = dict(ashost=cfg["host"], sysnr=cfg["sysnr"], client=cfg["client"],
-                   user=cfg["user"], passwd=cfg["password"], strict_params=True, max_retries=0, read_timeout=3600 if request["operation"]=="IMPORT" else 15)
+                   user=cfg["user"], passwd=cfg["password"], strict_params=True, max_retries=0, read_timeout=3600 if request["operation"] in ("IMPORT","IMPORT_BATCH") else 15)
     if cfg.get("port"): options["port"]=int(cfg["port"])
     if cfg.get("snc"):
         options.update(snc_partnername=cfg["sncPartner"],snc_lib=cfg["sncLib"])
         if cfg.get("sncName"): options["snc_myname"]=cfg["sncName"]
-    conn = saprfclib.connect(**options)
+    CURRENT["stage"]="connect"
+    conn = Tracked(saprfclib.connect(**options))
+    CURRENT["stage"]="call"
     try:
         a = conn.get_connection_attributes()
         if (a.sys_id,a.client)!=(cfg["sid"],cfg["client"]):
+            CURRENT["actual"]=str(a.sys_id)[:3]+"/"+str(a.client)[:3]
             raise ValueError("RFC_WRONG_SYSTEM")
         conn.ping()
         reply=dict(protocol="sap-rfc",sid=a.sys_id,client=a.client)
@@ -54,6 +71,15 @@ def execute(cfg, request):
             if request["target"]!=cfg["sid"]+"/"+cfg["client"]:
                 raise ValueError("RFC_IMPORT_TARGET_NOT_LOCAL")
             return dict(reply,operation=op,result=import_request(conn,request["transportId"],cfg["sid"],cfg["client"],read_queue(conn,request["target"])))
+        if op=="IMPORT_BATCH":
+            if request["target"]!=cfg["sid"]+"/"+cfg["client"]:
+                raise ValueError("RFC_IMPORT_TARGET_NOT_LOCAL")
+            return dict(reply,operation=op,results=import_requests(conn,request["transportIds"],cfg["sid"],cfg["client"],read_queue(conn,request["target"])))
+        if op=="OBJECTS":
+            return dict(reply,operation=op,objects={rid:[dict(programId=r["PGMID"],objectType=r["OBJECT"],name=r["OBJ_NAME"]) for r in read(conn,"E071","TRKORR = '"+rid+"'") if r["TRKORR"]==rid] for rid in request["transportIds"] if ID.fullmatch(rid)})
+        if op=="IMPORTED":
+            if request["target"]!=cfg["sid"]+"/"+cfg["client"]:raise ValueError("RFC_IMPORT_TARGET_NOT_LOCAL")
+            return dict(reply,operation=op,imported=imported(conn,request["transportIds"],cfg["sid"],cfg["client"]))
         if op=="ADD_QUEUE":
             if request["target"]!=cfg["sid"]+"/"+cfg["client"]:raise ValueError("RFC_IMPORT_TARGET_NOT_LOCAL")
             return dict(reply,operation=op,result=add_queue(conn,request["transportId"],cfg["sid"],cfg["client"],read_queue))
@@ -86,7 +112,7 @@ def execute(cfg, request):
                 ("ADD_QUEUE_INTERFACE","/SDF/TMW_MAINTAIN_TR_QUEUE",{"IV_COMMAND","IV_SYSTEM","IV_REQUEST","IV_TARCLI","EV_TP_RET_CODE"})]:
                 try:
                     from saprfclib.metadata import get_function_desc
-                    desc=get_function_desc(conn,fm)
+                    desc=get_function_desc(conn._conn,fm)
                     checks[key]=required.issubset({f.name for f in desc.parameters})
                 except Exception: checks[key]=False
             pending=[k for k,v in checks.items() if not v]
@@ -97,12 +123,42 @@ def execute(cfg, request):
     finally:
         conn.close()
 
+KNOWN={"RFC_WRONG_SYSTEM","STANDARD_RFC_OPERATION_NOT_VALIDATED","RFC_IMPORT_TARGET_NOT_LOCAL","RFC_IMPORT_NOT_IN_QUEUE","RFC_IMPORT_EXISTING_HISTORY","RFC_IMPORT_UNCERTAIN","RFC_QUEUE_ADD_REJECTED","RFC_QUEUE_ADD_UNCERTAIN"}
+
+def classify(exc):
+    """Turn a failure into a plain category. Never echo credentials or raw SAP text."""
+    if isinstance(exc,ValueError) and str(exc) in KNOWN: return str(exc)
+    if isinstance(exc,rfc_errors.LogonError): return "RFC_LOGON_FAILED"
+    if isinstance(exc,(rfc_errors.AbapApplicationError,rfc_errors.AbapSystemFailure)):
+        text=" ".join(str(getattr(exc,k,"") or "") for k in ("key","message","msg_class","msg_number")).upper()
+        if CURRENT.get("stage")=="connect":
+            return "RFC_LOGON_FAILED" if ("PASSWORD" in text or "LOCKED" in text or "LOGON" in text) else "RFC_NOT_AUTHORIZED"
+        if "AUTH" in text or "NO_AUTHORITY" in text: return "RFC_NOT_AUTHORIZED"
+        if "FU_NOT_FOUND" in text or "NOT FOUND" in text or "NOT_FOUND" in text: return "RFC_FUNCTION_NOT_FOUND"
+        return "RFC_SAP_ERROR"
+    if isinstance(exc,rfc_errors.IncompleteDescriptorError): return "RFC_FUNCTION_NOT_FOUND"
+    cause=exc
+    if isinstance(exc,rfc_errors.CommunicationError) and exc.original_exception is not None: cause=exc.original_exception
+    if isinstance(cause,(socket.timeout,TimeoutError)): return "RFC_TIMEOUT"
+    if isinstance(cause,socket.gaierror): return "RFC_HOST_UNKNOWN"
+    if isinstance(cause,ConnectionRefusedError): return "RFC_UNREACHABLE"
+    if isinstance(cause,OSError) and cause.errno in (errno.EHOSTUNREACH,errno.ENETUNREACH,errno.EHOSTDOWN): return "RFC_NO_ROUTE"
+    if isinstance(cause,ConnectionError): return "RFC_CONNECTION_LOST"
+    if isinstance(exc,rfc_errors.CommunicationError):
+        if CURRENT.get("function") and CURRENT.get("stage")=="call" and "aborted" in str(exc).lower(): return "RFC_FUNCTION_NOT_FOUND"
+        return "RFC_CONNECTION_LOST"
+    if isinstance(cause,OSError): return "RFC_CONNECTION_LOST"
+    return "RFC_RUNTIME_FAILURE"
+
 if __name__=="__main__":
     try:
         cfg=json.loads(os.environ.pop("TD_RFC_CONFIG"))
         request=json.loads(os.environ.pop("TD_RFC_CALL"))
         print("TD_RFC_V1 "+json.dumps(execute(cfg,request),default=str))
     except Exception as exc:
-        code=str(exc) if isinstance(exc,ValueError) and str(exc) in {"RFC_WRONG_SYSTEM","STANDARD_RFC_OPERATION_NOT_VALIDATED","RFC_IMPORT_TARGET_NOT_LOCAL","RFC_IMPORT_NOT_IN_QUEUE","RFC_IMPORT_EXISTING_HISTORY","RFC_IMPORT_UNCERTAIN","RFC_QUEUE_ADD_REJECTED","RFC_QUEUE_ADD_UNCERTAIN"} else "RFC_RUNTIME_FAILURE"
+        code=classify(exc)
+        detail={"function":CURRENT.get("function",""),"stage":CURRENT.get("stage",""),"dispatched":CURRENT.get("dispatched",False)}
+        if CURRENT.get("actual"): detail["actual"]=CURRENT["actual"]
         print("RFC_ERROR "+code,file=sys.stderr)
+        print("RFC_DETAIL "+json.dumps(detail),file=sys.stderr)
         sys.exit(2)

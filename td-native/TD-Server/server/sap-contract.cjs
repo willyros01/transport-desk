@@ -1,12 +1,14 @@
 'use strict';
-const operations=new Set(['PING','CAPABILITIES','DETAIL','DISCOVER','LANDSCAPE','CATALOG','QUEUE','IMPORT','STATUS','LOG','RELEASE','ADD_QUEUE']);
+const operations=new Set(['PING','CAPABILITIES','DETAIL','DISCOVER','LANDSCAPE','CATALOG','QUEUE','IMPORT','STATUS','LOG','RELEASE','ADD_QUEUE','IMPORT_BATCH','OBJECTS','IMPORTED']);
 const target=/^[A-Z][A-Z0-9]{2}\/\d{3}$/;
 const request=/^[A-Z][A-Z0-9]{2}K[A-Z0-9]{6}$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function bad(code,message){return Object.assign(new Error(message),{code,status:502});}
 function input(value){
  if(!value||!operations.has(value.operation))throw bad('SAP_INVALID_OPERATION','Unsupported SAP gateway operation.');
- if(['QUEUE','IMPORT','STATUS','LOG','ADD_QUEUE'].includes(value.operation)&&!target.test(value.target||''))throw bad('SAP_INVALID_TARGET','Choose a SID and three-digit target client.');
+ if(['IMPORT_BATCH','OBJECTS','IMPORTED'].includes(value.operation)&&(!Array.isArray(value.transportIds)||!value.transportIds.length||value.transportIds.length>(value.operation==='IMPORT_BATCH'?50:300)||new Set(value.transportIds).size!==value.transportIds.length||value.transportIds.some(id=>!request.test(id))))throw bad('SAP_INVALID_REQUEST','Choose valid transport requests.');
+ if(value.operation==='IMPORT_BATCH'&&(!Array.isArray(value.operationIds)||value.operationIds.length!==value.transportIds.length||value.operationIds.some(id=>!uuid.test(id))))throw bad('SAP_INVALID_OPERATION_ID','A persistent import operation identifier is required for every transport.');
+ if(['QUEUE','IMPORT','STATUS','LOG','ADD_QUEUE','IMPORT_BATCH','IMPORTED'].includes(value.operation)&&!target.test(value.target||''))throw bad('SAP_INVALID_TARGET','Choose a SID and three-digit target client.');
  if(['IMPORT','RELEASE','ADD_QUEUE','DETAIL','LOG'].includes(value.operation)&&!request.test(value.transportId||''))throw bad('SAP_INVALID_REQUEST','Choose a valid transport request.');
  if(['IMPORT','STATUS','LOG'].includes(value.operation)&&!uuid.test(value.operationId||''))throw bad('SAP_INVALID_OPERATION_ID','A persistent import operation identifier is required.');
  if(value.force===true&&(!String(value.reason||'').trim()||!String(value.actorId||'').trim()))throw bad('SAP_FORCE_REASON_REQUIRED','A force operation requires the named actor and a reason.');
@@ -62,6 +64,23 @@ function decode(envelope,call,configuration){
   const r=envelope.result;
   if(!r||!Number.isInteger(r.code)||r.code<0||r.code>9999||!Array.isArray(r.steps)||!r.steps.length||r.steps.some(x=>x.TRKORR!==call.transportId||x.TRCLI!==configuration.client||!/^\d{1,4}$/.test(x.RETCODE)))throw bad('SAP_IMPORT_UNCERTAIN','Import evidence missing; never redispatch automatically.');
   return r;
+ }
+ if(call.operation==='IMPORT_BATCH'){
+  // Per-transport evidence; anything without verified TPALOG rows is uncertain and never redispatched.
+  const r=envelope.results;
+  if(!r||!Array.isArray(r.order)||!Array.isArray(r.requests)||r.order.length!==call.transportIds.length||r.order.some(id=>!call.transportIds.includes(id)))throw bad('SAP_IMPORT_UNCERTAIN','Import evidence missing; never redispatch automatically.');
+  const byId=new Map(r.requests.map(x=>[x.transportId,x]));
+  return {order:r.order,requests:r.order.map(id=>{const x=byId.get(id);
+   if(!x||x.uncertain||!Number.isInteger(x.code)||x.code<0||x.code>9999||!Array.isArray(x.steps)||!x.steps.length||x.steps.some(s=>s.TRKORR!==id||s.TRCLI!==configuration.client||!/^\d{1,4}$/.test(s.RETCODE)))return {transportId:id,uncertain:true};
+   return {transportId:id,apiCode:x.apiCode,requestCode:x.requestCode,code:x.code,steps:x.steps,message:x.message};})};
+ }
+ if(call.operation==='OBJECTS'){
+  const o=envelope.objects;if(!o||typeof o!=='object')throw bad('SAP_INVALID_RESPONSE','Invalid object list.');
+  return {objects:Object.fromEntries(call.transportIds.map(id=>[id,Array.isArray(o[id])?o[id].filter(x=>x&&typeof x.name==='string').map(x=>({programId:String(x.programId||''),objectType:String(x.objectType||''),name:x.name})):[]]))};
+ }
+ if(call.operation==='IMPORTED'){
+  if(!Array.isArray(envelope.imported)||envelope.imported.some(id=>!call.transportIds.includes(id)))throw bad('SAP_INVALID_RESPONSE','Invalid import history.');
+  return {imported:envelope.imported};
  }
  if(call.operation==='ADD_QUEUE'){
   const r=envelope.result;if(!r||r.transportId!==call.transportId||r.target!==call.target||typeof r.alreadyQueued!=='boolean')throw bad('SAP_INVALID_RESPONSE','Queue addition was not verified.');return r;

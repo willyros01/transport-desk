@@ -31,7 +31,7 @@ async function call(request){
  }
  require('./sap-contract.cjs').input(request);
  let cfg=configuration();
- if(request.target&&['IMPORT','LOG','QUEUE','CAPABILITIES','ADD_QUEUE'].includes(request.operation)&&request.target!==cfg.sid+'/'+cfg.client){
+ if(request.target&&['IMPORT','IMPORT_BATCH','IMPORTED','LOG','QUEUE','CAPABILITIES','ADD_QUEUE'].includes(request.operation)&&request.target!==cfg.sid+'/'+cfg.client){
   const dest=cfg.destinations?.[request.target];
   if(!dest)throw error(409,'Confirm the RFC destination for '+request.target+' in the setup wizard.');
   cfg={...cfg,...dest};
@@ -40,16 +40,47 @@ async function call(request){
  if(cfg.connectionType!=='application')throw error(409,'Configure a direct SAP application-server RFC destination.');
  const env={...process.env,TD_RFC_CONFIG:JSON.stringify(cfg),TD_RFC_CALL:JSON.stringify(request)};
  try{
-  const result=await exec(process.env.TD_PYTHON||'python3',[path.join(__dirname,'rfc-runtime.py')],{env,timeout:request.operation==='IMPORT'?3660000:25000,windowsHide:true,maxBuffer:8*1024*1024});
+  const result=await exec(process.env.TD_PYTHON||'python3',[path.join(__dirname,'rfc-runtime.py')],{env,timeout:['IMPORT','IMPORT_BATCH'].includes(request.operation)?3660000:request.operation==='OBJECTS'||request.operation==='IMPORTED'?120000:25000,windowsHide:true,maxBuffer:8*1024*1024});
   const frames=result.stdout.split(/\r?\n/).filter(line=>line.startsWith('TD_RFC_V1 '));
   if(frames.length!==1)throw error(502,'The SAP bridge did not return one authenticated-system response.');
   const response=JSON.parse(frames[0].slice(10));
   return require('./sap-contract.cjs').decode(response,request,cfg);
  }catch(failure){
   if(failure.status)throw failure;
-  const category=String(failure.stderr||'').match(/^RFC_ERROR ([A-Z0-9_]+)$/m)?.[1]||'SAP_RFC_BRIDGE_FAILURE';
-  throw error(502,'SAP RFC operation failed ('+category+'). Check the RFC runtime, credentials, network and SNC settings.');
+  const stderr=String(failure.stderr||'');
+  const category=stderr.match(/^RFC_ERROR ([A-Z0-9_]+)$/m)?.[1]||(failure.killed?'RFC_TIMEOUT':'SAP_RFC_BRIDGE_FAILURE');
+  let detail={};try{detail=JSON.parse(stderr.match(/^RFC_DETAIL (\{.*\})$/m)?.[1]||'{}');}catch{}
+  throw plainError(category,cfg,detail,request);
  }
+}
+// Plain, safe SAP failure text: names the system, address, user and function; never a password.
+function address(cfg){return cfg.host+':'+(cfg.port||('33'+String(cfg.sysnr||'00').padStart(2,'0')));}
+function lab(cfg){return ['127.0.0.1','localhost'].includes(String(cfg.host).toLowerCase())&&['3300','3301','3302'].includes(String(cfg.port||('33'+cfg.sysnr)));}
+function plainMessage(code,cfg,detail={},request={}){
+ const system=cfg.sid+'/'+cfg.client,where=address(cfg),fn=detail.function||'the requested function';
+ switch(code){
+  case 'RFC_UNREACHABLE':return 'Cannot reach SAP system '+cfg.sid+' at '+where+' (nothing is answering). Check that the SAP system'+(lab(cfg)?' (the TD Simulator)':'')+' is running and the host and port are right.';
+  case 'RFC_NO_ROUTE':return 'Cannot reach SAP system '+cfg.sid+' at '+where+' (no network route to that address). Check the network connection, VPN or firewall.';
+  case 'RFC_HOST_UNKNOWN':return 'Cannot find the SAP host '+cfg.host+' for system '+cfg.sid+'. Check the host name.';
+  case 'RFC_TIMEOUT':return 'SAP system '+cfg.sid+' at '+where+' timed out (it did not answer in time). Try again; if it keeps happening, check the SAP system and network.';
+  case 'RFC_CONNECTION_LOST':return 'The connection to SAP system '+cfg.sid+' at '+where+' was interrupted. Try again.';
+  case 'RFC_LOGON_FAILED':return 'Logon failed for user '+cfg.user+' on '+system+': wrong password or user locked.'+(lab(cfg)?' The TD Simulator password differs from the one saved in TD: enter the TD Simulator password in the SAP connection settings.':' Ask SAP Basis to check the user.');
+  case 'RFC_WRONG_SYSTEM':return 'Wrong system or client: TD expected '+system+' at '+where+(detail.actual?' but that address answered as '+detail.actual:'')+'. Check the system number, port and client.';
+  case 'RFC_FUNCTION_NOT_FOUND':
+  case 'RFC_NOT_AUTHORIZED':return 'Function module '+fn+' not found or not authorized on '+system+' for user '+cfg.user+'. Ask SAP Basis to check the RFC authorizations.';
+  case 'RFC_SAP_ERROR':return 'SAP system '+system+' reported an error in '+fn+'. Ask SAP Basis to check the system log.';
+  case 'RFC_IMPORT_NOT_IN_QUEUE':return 'The transport is not in the import queue of '+system+'.';
+  case 'RFC_IMPORT_EXISTING_HISTORY':return 'The transport already has import history in '+system+'. Check the import log in SAP before importing again.';
+  case 'RFC_IMPORT_UNCERTAIN':return 'The import result in '+system+' could not be confirmed. Check the import log in SAP; TD will not import it again automatically.';
+  case 'RFC_IMPORT_TARGET_NOT_LOCAL':return 'The import target '+(request.target||'')+' does not match the connection for '+system+'.';
+  case 'RFC_QUEUE_ADD_REJECTED':return 'SAP system '+system+' refused to add the transport to its import queue.';
+  case 'RFC_QUEUE_ADD_UNCERTAIN':return 'Adding the transport to the import queue of '+system+' could not be confirmed. Check the queue in SAP.';
+  case 'SAP_RFC_BRIDGE_FAILURE':return 'The SAP connection program on the TD server did not run. Restart TD Server; if it keeps happening, reinstall it.';
+  default:return 'SAP RFC operation on '+system+' at '+where+' failed ('+code+').';
+ }
+}
+function plainError(code,cfg,detail={},request={}){
+ return Object.assign(error(502,plainMessage(code,cfg,detail,request)),{code,plain:true,notDispatched:detail.dispatched===false,sapError:{code,system:cfg.sid+'/'+cfg.client,address:address(cfg),user:cfg.user,function:detail.function||''}});
 }
 async function saveMappings(input,destinationInput=[]){
  const cfg=configuration(),discovery=await call({operation:'DISCOVER'});
@@ -69,4 +100,4 @@ async function saveMappings(input,destinationInput=[]){
  return layout;
 }
 const ping=()=>call({operation:'PING'});
-module.exports={configuration,publicSettings,save,ping,call,saveMappings};
+module.exports={configuration,publicSettings,save,ping,call,saveMappings,plainMessage};

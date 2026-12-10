@@ -185,16 +185,20 @@ def dispatch(tlv, state, cfg):
         return RfcServer({})._build_response(DESCRIPTORS[name],dict(EV_TP_RET_CODE=code))
     if name=="CTS_API_IMPORT_CHANGE_REQUEST":
         req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name]); items=req["REQUESTS"]
-        code="008";message="Not eligible for import"
+        # Several requests are imported one after another in the order given, each with its own TPALOG row.
+        codes=["008"]*len(items);message="Not eligible for import"
         with cfg.lock:
             state=cfg.read_state();queue=state["queues"].get(cfg.sid,[])
-            if req["SYSTEM"].strip()==cfg.sid and req["CLIENT"].strip()==cfg.client and len(items)==1:
-                rid=items[0]["REQUEST"].strip();matched=[r for r in queue if r["TRKORR"]==rid and r["TARCLI"]==cfg.client]
-                if len(matched)==1 and (not cfg.transport_store or cfg.transport_store.validate(rid)):
-                    queue.remove(matched[0]); state.setdefault("logs",[]).append(dict(TRKORR=rid,TRCLI=cfg.client,TRSTEP="I",RETCODE="0000",TRTIME=datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"),TARSYSTEM=cfg.sid))
-                    if cfg.sid=="QAS":state["queues"].setdefault("PRD",[]).append(dict(matched[0],TARCLI="300"))
-                    cfg.write_state(state);code="000";message="Imported"
-        return RfcServer({})._build_response(DESCRIPTORS[name],dict(RETCODE=code,MESSAGE=message,REQUESTS=[dict(REQUEST=x["REQUEST"],RETCODE=code) for x in items]))
+            if req["SYSTEM"].strip()==cfg.sid and req["CLIENT"].strip()==cfg.client and items:
+                for i,item in enumerate(items):
+                    rid=item["REQUEST"].strip();matched=[r for r in queue if r["TRKORR"]==rid and r["TARCLI"]==cfg.client]
+                    if len(matched)==1 and (not cfg.transport_store or cfg.transport_store.validate(rid)):
+                        queue.remove(matched[0]); state.setdefault("logs",[]).append(dict(TRKORR=rid,TRCLI=cfg.client,TRSTEP="I",RETCODE="0000",TRTIME=datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"),TARSYSTEM=cfg.sid))
+                        if cfg.sid=="QAS":state["queues"].setdefault("PRD",[]).append(dict(matched[0],TARCLI="300"))
+                        codes[i]="000"
+                if "000" in codes:cfg.write_state(state);message="Imported"
+        code="000" if codes and all(c=="000" for c in codes) else "008"
+        return RfcServer({})._build_response(DESCRIPTORS[name],dict(RETCODE=code,MESSAGE=message,REQUESTS=[dict(REQUEST=x["REQUEST"],RETCODE=c) for x,c in zip(items,codes)]))
     if name=="BAPI_CTREQUEST_RELEASE":
         req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name])
         transport=req["REQUESTID"].strip()
