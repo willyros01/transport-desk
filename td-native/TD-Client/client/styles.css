@@ -346,3 +346,10 @@ button.deny{background:#fff;color:#962d36;border-color:#962d36}
 :root[data-theme=dark] :is(.feedback.ok,.record .status.s-imported){color:#a9edc7}
 :root[data-theme=dark] :is(.feedback.error,.record .status.s-failed,.record .status.s-uncertain,.record .status.s-denied,.queue-note,#history .record.failed h3){color:#ffc2c8}
 :root[data-theme=dark] button.deny{background:#182434;color:#ffc2c8;border-color:#ffc2c8}
+
+/* Show / hide password eye: inside the field, a full-height touch target, no layout shift. */
+.reveal{position:relative;display:block;max-width:100%}
+.reveal>input{padding-right:3.1rem!important}
+.reveal>.reveal-toggle{position:absolute;top:0;right:0;bottom:0;width:2.9rem;min-height:0!important;height:auto;margin:0!important;padding:0!important;display:grid;place-items:center;background:transparent!important;border:0!important;border-radius:0 .35rem .35rem 0;color:var(--ink)!important;opacity:.75;touch-action:manipulation;cursor:pointer;filter:none!important}
+.reveal>.reveal-toggle:hover,.reveal>.reveal-toggle[aria-pressed=true]{opacity:1}
+.reveal>.reveal-toggle:focus-visible{outline:3px solid #b46200;outline-offset:-3px}

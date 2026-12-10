@@ -73,9 +73,9 @@ try{
  await activation.fill(keys.license);await page.locator('#activation-form button').click();await page.locator('#bootstrap').waitFor({state:'visible'});await page.waitForFunction(()=>document.querySelector('#bootstrap .inline-action-feedback')?.textContent.includes('activated successfully'));
  await docs.shot(page,'administrator','#bootstrap');
  for(const [k,v] of Object.entries({setupKey:keys.admin,id:'admin',name:'Test Admin',email:'admin@example.test',password,confirmPassword:password}))await page.locator('#bootstrap-form [name='+k+']').fill(v);
- await page.locator('#bootstrap-form [name=password]').fill('admin-invalid-password-123');await page.locator('#bootstrap-form [name=confirmPassword]').fill('admin-invalid-password-123');await page.locator('#bootstrap-form button').click();await page.waitForFunction(()=>document.querySelector('#bootstrap-form .inline-action-feedback')?.textContent.includes('does not contain the user ID'));await page.locator('#bootstrap-form [name=password]').fill(password);await page.locator('#bootstrap-form [name=confirmPassword]').fill(password);await page.locator('#bootstrap-form button').click();await page.waitForFunction(()=>document.querySelector('#setup-view .inline-action-feedback')?.textContent.includes('Administrator created successfully'));await page.locator('#workspace').waitFor({state:'visible'});assert.equal(await page.locator('#sign-in').isVisible(),false,'bootstrap automatically signs in');await page.locator('#session').getByRole('button',{name:'Sign out'}).click();await page.locator('#sign-in').waitFor({state:'visible'});await page.locator('#sign-in .inline-action-feedback').getByText('Signed out.',{exact:true}).waitFor();assert.equal(await page.locator('#session button').count(),0);
+ await page.locator('#bootstrap-form [name=password]').fill('admin-invalid-password-123');await page.locator('#bootstrap-form [name=confirmPassword]').fill('admin-invalid-password-123');await page.locator('#bootstrap-form button:not(.reveal-toggle)').click();await page.waitForFunction(()=>document.querySelector('#bootstrap-form .inline-action-feedback')?.textContent.includes('does not contain the user ID'));await page.locator('#bootstrap-form [name=password]').fill(password);await page.locator('#bootstrap-form [name=confirmPassword]').fill(password);await page.locator('#bootstrap-form button:not(.reveal-toggle)').click();await page.waitForFunction(()=>document.querySelector('#setup-view .inline-action-feedback')?.textContent.includes('Administrator created successfully'));await page.locator('#workspace').waitFor({state:'visible'});assert.equal(await page.locator('#sign-in').isVisible(),false,'bootstrap automatically signs in');await page.locator('#session').getByRole('button',{name:'Sign out'}).click();await page.locator('#sign-in').waitFor({state:'visible'});await page.locator('#sign-in .inline-action-feedback').getByText('Signed out.',{exact:true}).waitFor();assert.equal(await page.locator('#session button').count(),0);
  await docs.shot(page,'signin','#sign-in');
- await page.locator('#demo-sign-in [name=user]').fill('admin');await page.locator('#demo-sign-in [name=password]').fill(password);await page.locator('#demo-sign-in button').click();
+ await page.locator('#demo-sign-in [name=user]').fill('admin');await page.locator('#demo-sign-in [name=password]').fill(password);await page.locator('#demo-sign-in button:not(.reveal-toggle)').click();
  const api=async(route,data)=>page.evaluate(async({route,data})=>{const r=await fetch(route,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});return {status:r.status,body:await r.json()}},{route,data});
  let session;for(let i=0;i<40;i++){session=await api('/api/session');if(session.body.user)break;await sleep(250)}assert(session.body.user,'authenticated session');
  console.log('05 Startup gate rejects operations until commissioning');
@@ -230,7 +230,7 @@ try{
  assert(await page.locator('.operations-panes').isVisible());
  await page.screenshot({path:path.join('test-results','transport-operations.png')});
  const requester=await browser.newPage({ignoreHTTPSErrors:true});await requester.goto(origin);
- await requester.locator('#demo-sign-in [name=user]').fill(requesterId);await requester.locator('#demo-sign-in [name=password]').fill('Cedar!Mountain-92-Lab');await requester.locator('#demo-sign-in button').click();
+ await requester.locator('#demo-sign-in [name=user]').fill(requesterId);await requester.locator('#demo-sign-in [name=password]').fill('Cedar!Mountain-92-Lab');await requester.locator('#demo-sign-in button:not(.reveal-toggle)').click();
  const requestApi=async(route,data)=>requester.evaluate(async({route,data})=>{const r=await fetch(route,{method:data===undefined?'GET':'POST',headers:{'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});return {status:r.status,body:await r.json()}},{route,data});
  let state;for(let i=0;i<30;i++){state=await requestApi('/api/dev');if(state.status===200)break;await sleep(500)}
  assert.equal(state.status,200,JSON.stringify(state.body));
@@ -259,7 +259,7 @@ try{
    await appApprover.goto(origin);
    await appApprover.locator('#demo-sign-in [name=user]').fill('appapprover');
    await appApprover.locator('#demo-sign-in [name=password]').fill('Illustration-Approver-98!');
-   await appApprover.locator('#demo-sign-in button').click();
+   await appApprover.locator('#demo-sign-in button:not(.reveal-toggle)').click();
    const review=appApprover.locator('#request-'+record.body.id+'-review');
    await docs.shot(appApprover,'approver-review',review);
    await review.locator('textarea').fill('Destination validation is incomplete.');
@@ -336,7 +336,7 @@ try{
  assert(!service(client,'stop').running);
  await connectionClosed;
  assert(!service(worker,'stop').running);assert(service(worker,'start').running);assert(service(client,'start').running);
- await page.reload();const persisted=await api('/api/session');assert(persisted.body.licensing.activated);assert.equal(persisted.body.bootstrapRequired,false);if(!persisted.body.user){await page.locator('#demo-sign-in [name=user]').fill('admin');await page.locator('#demo-sign-in [name=password]').fill(password);await page.locator('#demo-sign-in button').click();for(let i=0;i<40;i++){if((await api('/api/session')).body.user)break;await sleep(250)}assert((await api('/api/session')).body.user,'administrator can sign in after restart')}for(let i=0;i<60;i++){if((await ok('/api/setup')).operational)break;await sleep(500)}assert((await ok('/api/setup')).operational,'startup revalidation must restore operations');assert.deepEqual(errors,[]);
+ await page.reload();const persisted=await api('/api/session');assert(persisted.body.licensing.activated);assert.equal(persisted.body.bootstrapRequired,false);if(!persisted.body.user){await page.locator('#demo-sign-in [name=user]').fill('admin');await page.locator('#demo-sign-in [name=password]').fill(password);await page.locator('#demo-sign-in button:not(.reveal-toggle)').click();for(let i=0;i<40;i++){if((await api('/api/session')).body.user)break;await sleep(250)}assert((await api('/api/session')).body.user,'administrator can sign in after restart')}for(let i=0;i<60;i++){if((await ok('/api/setup')).operational)break;await sleep(500)}assert((await ok('/api/setup')).operational,'startup revalidation must restore operations');assert.deepEqual(errors,[]);
  console.log('11 Recover the local administrator and retain activation and transport records');
  const dataRoot = path.join(home,process.platform === 'darwin' ? 'Library/Application Support/TransportDesk-CS/data' : '.transportdesk-cs/data');
  const savedFiles = ['activation.json','access.json','commissioning.json',path.join('requests',record.body.id+'.json')];
@@ -355,10 +355,10 @@ try{
  await page.reload();
  await page.locator('#demo-sign-in [name=user]').fill('admin');
  await page.locator('#demo-sign-in [name=password]').fill(password);
- await page.locator('#demo-sign-in button').click();
+ await page.locator('#demo-sign-in button:not(.reveal-toggle)').click();
  await page.locator('#demo-sign-in .inline-action-feedback.error').getByText('Invalid user ID or password.',{exact:false}).waitFor();
  await page.locator('#demo-sign-in [name=password]').fill(newPassword);
- await page.locator('#demo-sign-in button').click();
+ await page.locator('#demo-sign-in button:not(.reveal-toggle)').click();
  await page.locator('#workspace').waitFor({state:'visible'});
  const recovered = await api('/api/session');
  assert(recovered.body.licensing.activated);
@@ -368,7 +368,7 @@ try{
  const staysOperational=async(label,ms=2000)=>{const until=Date.now()+ms;while(Date.now()<until){const s=await setupState();assert(s.operational,label+': '+s.lockReason);await sleep(500)}};
  const waitFor=async(label,check,ms=30000,step=500)=>{const until=Date.now()+ms;let last;while(Date.now()<until){last=await check();if(last)return last;await sleep(step)}assert.fail(label)};
  const mailTo=(address,test)=>messages.filter(m=>m.to?.value?.some(r=>r.address===address)&&test(m));
- const signIn=async(p,user,pw)=>{await p.goto(origin);await p.locator('#demo-sign-in [name=user]').fill(user);await p.locator('#demo-sign-in [name=password]').fill(pw);await p.locator('#demo-sign-in button').click();await p.locator('#workspace').waitFor({state:'visible'})};
+ const signIn=async(p,user,pw)=>{await p.goto(origin);await p.locator('#demo-sign-in [name=user]').fill(user);await p.locator('#demo-sign-in [name=password]').fill(pw);await p.locator('#demo-sign-in button:not(.reveal-toggle)').click();await p.locator('#workspace').waitFor({state:'visible'})};
  const rawIncoming=(subject,from,body,type='text/plain; charset=utf-8')=>new Promise((resolve,reject)=>{const req=https.request(server+'/api/mail/incoming',{method:'POST',ca:fs.readFileSync(ca),headers:{Authorization:'Bearer '+token,'Content-Type':'message/rfc822'}},r=>{r.resume();r.on('end',()=>resolve(r.statusCode))});req.on('error',reject);req.end('From: '+from+'\r\nTo: '+mailAddress+'\r\nSubject: '+subject+'\r\nContent-Type: '+type+'\r\n\r\n'+body+'\r\n')});
  const serverRoot=path.dirname(dataRoot),serverRuntime=JSON.parse(fs.readFileSync(path.join(serverRoot,'runtime.json'))),clientRuntime=JSON.parse(fs.readFileSync(path.join(home,'.transportdesk-client','runtime.json')));
  await waitFor('operations available after the restart',async()=>(await setupState()).operational,60000);

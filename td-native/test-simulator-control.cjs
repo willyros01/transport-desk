@@ -96,7 +96,7 @@ try{
  await statusLine.getByText('Landscape stopped',{exact:true}).waitFor();
  async function startFromWindow(){
   await page.locator('#simStart input').fill('test-only-pass');
-  await page.locator('#simStart button').click();
+  await page.locator('#simStart button:not(.reveal-toggle)').click();
   await stopFeedback.getByText('Landscape started successfully.').waitFor({timeout:40000});
   await statusLine.getByText('DEV/100 · QAS/200 · PRD/300 — running').waitFor();
  }
@@ -163,8 +163,8 @@ for port,sysnr,client,sid in [(3300,"00","100","DEV"),(3301,"01","200","QAS"),(3
   await new Promise(r=>squatter.stdout.once('data',r));
   await statusLine.getByText('Port 3301 (QAS/200) is in use by node (process '+squatter.pid+')',{exact:false}).waitFor({timeout:10000});
   await page.locator('#simStart input').fill('test-only-pass');
-  await page.locator('#simStart button').click();
-  await page.locator('#simStart button + .action-feedback.error').getByText('Port 3301 is in use by node (process '+squatter.pid+')',{exact:false}).waitFor({timeout:20000});
+  await page.locator('#simStart button:not(.reveal-toggle)').click();
+  await page.locator('#simStart button:not(.reveal-toggle) + .action-feedback.error').getByText('Port 3301 is in use by node (process '+squatter.pid+')',{exact:false}).waitFor({timeout:20000});
   assert(alive(squatter.pid),'a program that is not the simulator is never stopped');
   for(const port of [3300,3302,8780,8781])assert(!await open(port),'nothing was started');
  }finally{squatter.kill()}

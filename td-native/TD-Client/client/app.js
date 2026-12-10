@@ -9,6 +9,45 @@ let session;
 let config;
 let adminTab = 'access';
 
+// Show / hide password: an eye button in every password field, also in fields added later. Hidden by default;
+// tapping it keeps the typed value, the focus and the cursor, never submits a form and never moves the layout.
+const revealPasswords = (() => {
+  const icon = open => '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>' + (open ? '' : '<path d="M3 3l18 18"/>') + '</svg>';
+  function fit(input) {
+    if (input.dataset.reveal) return;
+    input.dataset.reveal = '1';
+    const wrap = document.createElement('span'), toggle = document.createElement('button');
+    wrap.className = 'reveal';
+    toggle.type = 'button'; toggle.className = 'reveal-toggle';
+    const paint = shown => {
+      const label = shown ? 'Hide password' : 'Show password';
+      toggle.setAttribute('aria-label', label); toggle.title = label; toggle.setAttribute('aria-pressed', String(shown));
+      toggle.innerHTML = icon(!shown);
+    };
+    paint(false);
+    input.before(wrap); wrap.append(input, toggle);
+    let hadFocus = false;
+    toggle.addEventListener('pointerdown', () => { hadFocus = document.activeElement === input; });
+    toggle.addEventListener('mousedown', event => event.preventDefault()); // a mouse click leaves the focus in the field
+    toggle.addEventListener('click', event => {
+      event.preventDefault();
+      const focused = hadFocus || document.activeElement === input, start = input.selectionStart, end = input.selectionEnd;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      paint(show);
+      if (focused) { input.focus({preventScroll: true}); try { input.setSelectionRange(start, end); } catch {} }
+      hadFocus = false;
+    });
+  }
+  const scan = root => { if (root.matches?.('input[type=password]')) fit(root); root.querySelectorAll?.('input[type=password]').forEach(fit); };
+  scan(document);
+  new MutationObserver(records => { for (const record of records) for (const added of record.addedNodes) if (added.nodeType === 1) scan(added); })
+    .observe(document.documentElement, {childList: true, subtree: true});
+  return scan;
+})();
+// The button that sends a form (not a show/hide eye inside it).
+const sendButton = form => form.querySelector('button:not(.reveal-toggle)');
+
 function node(tag, content, className) {
   const element = document.createElement(tag);
   if (content) element.textContent = content;
@@ -659,7 +698,7 @@ form.addEventListener('submit', async event => {
 $('#demo-sign-in').addEventListener('submit', async event => {
   event.preventDefault();
   const signInForm = event.currentTarget;
-  const button = signInForm.querySelector('button');
+  const button = sendButton(signInForm);
   if (button.disabled) return;
   button.disabled = true;
   notice('Signing in…', false, button);
@@ -831,7 +870,7 @@ for (const [formId, endpoint, pending, success] of [
     event.preventDefault();
     // currentTarget is cleared by the browser after the synchronous handler returns.
     const currentForm = event.currentTarget;
-    const button = currentForm.querySelector('button');
+    const button = sendButton(currentForm);
     if (button.disabled) return;
     const original = button.textContent;
     button.disabled = true; button.textContent = pending;
@@ -1224,7 +1263,7 @@ const setupWizard = (() => {
   $('#sso-setup-form').addEventListener('submit', event => {
     event.preventDefault();
     const form = event.currentTarget;
-    busy(form.querySelector('button'), $('#sso-status'), 'Saving and testing company sign-in…', async () => {
+    busy(sendButton(form), $('#sso-status'), 'Saving and testing company sign-in…', async () => {
       await api('/api/admin/sso-setup', Object.fromEntries(new FormData(form)));
       form.elements.clientSecret.value = ''; form.elements.directoryClientSecret.value = '';
       session = await api('/api/session');

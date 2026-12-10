@@ -17,7 +17,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),http=require('n
  await page.locator('#bootstrap').waitFor({state:'visible'});
  await page.locator('#bootstrap .inline-action-feedback').getByText('activated successfully',{exact:false}).waitFor();
  for(const [k,v] of Object.entries({setupKey:'test',id:'admin',name:'Test Admin',email:'a@example.test',password:'test-password-123',confirmPassword:'test-password-123'}))await page.locator('#bootstrap-form [name='+k+']').fill(v);
- await page.locator('#bootstrap-form button').click();
+ await page.locator('#bootstrap-form button:not(.reveal-toggle)').click();
  await page.locator('#sign-in').waitFor({state:'visible'});
  await page.locator('#sign-in .inline-action-feedback').getByText('Administrator created successfully',{exact:false}).waitFor();
  assert.equal(posts,2);assert.deepEqual(errors,[]);

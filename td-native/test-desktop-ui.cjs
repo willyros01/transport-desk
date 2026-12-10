@@ -145,8 +145,26 @@ function control(action, input = {}, where = payload) {
     });
     await simulator.addInitScript(() => {window.__TAURI__ = {core:{invoke:(_,args)=>window.tdSimulator(args.action)}};});
     await simulator.goto(pathToFileURL(path.resolve('desktop/ui/index.html')).href);
+    // Show password in the desktop windows: the eye shows the lab password unchanged, hides it again, never starts anything.
+    const labField = simulator.locator('#simStart [name=password]'), labEye = simulator.locator('#simStart .reveal-toggle');
+    await labField.click(); await simulator.keyboard.type('test-only');
+    const labBox = await labField.boundingBox();
+    assert.equal(await labField.getAttribute('type'), 'password');
+    assert.equal(await labEye.getAttribute('aria-label'), 'Show password');
+    await labEye.click();
+    assert.equal(await labField.getAttribute('type'), 'text');
+    assert.equal(await labField.inputValue(), 'test-only');
+    assert.equal(await labEye.getAttribute('aria-label'), 'Hide password');
+    assert(await labField.evaluate(input => document.activeElement === input), 'the field keeps the focus');
+    assert.deepEqual(await labField.boundingBox(), labBox, 'nothing moves');
+    assert.equal(running, false, 'the eye starts nothing');
+    await simulator.keyboard.type('-pass');
+    await labEye.click();
+    assert.equal(await labField.getAttribute('type'), 'password');
+    assert.equal(await labField.inputValue(), 'test-only-pass');
+    console.log('PASS the simulator window shows and hides the lab password with the eye');
     await simulator.locator('#simStart input').fill('test-only-pass');
-    await simulator.locator('#simStart button').click();
+    await simulator.locator('#simStart button:not(.reveal-toggle)').click();
     const stop = simulator.locator('#simStop');
     await simulator.locator('#simStop + .action-feedback').getByText('Landscape started successfully.').waitFor();
     await stop.click();
@@ -159,6 +177,46 @@ function control(action, input = {}, where = payload) {
     assert.equal(await simulator.getByText('Working…',{exact:true}).count(),0);
     if(process.env.GITHUB_REF_NAME==='td-e2e-validation-055')await simulator.screenshot({path:'test-results/guide-simulator.png',fullPage:true});
     console.log('PASS adjacent service and simulator feedback, actual service restart, and all three dropdown text sizes');
+
+    // Every password field in every desktop window has the eye: TD Server and TD Client administrator recovery,
+    // TD Simulator lab password, TD Owner passphrases.
+    for (const component of ['server', 'client', 'simulator', 'owner']) {
+      const window = await browser.newPage({viewport: {width: 900, height: 800}});
+      await window.addInitScript(component => {
+        window.__TAURI__ = {core: {invoke: async (command, args) => {
+          if (command === 'component') return component;
+          switch (args.action) {
+            case 'inspect': return {component};
+            case 'owner-status': return {initialized: false};
+            case 'sim-status': return {running: false};
+            case 'service-defaults': return {bind: '127.0.0.1', publicOrigin: 'https://127.0.0.1:8765', serverUrl: 'https://127.0.0.1:8766', addresses: [{address: '127.0.0.1', label: 'This computer only'}]};
+            case 'service-status': return {configured: true, running: false, publicOrigin: 'https://127.0.0.1:8765'};
+            default: return {};
+          }
+        }}};
+      }, component);
+      await window.goto(pathToFileURL(path.resolve('desktop/ui/index.html')).href);
+      await window.waitForTimeout(500);
+      const fields = await window.evaluate(() => [...document.querySelectorAll('input[type=password]')].map(input => [input.name, input.nextElementSibling?.matches('button.reveal-toggle[type=button][aria-label="Show password"]') === true, Boolean(input.getClientRects().length)]));
+      assert(fields.length >= 1 && fields.every(([, has]) => has), component + ' window: every password field has an eye ' + JSON.stringify(fields));
+      const shown = fields.find(([, , visible]) => visible);
+      if (component === 'owner') {
+        assert(shown, 'owner passphrase visible');
+        const field = window.locator('#create [name=passphrase]'), eye = window.locator('#create [name=passphrase] + .reveal-toggle');
+        await field.fill('owner-passphrase-123'); await eye.click();
+        assert.equal(await field.getAttribute('type'), 'text'); assert.equal(await field.inputValue(), 'owner-passphrase-123');
+        assert.equal(await window.locator('#create + .action-feedback, #create .action-feedback').count(), 0, 'the eye does not submit the form');
+        await eye.click(); assert.equal(await field.getAttribute('type'), 'password');
+      }
+      if (component === 'server') {
+        await window.locator('#adminRecovery summary').click();
+        const field = window.locator('#adminRecovery [name=password]');
+        await field.fill('New-Admin-Password-1'); await window.locator('#adminRecovery [name=password] + .reveal-toggle').click();
+        assert.equal(await field.getAttribute('type'), 'text'); assert.equal(await field.inputValue(), 'New-Admin-Password-1');
+      }
+      await window.close();
+      console.log('PASS ' + component + ' window: ' + fields.length + ' password field(s), each with a show/hide eye');
+    }
   } finally {
     await browser?.close();
     await control('service-stop', {}, clientPayload).catch(() => {});

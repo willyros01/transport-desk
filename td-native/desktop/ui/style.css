@@ -25,3 +25,10 @@ button{padding:.38rem .58rem}
 #otherDevicesInfo,#simNote{margin:.2rem 0;padding:.5rem .85rem;border-radius:9px;background:#30435a;color:#fff;overflow-wrap:anywhere}
 details summary{cursor:pointer;margin:.4rem 0}
 #serviceStatus.warning,#simStatus.warning{background:#7a5a12;color:#fff}
+
+/* Show / hide password eye: inside the field, a full-height touch target, no layout shift. */
+.reveal{position:relative;display:block}
+.reveal>input{padding-right:2.9rem}
+.reveal>.reveal-toggle{position:absolute;top:0;right:0;bottom:0;width:2.7rem;margin:0;padding:0;display:grid;place-items:center;background:transparent;border:0;color:inherit;opacity:.8;cursor:pointer}
+.reveal>.reveal-toggle:hover,.reveal>.reveal-toggle[aria-pressed=true]{opacity:1}
+.reveal>.reveal-toggle:focus-visible{outline:3px solid #f0a64a;outline-offset:-3px}

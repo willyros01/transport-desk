@@ -1,11 +1,49 @@
 'use strict';
 const $=id=>document.getElementById(id),invoke=(action,input={})=>window.__TAURI__.core.invoke('local_action',{action,input});
+// Show / hide password: an eye button in every password field, also in fields added later. Hidden by default;
+// tapping it keeps the typed value, the focus and the cursor, never submits a form and never moves the layout.
+const revealPasswords = (() => {
+  const icon = open => '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>' + (open ? '' : '<path d="M3 3l18 18"/>') + '</svg>';
+  function fit(input) {
+    if (input.dataset.reveal) return;
+    input.dataset.reveal = '1';
+    const wrap = document.createElement('span'), toggle = document.createElement('button');
+    wrap.className = 'reveal';
+    toggle.type = 'button'; toggle.className = 'reveal-toggle';
+    const paint = shown => {
+      const label = shown ? 'Hide password' : 'Show password';
+      toggle.setAttribute('aria-label', label); toggle.title = label; toggle.setAttribute('aria-pressed', String(shown));
+      toggle.innerHTML = icon(!shown);
+    };
+    paint(false);
+    input.before(wrap); wrap.append(input, toggle);
+    let hadFocus = false;
+    toggle.addEventListener('pointerdown', () => { hadFocus = document.activeElement === input; });
+    toggle.addEventListener('mousedown', event => event.preventDefault()); // a mouse click leaves the focus in the field
+    toggle.addEventListener('click', event => {
+      event.preventDefault();
+      const focused = hadFocus || document.activeElement === input, start = input.selectionStart, end = input.selectionEnd;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      paint(show);
+      if (focused) { input.focus({preventScroll: true}); try { input.setSelectionRange(start, end); } catch {} }
+      hadFocus = false;
+    });
+  }
+  const scan = root => { if (root.matches?.('input[type=password]')) fit(root); root.querySelectorAll?.('input[type=password]').forEach(fit); };
+  scan(document);
+  new MutationObserver(records => { for (const record of records) for (const added of record.addedNodes) if (added.nodeType === 1) scan(added); })
+    .observe(document.documentElement, {childList: true, subtree: true});
+  return scan;
+})();
+// The button that sends a form (not a show/hide eye inside it).
+const sendButton = form => form.querySelector('button:not(.reveal-toggle)');
 function notice(s,error=false){$('notice').textContent=s;$('notice').classList.toggle('error',error)}
 function appearance(){const h=new Date().getHours();document.documentElement.classList.toggle('day',h>=7&&h<19)}appearance();setInterval(appearance,60000);
 async function status(){const s=await invoke('owner-status');$('status').textContent=s.initialized?'Existing owner authority detected.':'No owner authority yet.';$('create').hidden=s.initialized;$('prepare').hidden=!s.initialized;$('issue').hidden=!s.initialized}
 let component='';
 (async()=>{const info=await invoke('inspect');component=info.component;$('title').textContent='TD '+info.component[0].toUpperCase()+info.component.slice(1);if(info.component==='owner'){$('owner').hidden=false;await status();notice('Ready. Private keys stay on this computer.')}else if(info.component==='simulator'){$('simulator').hidden=false;await simStatus();notice('Simulator controls ready.');setInterval(simRefresh,5000)}else{$('service').hidden=false;await serviceDefaults();await serviceStatus();notice('Confirm the network configuration before starting.');setInterval(serviceRefresh,10000)}})().catch(e=>notice(String(e),true));
-for(const [id,action] of [['create','owner-create'],['prepare','owner-export'],['issue','owner-issue']])$(id).addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget,button=form.querySelector('button');if(button.disabled)return;button.disabled=true;feedback(button,'Processing…');try{const r=await invoke(action,Object.fromEntries(new FormData(form)));form.reset();if(r.authority)$('authorityOut').value=r.authority;if(r.license){$('result').hidden=false;$('key').value=r.license;$('adminKey').value=r.admin}await status();feedback(button,'');feedback(form.hidden?$('status'):button,'Completed successfully.')}catch(e){feedback(button,String(e),true)}finally{button.disabled=false}});
+for(const [id,action] of [['create','owner-create'],['prepare','owner-export'],['issue','owner-issue']])$(id).addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget,button=sendButton(form);if(button.disabled)return;button.disabled=true;feedback(button,'Processing…');try{const r=await invoke(action,Object.fromEntries(new FormData(form)));form.reset();if(r.authority)$('authorityOut').value=r.authority;if(r.license){$('result').hidden=false;$('key').value=r.license;$('adminKey').value=r.admin}await status();feedback(button,'');feedback(form.hidden?$('status'):button,'Completed successfully.')}catch(e){feedback(button,String(e),true)}finally{button.disabled=false}});
 
 function feedback(anchor, message, error = false) {
   let region = anchor.nextElementSibling;
@@ -46,10 +84,10 @@ async function simRefresh() {
   try { const s = await invoke('sim-status'); if (!simBusy) showSim(s); }
   catch (error) { if (!simBusy) { $('simStatus').textContent = 'Could not check the simulator: ' + error; $('simStatus').classList.add('warning'); } }
 }
-for(const [id,action] of [['simStart','sim-start'],['simGenerate','sim-generate']])$(id).addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget,b=f.querySelector('button');if(b.disabled)return;b.disabled=true;simBusy=true;clearFeedback($('simulator'));feedback(b,'Working…');try{const result=await invoke(action,Object.fromEntries(new FormData(f)));f.reset();feedback(b,'');await simStatus();feedback(result.generated?b:$('simStop'),result.generated?'Generated '+result.generated+' transports.':'Landscape started successfully.')}catch(e){feedback(b,String(e),true);await simStatus().catch(()=>{})}finally{b.disabled=false;simBusy=false}});
+for(const [id,action] of [['simStart','sim-start'],['simGenerate','sim-generate']])$(id).addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget,b=sendButton(f);if(b.disabled)return;b.disabled=true;simBusy=true;clearFeedback($('simulator'));feedback(b,'Working…');try{const result=await invoke(action,Object.fromEntries(new FormData(f)));f.reset();feedback(b,'');await simStatus();feedback(result.generated?b:$('simStop'),result.generated?'Generated '+result.generated+' transports.':'Landscape started successfully.')}catch(e){feedback(b,String(e),true);await simStatus().catch(()=>{})}finally{b.disabled=false;simBusy=false}});
 $('simStop').addEventListener('click',async()=>{const b=$('simStop');b.disabled=true;simBusy=true;clearFeedback($('simulator'));feedback(b,'Stopping landscape…');try{await invoke('sim-stop');
 for(let attempt=0;attempt<20;attempt++){
-  if(!await simStatus()){feedback($('simStart').querySelector('button'),'');feedback(b,'Landscape stopped.');return;}
+  if(!await simStatus()){feedback(sendButton($('simStart')),'');feedback(b,'Landscape stopped.');return;}
   b.disabled=true;
   await new Promise(resolve=>setTimeout(resolve,250));
 }
@@ -160,7 +198,7 @@ for (const [id, action, pending, success] of [
 $('adminRecoveryForm').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.currentTarget;
-  const button = form.querySelector('button');
+  const button = sendButton(form);
   if (button.disabled) return;
   button.disabled = true;
   clearFeedback($('service'));

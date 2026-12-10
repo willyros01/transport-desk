@@ -108,7 +108,7 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
     await admin.locator('#activation-form textarea').fill(keys.license); await admin.locator('#activation-form button').tap();
     await admin.locator('#bootstrap').waitFor({state: 'visible'});
     for (const [name, value] of Object.entries({setupKey: keys.admin, id: 'admin', name: 'Lab Admin', email: 'admin@example.test', password: adminPassword, confirmPassword: adminPassword})) await admin.locator('#bootstrap-form [name=' + name + ']').fill(value);
-    await admin.locator('#bootstrap-form button').tap();
+    await admin.locator('#bootstrap-form button:not(.reveal-toggle)').tap();
     await admin.locator('#use-lab').tap();
     await admin.locator('#sap-status').getByText('Connected to the TD Simulator lab.').waitFor({timeout: 60000});
     await admin.locator('#routes-confirm').tap();
@@ -131,6 +131,8 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
     await admin.locator('#setup-start').tap();
     await admin.locator('#setup-lock-status').getByText('Operations enabled').waitFor({timeout: 60000});
     const devRoute = routes.find(r => r.from.startsWith('DEV/')), prdRoute = routes.find(r => r.from.startsWith('QAS/'));
+    const eyes = await admin.evaluate(() => [...document.querySelectorAll('input[type=password]')].map(input => [input.name || input.id, input.nextElementSibling?.matches('button.reveal-toggle[type=button]') === true]));
+    assert(eyes.length >= 15 && eyes.every(([, has]) => has), 'every password field in the app has a show/hide eye: ' + JSON.stringify(eyes.filter(([, has]) => !has)));
 
     // ---- Counting: every tap and typed field of a flow goes through these; a tap must work the first time ----
     let count = {taps: 0, fields: 0};
@@ -162,7 +164,7 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       await page.goto(origin);
       await type(page.locator('#demo-sign-in [name=user]'), user);
       await type(page.locator('#demo-sign-in [name=password]'), password);
-      await tap(page.locator('#demo-sign-in button'));
+      await tap(page.locator('#demo-sign-in button:not(.reveal-toggle)'));
       await page.locator('#work-view').waitFor({state: 'visible', timeout: 30000});
       await page.locator('#requests-panel').waitFor({state: 'visible', timeout: 30000});
     };
@@ -179,6 +181,41 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
     const stateFile = path.join(tmp, 'state.json'), labState = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
     labState.catalog.E071.push([older, 'R3TR', 'PROG', 'ZTD_EVERYDAY_SHARED'], [t1, 'R3TR', 'PROG', 'ZTD_EVERYDAY_SHARED']);
     fs.writeFileSync(stateFile + '.tmp', JSON.stringify(labState)); fs.renameSync(stateFile + '.tmp', stateFile);
+
+    console.log('Show password: tap the eye, the password shows unchanged, tap again it hides, typing goes on (iPad and phone)');
+    for (const [size, kind] of [['iPad', ipad], ['phone', phone]]) {
+      const page = await open(kind);
+      await page.goto(origin);
+      const field = page.locator('#demo-sign-in [name=password]'), eye = page.locator('#demo-sign-in .reveal-toggle');
+      const send = page.locator('#demo-sign-in button:not(.reveal-toggle)');
+      await field.tap(); await page.keyboard.type('Cedar-42');
+      const before = {field: await field.boundingBox(), send: await send.boundingBox()};
+      assert.equal(await field.getAttribute('type'), 'password', size + ': hidden by default');
+      assert.equal(await eye.getAttribute('aria-label'), 'Show password');
+      assert.equal(await eye.getAttribute('type'), 'button', size + ': the eye never sends the form');
+      const target = await eye.boundingBox();
+      assert(target.width >= 40 && target.height >= 40, size + ': the eye is a comfortable touch target (' + Math.round(target.width) + ' x ' + Math.round(target.height) + ')');
+      assert(target.x >= before.field.x && target.x + target.width <= before.field.x + before.field.width + 1, size + ': the eye sits inside the field');
+      await eye.tap();
+      assert.equal(await field.getAttribute('type'), 'text', size + ': the password shows');
+      assert.equal(await field.inputValue(), 'Cedar-42', size + ': the value is unchanged');
+      assert.equal(await eye.getAttribute('aria-label'), 'Hide password');
+      assert(await field.evaluate(input => document.activeElement === input), size + ': the field keeps the focus');
+      assert.deepEqual({field: await field.boundingBox(), send: await send.boundingBox()}, before, size + ': nothing moves');
+      assert(await page.locator('#sign-in').isVisible() && !(await page.locator('#demo-sign-in .inline-action-feedback').count()), size + ': nothing was sent');
+      await page.keyboard.type('-Lab');
+      assert.equal(await field.inputValue(), 'Cedar-42-Lab', size + ': typing goes on at the cursor');
+      if (size === 'iPad') { await shot(page, '00-password-eye', 'Every password field has an eye: tap to see what you typed, tap again to hide it (here on the sign-in screen).'); await field.tap(); await field.press('End'); }
+      await eye.tap();
+      assert.equal(await field.getAttribute('type'), 'password', size + ': hidden again');
+      assert.equal(await field.inputValue(), 'Cedar-42-Lab');
+      await page.keyboard.type('!');
+      assert.equal(await field.inputValue(), 'Cedar-42-Lab!', size + ': typing goes on after hiding');
+      // A password field added later gets its eye too.
+      await page.evaluate(() => { const input = document.createElement('input'); input.type = 'password'; input.id = 'later-password'; document.querySelector('#sign-in').append(input); });
+      await page.locator('#later-password + .reveal-toggle').waitFor({state: 'attached'});
+      await page.context().close();
+    }
 
     const alice = await open(ipad), alicePhone = await open(phone), pat = await open(phone);
     const ids = {};

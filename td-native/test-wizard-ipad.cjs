@@ -123,7 +123,7 @@ const oldTotals = {screens: 9, fields: OLD.reduce((n, row) => n + row[1], 0), ta
     await page.locator('#activation-form textarea').fill(keys.license); await page.locator('#activation-form button').tap();
     await page.locator('#bootstrap').waitFor({state: 'visible'});
     for (const [name, value] of Object.entries({setupKey: keys.admin, id: 'admin', name: 'Lab Admin', email: 'admin@example.test', password: adminPassword, confirmPassword: adminPassword})) await page.locator('#bootstrap-form [name=' + name + ']').fill(value);
-    await page.locator('#bootstrap-form button').tap();
+    await page.locator('#bootstrap-form button:not(.reveal-toggle)').tap();
     await page.locator('#setup-view').waitFor({state: 'visible'});
     await page.locator('#session button').tap(); await page.locator('#sign-in').waitFor({state: 'visible'});
 
@@ -163,7 +163,7 @@ const oldTotals = {screens: 9, fields: OLD.reduce((n, row) => n + row[1], 0), ta
     const started = Date.now();
     await type(page.locator('#demo-sign-in [name=user]'), 'admin');
     await type(page.locator('#demo-sign-in [name=password]'), adminPassword);
-    await tap(page.locator('#demo-sign-in button'), 'Sign in');
+    await tap(page.locator('#demo-sign-in button:not(.reveal-toggle)'), 'Sign in');
 
     console.log('Screen 1 Connect to SAP: one tap on Use the TD Simulator lab connects, discovers and finds every system');
     await screen('Connect to SAP');

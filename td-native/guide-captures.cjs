@@ -39,11 +39,11 @@ async function desktop(browser){
     if(component==='owner'){
       await shot(page,'owner-init','#create');
       for(const input of await page.locator('#create input').all())await input.fill('illustration-only-passphrase');
-      await page.locator('#create button').click();
+      await page.locator('#create button:not(.reveal-toggle)').click();
       await shot(page,'owner-issue','#issue');
       await page.locator('#issue [name=organization]').fill('Example Lab');
       await page.locator('#issue [name=passphrase]').fill('illustration-only-passphrase');
-      await page.locator('#issue button').click();
+      await page.locator('#issue button:not(.reveal-toggle)').click();
       await shot(page,'owner-keys','#result');
     }else if(component==='server'){
       await page.locator('#adminRecovery summary').click();
