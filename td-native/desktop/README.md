@@ -20,16 +20,18 @@ On Mac, use the universal disk image for each component. On Windows, use its ins
 ## 3. Start the server and client
 
 1. Open TD-Server. Choose the listening address. For a single-computer lab, the default server address is `https://127.0.0.1:8766` and the default browser address is `https://127.0.0.1:8765`.
-2. Choose **Confirm configuration**, **Start background service**, then **Check status**. Look for **Running — HTTPS health check passed**.
+2. Choose **Confirm configuration**, **Start background service**, then **Check status**. Look for **Running at** followed by the address, port and process.
 3. Open TD-Client. Confirm the server address and public CA certificate. A client on a second computer needs the server’s reachable company-network address and a copy of its public CA certificate. The browser address must reach the client host. Configure certificate trust on the device that will open the interface.
 4. Start the client service and choose **Open Transport Desk**. Use **A+** in the desktop control panel to enlarge text.
 5. Activate with the license key. Create the first administrator with the separate setup key and matching password confirmation. After success, the administrator is signed in.
+6. To use Transport Desk from an iPad or phone on the same network, tick **Use from other devices on my network (iPad, phone)** in TD Server and in TD Client, then **Confirm configuration** in each window. TD Client shows the address to open and where its `root.crt` is; install that certificate on each device and trust it. If a window says macOS may be blocking local network access, open **System Settings > Privacy & Security > Local Network** and turn on that app.
+7. Each window shows what is really running: the address, port and process. If an older copy is still running with earlier settings, **Start background service** replaces it. If another program uses the port, the window names the port and the program.
 
 ## 4. Commission the landscape
 
 ### Lab with TD Simulator
 
-1. Open TD-Simulator. Enter a lab-only RFC password and select **Start DEV, QAS and PRD**. Generate sample transports. Open the Transport Organizer at `http://127.0.0.1:8780` on the simulator computer.
+1. Open TD-Simulator. Enter a lab-only RFC password and select **Start DEV, QAS and PRD**. Generate sample transports. Open the Transport Organizer at `http://127.0.0.1:8780` on the simulator computer. The window checks DEV, QAS and PRD every 5 seconds. If it says **Not responding**, press **Stop landscape**, then start again; details are in `simulator.log` in the `.td-rfc-lab` folder of your home folder.
 2. In the administrator wizard, save the DEV connection, test the RFC connection, and discover the landscape. Confirm the routes and target clients. The standard lab uses DEV/100, QAS/200 and PRD/300.
 3. Configure users, permissions and the approval mailbox. Send and verify the test email. Perform the wizard’s authorized test imports in delivery order. Complete commissioning before admitting requesters.
 4. As a requester, select a released transport you own and request its move. The designated approver responds by email. A denial requires a reason.

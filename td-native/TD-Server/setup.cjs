@@ -15,7 +15,8 @@ async function main(){
   if(old.tlsSource==='company')throw Error('Existing company TLS settings are preserved. Use advanced configuration to update them.');
   const {choices,origin,port}=require('./shared/network-setup.cjs');
   const bind=supplied.bind;
-  if(!choices().some(x=>x.address===bind))throw Error('Choose an available local listening address.');
+  // 0.0.0.0 = all networks of this computer (other devices, and checks through 127.0.0.1 without a network round trip).
+  if(bind!=='0.0.0.0'&&!choices().some(x=>x.address===bind))throw Error('Choose an available local listening address.');
   const publicOrigin=origin(supplied.publicOrigin),serverUrl=origin(supplied.serverUrl);
   const publicUrl=new URL(publicOrigin),serverAddress=new URL(serverUrl);
   input={...old,component:fixedComponent,hostname:publicUrl.hostname,publicOrigin,serverUrl,
