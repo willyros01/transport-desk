@@ -125,7 +125,7 @@ const oldTotals = {screens: 9, fields: OLD.reduce((n, row) => n + row[1], 0), ta
     for (const [name, value] of Object.entries({setupKey: keys.admin, id: 'admin', name: 'Lab Admin', email: 'admin@example.test', password: adminPassword, confirmPassword: adminPassword})) await page.locator('#bootstrap-form [name=' + name + ']').fill(value);
     await page.locator('#bootstrap-form button:not(.reveal-toggle)').tap();
     await page.locator('#setup-view').waitFor({state: 'visible'});
-    await page.locator('#session button').tap(); await page.locator('#sign-in').waitFor({state: 'visible'});
+    await page.locator('#session').getByRole('button', {name: 'Sign out'}).tap(); await page.locator('#sign-in').waitFor({state: 'visible'});
 
     // ---- Counting helpers: every tap and every typed field goes through these; a tap must work the first time ----
     const count = {taps: 0, fields: 0, screens: new Set()};
