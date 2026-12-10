@@ -496,7 +496,7 @@ async function start() {
           ...state, samples:user.admin?state.samples:own, catalog:user.admin?state.catalog:own, queues:user.admin?state.queues:ownQueues, myTransports:own, eligibleByRoute:Object.fromEntries(allowed.map(r=>[r.id,fresh&&state.systemStatus?.[r.to]?.online===true?(ownQueues[r.to]||[]).filter(id=>own.some(t=>t.id===id&&['Released','Released (protected)'].includes(t.status))):[]])), connectionMode,
           requests: described.map(record => ({...record, canReview: access.canReview(user, record)})),
           importPlan: plan, summary: summary(described, plan),
-          attempts: state.attempts.filter(attempt => visible.some(record => record.id === attempt.requestId)),
+          attempts: state.attempts.filter(attempt => visible.some(record => record.id === attempt.requestId)).map(attempt => ({...attempt, resultText: plain.resultText(attempt), atText: plain.when(attempt.at)})),
           operations: (state.operations || []).filter(operation => visible.some(record => record.id === operation.requestId)),
           occupied: state.requests.filter(record => (user.admin||ids.has(record.transportId)) && !state.attempts.some(attempt=>attempt.requestId===record.id)&&!record.cancellation && (!record.rejection || record.override)).map(({transportId, route}) => ({transportId, to: route.to})),
           requestRoutes: allowed.map(item => ({...item, label: plain.routeLabel(item)})), approvalPolicy: access.approvalPolicy(), scheduler, overrideConfigured: override.configured()
