@@ -88,7 +88,7 @@ server.on('connection', socket => {
   socket.once('close', () => connections.delete(socket));
 });
 server.listen(Number(process.env.TD_CLIENT_PORT || publicOrigin.port || 443), process.env.TD_CLIENT_BIND || '0.0.0.0',
-  () => console.log('TD client 0.5.5 at ' + publicOrigin.origin));
+  () => console.log('TD client 0.5.6 at ' + publicOrigin.origin));
 for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
   // A connection waiting for its first TLS bytes can otherwise outlive a stop.
   const drain = setTimeout(() => {
