@@ -349,13 +349,13 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       console.log('  appeared in TD ' + Math.round((Date.now() - seen) / 100) / 10 + ' s after the release');
     });
 
-    await flow('Requester asks to move the imported transport on to PRD', async () => {
-      await waitFor('the transport waits for PRD', async () => (await alice.locator('#request-pick option').evaluateAll(list => list.map(o => o.value))).includes(prdRoute.id + ' ' + t1), 30000);
-      await pick(alice, prdRoute.id, t1);
-      assert.equal(await alice.locator('#request-where').textContent(), 'Moves into ' + prdRoute.to + ' (' + prdRoute.from + ' → ' + prdRoute.to + ') after approval.');
-      await type(alice.locator('#request [name=reason]'), 'Tested in QAS, ready for production');
-      await tap(alice.locator('#request-send'));
-      await text(alice, '#request-status', t1 + ' sent for approval.');
+    await flow('Requester asks to move the imported transport on to PRD on a phone', async () => {
+      await waitFor('the transport waits for PRD', async () => (await alicePhone.locator('#request-pick option').evaluateAll(list => list.map(o => o.value))).includes(prdRoute.id + ' ' + t1), 30000);
+      await pick(alicePhone, prdRoute.id, t1);
+      assert.equal(await alicePhone.locator('#request-where').textContent(), 'Moves into ' + prdRoute.to + ' (' + prdRoute.from + ' → ' + prdRoute.to + ') after approval.');
+      await type(alicePhone.locator('#request [name=reason]'), 'Tested in QAS, ready for production');
+      await tap(alicePhone.locator('#request-send'));
+      await text(alicePhone, '#request-status', t1 + ' sent for approval.');
       ids.prd = (await api(alice, '/api/dev')).body.requests.find(r => r.transportId === t1 && r.route.to === prdRoute.to).id;
     });
 
@@ -425,7 +425,7 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
 
     // ---- No jello: on every screen, scroll through several refresh cycles; nothing moves or is rebuilt, nothing
     // is wider than the screen ----
-    console.log('No jello: scrolling through refresh cycles on every screen at iPad and phone sizes');
+    console.log('No jello: scrolling through refresh cycles on every screen at iPad, phone and desktop sizes');
     const probe = page => page.evaluate(() => {
       const visible = [...document.querySelectorAll('main h2, main h3, main button, main label, main .record, main .tile, main p, main li')]
         .filter(element => { const box = element.getBoundingClientRect(); return element.getClientRects().length && box.bottom > 0 && box.top < innerHeight; });
@@ -462,7 +462,7 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       }
       await page.evaluate(() => { if (window.tdLive) window.tdLive.active = 5000; });
     };
-    const sizes = [['iPad portrait', 810, 1080], ['iPad portrait 768', 768, 1024], ['phone', 390, 844]];
+    const sizes = [['iPad portrait', 810, 1080], ['iPad portrait 768', 768, 1024], ['phone', 390, 844], ['desktop', 1280, 800]];
     const screens = [
       ['requester home', alice, null, true], ['approver home', pat, null, true], ['administrator home', admin, '#show-work', true],
       ['reports', admin, '#show-reports', false], ['transport management', admin, '#show-transports', false],
@@ -475,7 +475,7 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       }
       await page.setViewportSize(page === pat ? {width: 390, height: 844} : {width: 810, height: 1080});
     }
-    console.log('The largest text size (A++) fits every everyday screen at iPad and phone sizes');
+    console.log('The largest text size (A++) fits every everyday screen at iPad, phone and desktop sizes');
     for (const [name, page, nav] of [['requester home', alice, null], ['approver home', pat, null], ['administrator home', admin, '#show-work'], ['reports', admin, '#show-reports'], ['transport management', admin, '#show-transports']]) {
       if (nav) { await page.locator(nav).tap(); await sleep(1000); }
       await page.evaluate(() => { document.documentElement.dataset.text = 'extra'; });
@@ -509,13 +509,45 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
     await shot(alice, '03-requester-released', 'Requester (iPad): a transport released in SAP a moment ago is offered without reloading.');
 
     for (const [name, page] of [['requester', alicePhone]]) { await page.reload(); await page.locator('#requests-panel').waitFor({state: 'visible'}); await plainWords(page, name + ' after reload'); }
+
+    await flow('Requester changes her password on a phone and sees what she types', async () => {
+      const newPassword = 'Harbor!Maple-57-Lab', view = alicePhone.locator('#password-view');
+      await tap(alicePhone.locator('#show-password'));
+      const current = view.locator('[name=currentPassword]'), fresh = view.locator('[name=password]'), confirm = view.locator('[name=confirmPassword]');
+      assert(await current.evaluate(input => document.activeElement === input), 'the current password field is ready for typing');
+      assert.equal(await view.locator('.reveal-toggle').count(), 3, 'each of the three password fields has an eye');
+      await type(current, 'Wrong-Password-000');
+      await type(fresh, newPassword);
+      await tap(view.locator('[name=password] + .reveal-toggle'));
+      assert.equal(await fresh.getAttribute('type'), 'text', 'the new password shows');
+      assert.equal(await fresh.inputValue(), newPassword, 'exactly as typed');
+      await type(confirm, newPassword);
+      await shot(alicePhone, '11-change-password-phone', 'Change password (phone): an eye in each field shows what was typed; the result stays next to the button.');
+      await tap(alicePhone.locator('#password-save'));
+      await text(alicePhone, '#password-status', 'The current password is incorrect.');
+      assert.equal(await fresh.inputValue(), newPassword, 'a wrong current password keeps the new password typed');
+      assert.equal(await fresh.getAttribute('type'), 'password', 'a sent password is hidden again');
+      await type(current, alicePassword);
+      await tap(alicePhone.locator('#password-save'));
+      await text(alicePhone, '#sign-in', 'Password changed. Sign in with your new password.', 20000);
+      assert.equal((await api(admin, '/api/setup')).body.operational, true, 'changing a password does not lock operations');
+      await type(alicePhone.locator('#demo-sign-in [name=user]'), 'alice');
+      await type(alicePhone.locator('#demo-sign-in [name=password]'), newPassword);
+      await tap(alicePhone.locator('#demo-sign-in button:not(.reveal-toggle)'));
+      await alicePhone.locator('#requests-panel').waitFor({state: 'visible', timeout: 30000});
+      await plainWords(alicePhone, 'Requester home after the password change');
+    });
     assert.deepEqual(errors, [], 'no script errors and no browser dialogs');
     fs.mkdirSync(early, {recursive: true});
-    fs.writeFileSync(path.join(early, 'captions-everyday.txt'), captions.join('\n') + '\n');
+    // One caption list for Willy: the setup wizard's lines (test-wizard-ipad) stay, the everyday lines are replaced.
+    const captionFile = path.join(early, 'captions.txt');
+    const wizardLines = fs.existsSync(captionFile) ? fs.readFileSync(captionFile, 'utf8').split('\n').filter(line => line && !line.startsWith('everyday-')) : [];
+    fs.writeFileSync(captionFile, [...wizardLines, ...captions.sort()].join('\n') + '\n');
+    fs.rmSync(path.join(early, 'captions-everyday.txt'), {force: true});
     fs.writeFileSync(path.join('test-results', 'everyday-counts.json'), JSON.stringify({engine: engineName, flows}, null, 1));
     console.log('Taps and time per flow (' + engineName + ', touch; automation, no thinking time):');
     for (const item of flows) console.log('  ' + item.name + ': ' + item.taps + ' taps, ' + item.fields + ' fields typed, ' + item.seconds + ' s');
-    console.log('Screenshots: ' + early + ' (' + captions.length + ', captions-everyday.txt)');
+    console.log('Screenshots: ' + early + ' (' + captions.length + ' everyday, captions.txt)');
     console.log('PASS everyday screens on an iPad and a phone');
   } catch (failure) {
     if (browser) for (const context of browser.contexts()) for (const page of context.pages()) {

@@ -361,7 +361,10 @@ const oldTotals = {screens: 9, fields: OLD.reduce((n, row) => n + row[1], 0), ta
     await page.locator('#setup-start').tap();
     await page.locator('#setup-lock-status').getByText('Operations enabled').waitFor({timeout: 60000});
     assert.deepEqual(errors, [], 'no script errors on the page');
-    fs.writeFileSync(path.join(early, 'captions.txt'), captions.join('\n') + '\n');
+    // One caption list for Willy: the everyday screens' lines (test-everyday-ipad) stay, the wizard lines are replaced.
+    const captionFile = path.join(early, 'captions.txt');
+    const everydayLines = fs.existsSync(captionFile) ? fs.readFileSync(captionFile, 'utf8').split('\n').filter(line => line.startsWith('everyday-')) : [];
+    fs.writeFileSync(captionFile, [...captions, ...everydayLines].join('\n') + '\n');
     console.log('Screenshots: ' + early + ' (' + captions.length + ' with captions.txt)');
     console.log('PASS setup wizard on an iPad');
   } catch (failure) {

@@ -16,7 +16,11 @@ const revealPasswords = (() => {
       toggle.innerHTML = icon(!shown);
     };
     paint(false);
+    // Moving a focused field out of and back into the page would drop the focus (and the keyboard on a phone).
+    const focused = document.activeElement === input, start = input.selectionStart, end = input.selectionEnd;
     input.before(wrap); wrap.append(input, toggle);
+    if (focused) { input.focus({preventScroll: true}); try { input.setSelectionRange(start, end); } catch {} }
+    input.tdHide = () => { if (input.type !== 'password') { input.type = 'password'; paint(false); } };
     let hadFocus = false;
     toggle.addEventListener('pointerdown', () => { hadFocus = document.activeElement === input; });
     toggle.addEventListener('mousedown', event => event.preventDefault()); // a mouse click leaves the focus in the field
@@ -32,6 +36,8 @@ const revealPasswords = (() => {
   }
   const scan = root => { if (root.matches?.('input[type=password]')) fit(root); root.querySelectorAll?.('input[type=password]').forEach(fit); };
   scan(document);
+  // Sent or cleared: the password is hidden again, so it is never left on screen and password managers see it.
+  for (const type of ['submit', 'reset']) document.addEventListener(type, event => { for (const input of event.target.querySelectorAll?.('input[data-reveal]') || []) input.tdHide?.(); }, true);
   new MutationObserver(records => { for (const record of records) for (const added of record.addedNodes) if (added.nodeType === 1) scan(added); })
     .observe(document.documentElement, {childList: true, subtree: true});
   return scan;

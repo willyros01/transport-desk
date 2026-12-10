@@ -57,6 +57,16 @@
       <button id="show-transports" class="secondary" type="button" hidden>Transport management</button>
       <button id="show-override" class="secondary" type="button" hidden>Approve with override token</button>
     </nav>
+    <section id="password-view" class="card" hidden>
+      <h2>Change your password</h2>
+      <form id="password-form">
+        <label>Current password<input name="currentPassword" type="password" autocomplete="current-password" required maxlength="256"></label>
+        <label>New password (12 or more characters)<input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></label>
+        <label>Confirm new password<input name="confirmPassword" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></label>
+        <div class="actions"><button id="password-save">Change password</button><button id="password-cancel" type="button" class="secondary">Cancel</button></div>
+        <p id="password-status" class="feedback" role="status" aria-live="polite"></p>
+      </form>
+    </section>
     <section id="override-view" class="card" hidden>
       <h2>Approve with override token</h2>
       <p>Your signed-in identity and mandatory reason will be recorded. Enter the request reference supplied by its requester.</p>

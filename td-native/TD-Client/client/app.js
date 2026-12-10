@@ -25,7 +25,11 @@ const revealPasswords = (() => {
       toggle.innerHTML = icon(!shown);
     };
     paint(false);
+    // Moving a focused field out of and back into the page would drop the focus (and the keyboard on a phone).
+    const focused = document.activeElement === input, start = input.selectionStart, end = input.selectionEnd;
     input.before(wrap); wrap.append(input, toggle);
+    if (focused) { input.focus({preventScroll: true}); try { input.setSelectionRange(start, end); } catch {} }
+    input.tdHide = () => { if (input.type !== 'password') { input.type = 'password'; paint(false); } };
     let hadFocus = false;
     toggle.addEventListener('pointerdown', () => { hadFocus = document.activeElement === input; });
     toggle.addEventListener('mousedown', event => event.preventDefault()); // a mouse click leaves the focus in the field
@@ -41,6 +45,8 @@ const revealPasswords = (() => {
   }
   const scan = root => { if (root.matches?.('input[type=password]')) fit(root); root.querySelectorAll?.('input[type=password]').forEach(fit); };
   scan(document);
+  // Sent or cleared: the password is hidden again, so it is never left on screen and password managers see it.
+  for (const type of ['submit', 'reset']) document.addEventListener(type, event => { for (const input of event.target.querySelectorAll?.('input[data-reveal]') || []) input.tdHide?.(); }, true);
   new MutationObserver(records => { for (const record of records) for (const added of record.addedNodes) if (added.nodeType === 1) scan(added); })
     .observe(document.documentElement, {childList: true, subtree: true});
   return scan;
@@ -603,14 +609,18 @@ async function initialize() {
   $('#company-interaction').textContent = 'Company sign-in needs attention. Use company sign-in, or your separate local account if you have one.';
   if (!session.user) {
     try {
-      if (sessionStorage.getItem('td-sign-out-result')) {
+      const result = sessionStorage.getItem('td-sign-out-result');
+      if (result) {
         sessionStorage.removeItem('td-sign-out-result');
-        notice('Signed out.',false,$('#sign-in h2'));
+        notice(result === 'password' ? 'Password changed. Sign in with your new password.' : 'Signed out.',false,$('#sign-in h2'));
       }
     } catch {}
     return;
   }
-  $('#session').replaceChildren(node('span', session.user.name), action('Sign out', async () => {
+  const passwordButton = node('button', 'Change password', 'secondary');
+  passwordButton.type = 'button'; passwordButton.id = 'show-password'; passwordButton.hidden = session.user.authType !== 'local';
+  passwordButton.addEventListener('click', () => openPasswordChange(!$('#password-view').hidden));
+  $('#session').replaceChildren(node('span', session.user.name), passwordButton, action('Sign out', async () => {
     await api('/auth/logout', {});
     try { sessionStorage.setItem('td-sign-out-result','1'); } catch {}
     location.reload();
@@ -846,6 +856,30 @@ $('#worker').addEventListener('click', () => {
   show($('#worker'), false); show($('#import-confirm'), true); say($('#worker-status'), '');
 });
 $('#import-cancel').addEventListener('click', () => { show($('#import-confirm'), false); say($('#worker-status'), 'Nothing was imported.'); paintPlan(); });
+// Change password (local accounts): a small card above the current screen; after the change TD signs out and the
+// person signs in with the new password.
+function openPasswordChange(close = false) {
+  const view = $('#password-view'), passwordForm = $('#password-form');
+  if (close) { passwordForm.reset(); say($('#password-status'), ''); show(view, false); return; }
+  show(view, true); view.scrollIntoView({block: 'nearest'}); passwordForm.elements.currentPassword.focus({preventScroll: true});
+}
+$('#password-cancel').addEventListener('click', () => openPasswordChange(true));
+for (const button of document.querySelectorAll('nav button')) button.addEventListener('click', () => openPasswordChange(true));
+$('#password-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const passwordForm = event.currentTarget, button = $('#password-save'), status = $('#password-status'), fields = passwordForm.elements;
+  if (button.disabled) return;
+  if (fields.password.value !== fields.confirmPassword.value) { say(status, 'The new password and its confirmation differ. Type the same new password twice.', 'error'); fields.confirmPassword.focus(); return; }
+  busyButton(button, true); say(status, 'Changing your password…');
+  try {
+    await api('/auth/password', Object.fromEntries(new FormData(passwordForm)));
+    passwordForm.reset();
+    say(status, 'Password changed. Sign in with your new password.', 'ok');
+    try { sessionStorage.setItem('td-sign-out-result', 'password'); } catch {}
+    location.reload();
+  } catch (error) { say(status, error.message, 'error'); }
+  finally { busyButton(button, false); }
+});
 initialize().catch(error => notice(error.message, true));
 
 $('#override-token-form').addEventListener('submit', async event => {

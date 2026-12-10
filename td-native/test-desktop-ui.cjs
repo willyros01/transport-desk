@@ -164,9 +164,14 @@ function control(action, input = {}, where = payload) {
     assert.equal(await labField.inputValue(), 'test-only-pass');
     console.log('PASS the simulator window shows and hides the lab password with the eye');
     await simulator.locator('#simStart input').fill('test-only-pass');
+    await labEye.click();
+    assert.equal(await labField.getAttribute('type'), 'text');
     await simulator.locator('#simStart button:not(.reveal-toggle)').click();
     const stop = simulator.locator('#simStop');
     await simulator.locator('#simStop + .action-feedback').getByText('Landscape started successfully.').waitFor();
+    assert.equal(await labField.getAttribute('type'), 'password', 'a sent password is hidden again');
+    assert.equal(await labEye.getAttribute('aria-label'), 'Show password');
+    console.log('PASS a shown lab password is hidden again once it is sent');
     await stop.click();
     await simulator.locator('#simStop + .action-feedback.error').getByText('Shutdown check failed.',{exact:false}).waitFor();
     assert(await stop.isEnabled());
@@ -213,6 +218,17 @@ function control(action, input = {}, where = payload) {
         const field = window.locator('#adminRecovery [name=password]');
         await field.fill('New-Admin-Password-1'); await window.locator('#adminRecovery [name=password] + .reveal-toggle').click();
         assert.equal(await field.getAttribute('type'), 'text'); assert.equal(await field.inputValue(), 'New-Admin-Password-1');
+        const box = await field.boundingBox();
+        await window.locator('#adminRecovery [name=password] + .reveal-toggle').click();
+        assert.equal(await field.getAttribute('type'), 'password'); assert.deepEqual(await field.boundingBox(), box, 'nothing moves');
+        await window.locator('#adminRecoveryForm [name=confirmPassword] + .reveal-toggle').click();
+        assert.equal(await window.locator('#adminRecoveryForm [name=confirmPassword]').getAttribute('type'), 'text');
+        assert.equal(await window.locator('#adminRecoveryForm .action-feedback').count(), 0, 'the eye does not submit the form');
+      }
+      if (component === 'owner') {
+        // Fields of the second owner form (issue keys) also have their eye once shown.
+        const passphrases = await window.locator('#issue [name=passphrase] + .reveal-toggle[type=button]').count();
+        assert.equal(passphrases, 1, 'the key issuing passphrase has an eye');
       }
       await window.close();
       console.log('PASS ' + component + ' window: ' + fields.length + ' password field(s), each with a show/hide eye');
