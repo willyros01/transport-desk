@@ -19,3 +19,9 @@ button{padding:.38rem .58rem}
 #serviceForm{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 .6rem}
 #serviceForm button,#serviceForm .action-feedback{grid-column:1/-1;justify-self:start}
 @media(max-width:650px){#serviceForm{grid-template-columns:minmax(0,1fr)}}
+#serviceForm .choice,#serviceForm #otherDevicesInfo,#serviceForm details{grid-column:1/-1}
+.choice{display:flex;gap:.5rem;align-items:center}
+.choice input{width:auto;display:inline;transform:scale(1.4);margin:0 .3rem}
+#otherDevicesInfo,#simNote{margin:.2rem 0;padding:.5rem .85rem;border-radius:9px;background:#30435a;color:#fff;overflow-wrap:anywhere}
+details summary{cursor:pointer;margin:.4rem 0}
+#serviceStatus.warning,#simStatus.warning{background:#7a5a12;color:#fff}

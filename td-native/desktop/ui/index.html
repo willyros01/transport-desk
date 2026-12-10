@@ -7,12 +7,13 @@
 <form id="prepare"><h3>Public verification key — owner build setup only</h3><button>Show public authority</button><label>Public key for release builder<textarea id="authorityOut" readonly></textarea></label></form>
 <form id="issue"><h3>Generate license and administrator keys</h3><label>Organization<input name="organization" required></label><label>Validity in days (0 = no expiry)<input name="days" type="number" min="0" max="3650" value="0"></label><label>Owner passphrase<input name="passphrase" type="password" required></label><button>Generate both keys</button></form>
 <div id="result" hidden><label>License key<textarea readonly id="key"></textarea></label><button id="copyLicense">Copy License Key</button><label>Administrator setup key<textarea readonly id="adminKey"></textarea></label><button id="copyAdmin">Copy Administrator Key</button></div></section>
-<section id="simulator" hidden><h2>SAP laboratory</h2><p id="simStatus"></p>
+<section id="simulator" hidden><h2>SAP laboratory</h2><p id="simStatus" role="status" aria-live="polite"></p><p id="simNote" hidden></p>
 <form id="simStart"><label>Lab-only RFC password<input name="password" type="password" minlength="8" required></label><button>Start DEV, QAS and PRD</button></form>
 <button id="simStop" type="button">Stop landscape</button>
 <form id="simGenerate"><label>Random transports<input name="count" type="number" min="1" max="500" value="100" required></label><button>Generate transports</button></form><p>Transport Organizer: http://127.0.0.1:8780 on this computer.</p></section>
-<section id="service" hidden><h2>Network configuration</h2><p id="serviceStatus"></p>
-<form id="serviceForm"><label>Listening address<select name="bind"></select></label><label>Browser HTTPS address<input name="publicOrigin" required></label><label>TD Server HTTPS address<input name="serverUrl" required></label><label>Server public CA certificate file<input name="serverCaCert"></label><button>Confirm configuration</button></form>
+<section id="service" hidden><h2>Network configuration</h2><p id="serviceStatus" role="status" aria-live="polite"></p>
+<form id="serviceForm" novalidate><label class="choice"><input type="checkbox" name="otherDevices" id="otherDevices"> Use from other devices on my network (iPad, phone)</label><p id="otherDevicesInfo" hidden></p><label>Browser HTTPS address<input name="publicOrigin" required></label>
+<details id="moreSettings"><summary>More settings</summary><label>Listening address<select name="bind"></select></label><label id="serverUrlField">TD Server HTTPS address<input name="serverUrl" required></label><label id="serverCaField">Server public CA certificate file<input name="serverCaCert"></label></details><button>Confirm configuration</button></form>
 <div class="service-controls"><button id="serviceStart">Start background service</button><button id="serviceStop">Stop service</button><button id="serviceRefresh">Check status</button></div><p id="serviceAddress"></p>
 <details id="adminRecovery" hidden>
   <summary>Reset a local administrator password</summary>
