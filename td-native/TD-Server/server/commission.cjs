@@ -251,9 +251,10 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     state.reopenedBy = actor.id; state.changedAt = new Date().toISOString();
     write(file, state); startupPassed = false; watch(); return status();
   }
+  const restartPending = (state = load()) => Boolean(state.commissioned && state.commissioned.fingerprint === fingerprint() && !startupPassed);
   function status() {
     const state = load(), current = fingerprint(), lock = lockReason(), view = wizard(state);
-    return {...state, wizardStep: view.step, steps, wizard: view, proofRun, startupRunning, startupPassed, operational: !lock.locked, needsSetup: lock.locked,
+    return {...state, wizardStep: view.step, steps, wizard: view, proofRun, restartPending: restartPending(state), startupRunning, startupPassed, operational: !lock.locked, needsSetup: lock.locked,
       lockReason: lock.reason, lockDetails: lock.details, lastLock,
       startup: {attempts: startup.attempts, firstAttemptAt: startup.firstAttemptAt, lastAttemptAt: startup.lastAttemptAt, nextAttemptAt: startup.nextAttemptAt, lastFailure: startup.lastFailure, alertedAt: startup.alertedAt},
       certificate: certificateCheck(),
@@ -272,6 +273,9 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
   async function validate(actor, internal = false, {persist = true} = {}) {
     if (!actor?.admin) throw error(403, 'Administrator access required.');
     if (!internal && load().wizardStep !== FINISH) throw error(409, 'Finish the earlier setup screens first.');
+    if (!internal && startupRunning) throw error(409, 'TD is checking SAP and email after a restart. Wait a moment.');
+    // A validated setup only waiting for its startup checks is retried, never reopened by an automatic check run.
+    if (!internal && restartPending()) { await startupAttempt(); return status(); }
     const checks = [];
     const check = (id, label, passed, detail) => checks.push({id, label, passed: Boolean(passed), detail});
     const state = load();
@@ -477,7 +481,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
       const result = await validate(actor, true, {persist: false});
       const failed = result.checks.filter(check => !check.passed);
       if (failed.length) throw error(503, failed.map(check => check.label + ': ' + check.detail).join(' '));
-      if (result.fingerprint !== load().commissioned?.fingerprint) throw error(409, 'The setup changed during the startup checks.');
+      if (result.fingerprint !== load().commissioned?.fingerprint) throw error(409, 'The setup changed during the startup checks: ' + changes(load().commissioned?.decisions, decisions()).join(' '));
       startupPassed = true; startup.lastFailure = null;
       console.log('Startup checks passed; operations are available.');
     } catch (failure) {
