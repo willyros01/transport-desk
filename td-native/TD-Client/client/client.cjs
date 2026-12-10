@@ -87,8 +87,20 @@ server.on('connection', socket => {
   connections.add(socket);
   socket.once('close', () => connections.delete(socket));
 });
-server.listen(Number(process.env.TD_CLIENT_PORT || publicOrigin.port || 443), process.env.TD_CLIENT_BIND || '0.0.0.0',
-  () => console.log('TD client 0.5.6 at ' + publicOrigin.origin));
+// Renew a TD-made certificate (same local CA) at start and once a day when fewer than 30 days remain;
+// the new certificate is loaded without a restart. Company certificates are left alone.
+async function renewCertificate() {
+  try {
+    const result = await require('../shared/certificates.cjs').renewIfDue({key: process.env.TD_TLS_KEY, cert: process.env.TD_TLS_CERT, days: Number(process.env.TD_CERT_RENEW_DAYS || 30)});
+    if (result.renewed) {
+      server.setSecureContext({key: fs.readFileSync(process.env.TD_TLS_KEY), cert: fs.readFileSync(process.env.TD_TLS_CERT), minVersion: 'TLSv1.2'});
+      console.log('HTTPS certificate renewed with the same local CA; valid until ' + result.validTo + '.');
+    }
+  } catch (failure) { console.error('Certificate renewal check failed: ' + failure.message); }
+}
+setInterval(renewCertificate, Number(process.env.TD_CERT_CHECK_MS || 86_400_000)).unref();
+renewCertificate().finally(() => server.listen(Number(process.env.TD_CLIENT_PORT || publicOrigin.port || 443), process.env.TD_CLIENT_BIND || '0.0.0.0',
+  () => console.log('TD client 0.5.6 at ' + publicOrigin.origin)));
 for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
   // A connection waiting for its first TLS bytes can otherwise outlive a stop.
   const drain = setTimeout(() => {
