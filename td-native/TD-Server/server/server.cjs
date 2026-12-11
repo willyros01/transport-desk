@@ -266,11 +266,15 @@ async function start() {
   async function importChosen(user, input) {
     const target = input.target, ids = Array.isArray(input.requestIds) ? input.requestIds : [];
     if (typeof target !== 'string' || !/^[A-Z][A-Z0-9]{2}\/\d{3}$/.test(target) || !ids.length || ids.length > 50 || new Set(ids).size !== ids.length) throw model.error(400, 'Choose the transports to import.');
+    // Who may import is decided first, before anything about the transports is looked up or reported.
+    if (!user.admin && !model.landscape.routes.some(route => route.to === target && access.permitted(user, route.id, 'import'))) throw model.error(403, 'You may not import transports into ' + target + '.');
     return serialized(async () => {
       await refreshBackend();
       commission.assertOperational();
       // The automatic import may have taken some of them meanwhile: those are reported as they finished.
       const due = new Map(dueRequests().map(record => [record.id, record])), finished = new Map(model.snapshot().attempts.map(item => [item.requestId, item]));
+      const theirs = id => { const record = due.get(id) || model.snapshot().requests.find(item => item.id === id); return !record || mayImport(user, record); };
+      if (!ids.every(theirs)) throw model.error(403, 'You may not import these transports into ' + target + '.');
       const records = ids.filter(id => !finished.has(id)).map(id => due.get(id) || (() => { throw model.error(409, 'One of the chosen transports is no longer approved and waiting. Look at the list again.'); })());
       if (records.some(record => record.route.to !== target || !mayImport(user, record))) throw model.error(403, 'You may not import these transports into ' + target + '.');
       const outcome = records.length ? await importGroupsNow(importGroups(records), records.length > 1 ? 'Import All by ' + user.name : 'Import by ' + user.name, user) : {code: 0, output: '', results: []};
