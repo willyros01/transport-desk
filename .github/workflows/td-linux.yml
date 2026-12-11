@@ -76,6 +76,7 @@ jobs:
         run: TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" node test-e2e-live.cjs
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: td-linux-0.5.6-${{ matrix.runner }}-customer
           path: |
             td-native/desktop/release-stage/client/
@@ -84,6 +85,7 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
           name: td-linux-0.5.6-${{ matrix.runner }}-owner
           path: td-native/desktop/release-stage/owner/
           if-no-files-found: error

@@ -44,6 +44,7 @@ function Install-Silent($exe) {
 function Install-Interactive($exe, $role) {
   $p = Start-Process -FilePath $exe -PassThru
   $pages = New-Object System.Collections.Generic.List[string]
+  $tick = 0
   $deadline = (Get-Date).AddMinutes(4)
   while (!$p.HasExited) {
     if ((Get-Date) -gt $deadline) { $p | Stop-Process -Force; throw "TD-$role installer did not finish. Pages seen: $($pages -join ' > ')" }
@@ -51,7 +52,11 @@ function Install-Interactive($exe, $role) {
     # The installer window may belong to a helper process, so find it by its title, not by process number.
     $all = $UIA::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)
     $windows = @($all | Where-Object { $_.Current.Name -match "TD-$role" -or $_.Current.ProcessId -eq $p.Id })
-    if (!$windows -and ((Get-Date).Second % 20 -eq 0)) { Write-Host "Waiting for the TD-$role installer window. Open windows: $(($all | ForEach-Object { $_.Current.Name }) -join ' | ')" }
+    $tick++
+    if (!$windows -and ($tick % 15 -eq 1)) {
+      $titles = (Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { "$($_.Name)[$($_.Id)]: $($_.MainWindowTitle)" }) -join ' | '
+      Write-Host "Waiting for the TD-$role installer window (installer process $($p.Id)). Automation sees: $(($all | ForEach-Object { $_.Current.Name }) -join ' | '). Windows with titles: $titles"
+    }
     foreach ($window in $windows) {
       $buttonCond = New-Object Windows.Automation.PropertyCondition($UIA::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
       $buttons = $window.FindAll([Windows.Automation.TreeScope]::Descendants, $buttonCond)

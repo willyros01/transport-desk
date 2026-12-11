@@ -8,6 +8,7 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+  actions: read
 jobs:
   linux_amd64:
     name: linux_amd64
@@ -35,7 +36,7 @@ jobs:
           python -m venv TD-Simulator/.venv
           TD-Simulator/.venv/bin/python -m pip install --no-index --find-links TD-Simulator/rfc-wheels --require-hashes -r TD-Simulator/rfc-wheels/requirements.txt
           npm install --no-save playwright
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium webkit
           node test-install.cjs
           node test-tls.cjs
           node test-onboarding-handler.cjs
@@ -45,6 +46,8 @@ jobs:
           node test-desktop-service.cjs
           node test-desktop-ui.cjs
           node test-e2e-live.cjs
+          node test-wizard-ipad.cjs
+          node test-everyday-ipad.cjs
   windows:
     name: windows
     runs-on: windows-latest
@@ -91,6 +94,7 @@ jobs:
           name: td-installer-windows-latest-server
           path: td-native/desktop/release-stage/server/
           if-no-files-found: error
+          retention-days: 1
       - name: Build client
         env:
           TD_COMPONENT: client
@@ -108,6 +112,7 @@ jobs:
           name: td-installer-windows-latest-client
           path: td-native/desktop/release-stage/client/
           if-no-files-found: error
+          retention-days: 1
       - name: Build simulator
         env:
           TD_COMPONENT: simulator
@@ -125,6 +130,7 @@ jobs:
           name: td-installer-windows-latest-simulator
           path: td-native/desktop/release-stage/simulator/
           if-no-files-found: error
+          retention-days: 1
       - name: Build owner
         env:
           TD_COMPONENT: owner
@@ -142,6 +148,7 @@ jobs:
           name: td-installer-windows-latest-owner
           path: td-native/desktop/release-stage/owner/
           if-no-files-found: error
+          retention-days: 1
       - name: Exercise all four Windows installed payloads
         working-directory: td-native
         run: |
@@ -149,6 +156,16 @@ jobs:
           npx playwright install chromium
           mkdir -p test-results
           TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" node test-e2e-live.cjs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48406896792
+          pattern: td-installer-windows-latest-*
+          path: ${{ runner.temp }}/previous
+      - name: Windows shortcuts - install over 0.5.5 through every page, Start menu, all four side by side
+        shell: pwsh
+        working-directory: td-native/desktop
+        run: scripts/test-windows-shortcuts.ps1 -Installers release-stage -Previous "$env:RUNNER_TEMP/previous" -Version 0.5.6
   mac_universal:
     name: mac_universal
     runs-on: macos-26
@@ -324,6 +341,7 @@ jobs:
           name: td-notarized-mac-server
           path: td-native/desktop/signed-server/
           if-no-files-found: error
+          retention-days: 1
       - name: Build client
         env:
           TD_COMPONENT: client
@@ -446,6 +464,7 @@ jobs:
           name: td-notarized-mac-client
           path: td-native/desktop/signed-client/
           if-no-files-found: error
+          retention-days: 1
       - name: Build simulator
         env:
           TD_COMPONENT: simulator
@@ -568,6 +587,7 @@ jobs:
           name: td-notarized-mac-simulator
           path: td-native/desktop/signed-simulator/
           if-no-files-found: error
+          retention-days: 1
       - name: Build owner
         env:
           TD_COMPONENT: owner
@@ -690,6 +710,7 @@ jobs:
           name: td-notarized-mac-owner
           path: td-native/desktop/signed-owner/
           if-no-files-found: error
+          retention-days: 1
       - name: Install notarized universal candidates and validate together
         working-directory: td-native
         run: |
@@ -711,6 +732,7 @@ jobs:
             pgrep -f "$target/Contents/MacOS/$executable"
             pkill -f "$target/Contents/MacOS/$executable"
             ditto "$target/Contents/Resources/payload" "$RUNNER_TEMP/td-installed/$component"
+            bash desktop/scripts/test-mac-launch.sh "$target" "$component"
           done
           keychain="$RUNNER_TEMP/td-acceptance.keychain-db"
           password=$(openssl rand -hex 32)

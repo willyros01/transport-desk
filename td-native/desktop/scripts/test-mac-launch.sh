@@ -22,6 +22,8 @@ check() {
   local mode="$1" pid="$2" expect_translated="$3"
   for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null && break; sleep 0.5; done
   kill -0 "$pid" 2>/dev/null || { echo "FAIL: $title ($mode) did not start"; return 1; }
+  # arch(1) runs natively until it hands over to the app; wait until the process is the app itself.
+  for _ in $(seq 1 30); do ps -p "$pid" -o comm= | grep -q "$exe" && break; sleep 0.5; done
   flags=$(ps -o flags= -p "$pid" | tr -d ' ')
   translated=$(( (16#${flags:-0} & 0x20000) != 0 ))
   if [ "$translated" != "$expect_translated" ]; then echo "FAIL: $title ($mode) ran with the wrong processor type (flags $flags)"; return 1; fi
