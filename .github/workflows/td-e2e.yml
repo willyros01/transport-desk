@@ -13,6 +13,10 @@ on:
         type: boolean
         default: false
         description: Try the new Windows shortcut and Mac launch checks on the accepted 0.5.5 installers (no build)
+      keep_windows_from_run:
+        type: string
+        default: ''
+        description: Optional build run whose Windows installers are kept 8 days for the next version's upgrade check
       new_installers_run:
         type: string
         default: ''
@@ -25,7 +29,7 @@ permissions:
   actions: read
 jobs:
   regression:
-    if: ${{ !inputs.installer_trial }}
+    if: ${{ !inputs.installer_trial && inputs.keep_windows_from_run == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     defaults:
@@ -163,3 +167,24 @@ jobs:
           npm install --no-save playwright
           npx playwright install chromium
           TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" TD_NATIVE_MAC_CI=1 node test-e2e-live.cjs
+  keep_windows_installers:
+    name: Keep this version's Windows installers for the next upgrade check
+    if: ${{ inputs.keep_windows_from_run != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        role: [server, client, simulator, owner]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.keep_windows_from_run }}
+          name: td-installer-windows-latest-${{ matrix.role }}
+          path: keep
+      - uses: actions/upload-artifact@v4
+        with:
+          name: td-installer-windows-latest-${{ matrix.role }}
+          path: keep/
+          if-no-files-found: error
+          retention-days: 8
