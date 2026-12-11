@@ -105,7 +105,7 @@ TD Owner runs only on the licence issuer's own computer. It makes two keys for e
 1. Open TD Owner. The first time only, type an owner passphrase (16 or more characters) twice and press **Initialize authority**.
 2. Under **Generate license and administrator keys**, type the organization name, the validity in days (0 = no expiry) and the owner passphrase.
 3. Press **Generate both keys**.
-4. Press **Copy License Key** and **Copy Administrator Key** and give both keys to the person who installs TD.
+4. Press **Copy Licence Key** and **Copy Administrator Key** and give both keys to the person who installs TD.
 
 ![TD Owner, first use: create the owner authority with a passphrase typed twice.](images/owner-init.png){w=70}
 
@@ -132,7 +132,7 @@ TD checks both keys before it saves anything. You are signed in and taken to Set
 
 - **Without company sign-in:** type your SAP login name and password and press **Sign in**.
 - **With company sign-in (SSO):** press the one big button. Its name comes from your company's sign-in provider: "Sign in with Microsoft", "Sign in with Okta", "Sign in with Google", "Sign in with OneLogin", "Sign in with Ping", or otherwise "Sign in with your company account". Below it, **Sign in with SAP user and password instead** shows the password form.
-- **Forgot your password?** An administrator's password is reset in the TD Server window (section 4.8). For other people, **Send link again** on the People page works only while the person has not set a password yet. In 0.5.6 there is no screen to reset a password a person has already set.
+- **Forgot your password?** Ask an administrator. On the People page they press **Send password reset link** on your line; TD emails you a link to choose a new password (section 3.4). Your old password keeps working until you use the link. An administrator who cannot sign in at all resets their own password in the TD Server window (section 4.8).
 
 ![Sign in without company sign-in: SAP login name and password.](images/sign-in.png){w=70}
 
@@ -140,7 +140,7 @@ TD checks both keys before it saves anything. You are signed in and taken to Set
 
 ## 3.4 New people set their own password
 
-When an administrator adds a person with a local password, TD emails them "Transport Desk: set your password". The email names their user ID (their SAP login name). The link works once and expires after 7 days.
+When an administrator adds a person with a local password, TD emails them "Transport Desk: set your password". A password reset link from the People page arrives as "Transport Desk: reset your password" and works the same way. The email names their user ID (their SAP login name). The link works once and expires after 7 days.
 
 1. Open the link in the email.
 2. Type a new password (12 or more characters).
@@ -416,7 +416,7 @@ Roles apply to every route that is switched on.
 
 Never both at once. Switching moves the waiting requests to the new channel.
 
-**Other links on a person's line:** **Send link again** (a new set-password link, for people who have not set a password yet) and **Remove** (tap twice: Remove, then Confirm remove). Removing switches the person off.
+**Other links on a person's line (local password):** **Send link again** (a new set-password link, while the person has not set a password yet), or **Send password reset link** (once they have a password: TD emails a link to choose a new one; the old password works until the link is used). **Remove** (tap twice: Remove, then Confirm remove) switches the person off.
 
 **Continue.** You need at least one requester and one approver who is not that requester. Each person needs their own email address: TD does not send approval emails to an address that two enabled people share. Press **Continue**.
 
@@ -502,7 +502,7 @@ Administrators open setup again from **Setup** in the top menu. The four steps s
 - **These never pause anything:** adding a requester, anyone changing a password, a new SAP password for the RFC user, and Microsoft's automatic token refresh.
 - After a pause, a yellow line at the top says what changed, with **Review and confirm**. Finish shows "What changed: …", runs the checks again (no new test import unless a route or the SAP connection changed), and offers **Confirm changes and resume**. When nothing is paused the button reads **Back to Transports**.
 
-![After a saved change: People shows that operations are paused and why, with Review and confirm.](images/people-switch.png)
+![After a saved change: People shows that operations are paused and why, with Review and confirm. ALICE, who has a password, has Send password reset link; CAROL and ELENA, who have not set one yet, have Send link again.](images/people-switch.png)
 
 ![Finish names what changed, runs the checks again and asks for one confirmation: Confirm changes and resume.](images/confirm-change.png)
 
@@ -531,10 +531,11 @@ You see **only transports you created in SAP** (your SAP user is their owner) th
 1. Open **My released transports**. Each line shows the transport number, its description, when it was released and the next route, for example "next: DEV/100 → QAS/200".
 2. Tick the transports you want moved.
 3. Type a **Reason**. The approver reads it.
-4. Press **Request Import (n)** (n = how many you ticked).
-5. Follow your requests under **My requests**.
+4. Optional: choose a date and time in **Not before (optional)** if the transport must not be imported earlier. Leave it empty to import at the next automatic import after approval.
+5. Press **Request Import (n)** (n = how many you ticked).
+6. Follow your requests under **My requests**.
 
-After a transport has been imported into QAS, it appears again when it waits for the next move, for example "next: QAS/200 → PRD/300". The screen asks only for a reason; the transport imports at the next automatic import after it is approved.
+After a transport has been imported into QAS, it appears again when it waits for the next move, for example "next: QAS/200 → PRD/300". The approver sees the "Not before" time in the email ("Imports: at … once approved").
 
 **Withdraw:** while a request waits for approval or for its import, tap **Withdraw**, then **Confirm withdraw**.
 
@@ -552,7 +553,7 @@ After a transport has been imported into QAS, it appears again when it waits for
 | Withdrawn | You took the request back. |
 | Result uncertain | TD could not confirm the result. Check the import log in SAP. TD will not import it again by itself. |
 
-![Requester: only transports she created in SAP; tick, one reason, Request Import (3).](images/requester-ask.png)
+![Requester: only transports she created in SAP; tick, one reason, an optional Not before date and time, Request Import (3).](images/requester-ask.png)
 
 ![Requester: My requests in SAP words: Imported · Return code 0, Rejected with the reason, Withdrawn.](images/requester-status.png)
 
@@ -606,7 +607,7 @@ Movers (and administrators) see **Approved transports**: one queue per target sy
 3. Watch each transport: Waiting → Importing… (with a bar) → "Imported · Return code 0" or "Failed · (plain reason)".
 4. A line under the queue sums up, for example "Imported 2 transports into QAS/200."
 
-The selected transports go to SAP together in one import call; SAP's transport system (STMS) imports them in its own order (chapter 10). The importing progress cannot be captured in a still picture; the pictures show the queue before and after.
+The selected transports go to SAP together in one import call, in the order they were approved; SAP's transport system (STMS/tp) decides the final import order (chapter 10). Only movers and administrators may import: TD checks this before anything is looked up or sent. The importing progress cannot be captured in a still picture; the pictures show the queue before and after.
 
 ![Mover: one queue per system; only approved transports, in approval order, all selected; Import All.](images/mover.png)
 
@@ -645,7 +646,7 @@ Password changes, adding requesters and Microsoft's token refresh never pause an
 
 ## 9.2 What you see and how to resume
 
-1. Every enabled administrator gets **one email per pause** ("Transport Desk is locked") with the reason.
+1. Every enabled administrator gets **one email per pause** ("Transport Desk is locked") with the reason and what to do: open Setup and press Confirm changes and resume.
 2. In Transport Desk, a yellow line at the top says why. Other people see "Transport Desk is paused until an administrator confirms the setup."
 3. An administrator taps **Review and confirm** (or opens **Setup > Finish**), reads "What changed", and presses **Confirm changes and resume**. Nothing is imported while TD is paused.
 
@@ -665,12 +666,13 @@ After TD Server starts, the yellow line says "TD is checking SAP and email after
 
 When several approved transports for the same target system are due, TD sends them to SAP **together, in one call** of the SAP function CTS_API_IMPORT_CHANGE_REQUEST. This happens both in the automatic import and when a mover presses Import All.
 
-- TD collects them **in approval order** and records that order.
-- TD Server's SAP connector checks that every transport is in the target's import queue and hands them to SAP in the order they stand in that import queue. SAP's transport program (tp) then imports them.
+- TD sends them **in approval order, exactly as approved**. TD does not re-sort them; SAP's transport program (tp) decides the import sequence.
+- Before the call, TD checks that every transport is in the target's import queue and has no earlier import history there.
+- Before any import, TD checks who is asking: Import All is only for movers and administrators, and only for targets they may import into. Requests themselves are made only by requesters, for their own transports.
 - After the call, TD reads SAP's import log (table TPALOG) for **each** transport and records its return code.
 - If the result of a transport cannot be confirmed, TD marks it "Result uncertain" and **never sends it again by itself**.
 
-> **SAP Basis must confirm** on the real SAP system that one CTS_API_IMPORT_CHANGE_REQUEST call with several transports keeps them as **one tp import run in queue order**.
+> **SAP Basis must confirm** on the real SAP system that one CTS_API_IMPORT_CHANGE_REQUEST call with several transports keeps them as **one tp import run**, and in which order tp then imports them (TD sends them in approval order).
 
 **SAP import queue quirk (for Basis).** In standard STMS the import queue keeps its own order, and tp may treat transports imported on their own differently from an "Import All" (depending on the import options, a transport imported alone can stay in the queue and be imported again by a later STMS Import All). The queue reading function TMW_GET_LOCAL_TP_BUFFER also needs SAP note 996613 so that stop marks in the queue are reported correctly. During commissioning, compare TD's queues with STMS (chapter 14).
 
@@ -742,7 +744,7 @@ Give this list to SAP Basis.
 4. Confirm SAP note **996613** (TMW_GET_LOCAL_TP_BUFFER stop-mark fix) is in place in every system.
 5. Give TD the connection values: system ID, client, system number, host (and port or SNC if used) of the first system.
 6. Run an authorization trace (STAUTHTRACE) during TD's setup checks, the test import and an Import All, and adjust the roles.
-7. Confirm that several transports in one CTS_API_IMPORT_CHANGE_REQUEST call run as one tp import in queue order (chapter 10).
+7. Confirm that several transports in one CTS_API_IMPORT_CHANGE_REQUEST call run as one tp import, and which order tp uses (TD sends approval order; chapter 10).
 8. **Compare TD's queue with STMS during commissioning:** the transports TD shows must match the STMS import queue of each system.
 9. Use a dedicated test transport for the test import in an authorized test landscape before production use, and check its import log in STMS.
 
@@ -770,7 +772,7 @@ Read the message next to the buttons (section 4.4). Common causes:
 | Operations paused | Read the yellow line; an administrator confirms under Setup > Finish (chapter 9). |
 | Logon failed … wrong password | Company: SAP Basis checks the RFC user. Lab: section 6.3. |
 | Test email does not arrive | Check the mailbox address and the app password (not the normal password); press Send again. For Gmail, iCloud, Outlook.com and Yahoo an app password is required. |
-| A person cannot sign in | Never set a password: Send link again on the People page. Administrator: reset the password in TD Server (section 4.8). |
+| A person cannot sign in | On the People page: Send link again (no password yet) or Send password reset link (forgotten password). Administrator who cannot sign in: reset the password in TD Server (section 4.8). |
 | A requester sees no transports | Their account needs the SAP user that owns the transports; the transports must be released and waiting in the next import queue. |
 | An approver gets no emails | Check that their approval switch is Email, and that no other enabled person uses the same email address. |
 
@@ -795,6 +797,6 @@ Uninstalling keeps the runtime folders (section 2.4). Delete them only if you wa
 These points cannot be proven with the TD Simulator. They must be confirmed on the real SAP systems:
 
 1. **Authorizations, by trace:** run STAUTHTRACE during setup checks, a test import and an Import All, and confirm the matrix in chapter 13 (especially the S_RFC metadata functions, S_CTS_ADMI IMPS or IMPA, and S_CTS_SADM).
-2. **Batch import as one tp batch:** several transports in one CTS_API_IMPORT_CHANGE_REQUEST call run as one tp import, in queue order.
+2. **Batch import as one tp batch:** several transports in one CTS_API_IMPORT_CHANGE_REQUEST call (sent in approval order) run as one tp import, and the order tp uses.
 3. **SAP note 996613** is in place in every system.
 4. **Queue comparison:** TD's import queues match STMS during commissioning.

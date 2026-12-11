@@ -14,4 +14,5 @@
 - Top menu: **Transports · People · Reports · Setup**. Reports download as Excel or CSV.
 - A saved setup change pauses operations: open **Review and confirm**, then **Confirm changes and resume**. You get one email per pause.
 - iPad: tick **Use from other devices on my network (iPad, phone)** in both windows, install root.crt on the iPad, open the address shown.
+- A person forgot their password: People > **Send password reset link**.
 - Forgot your own password: TD Server window > Stop > More settings > **Reset a local administrator password** (needs the administrator setup key).

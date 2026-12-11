@@ -5,7 +5,7 @@
 1. Open Transport Desk in your browser (the address your administrator gave you) and sign in with your SAP login name and password, or with the company sign-in button.
 2. Open **My released transports**. You see only transports you created in SAP that wait for the next move.
 3. Tick the transports to move.
-4. Type a **Reason**. The approver reads it.
+4. Type a **Reason**. The approver reads it. Optional: a **Not before** date and time.
 5. Press **Request Import (n)**.
 6. Follow them under **My requests**: "Waiting for …", "Approved · imports 14:30", "Imported · Return code 0", or "Rejected: reason".
 7. Changed your mind? Tap **Withdraw**, then **Confirm withdraw**, while it waits.
