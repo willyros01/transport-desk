@@ -65,7 +65,7 @@ function plainMessage(code,cfg,detail={},request={}){
   case 'RFC_HOST_UNKNOWN':return 'Cannot find the SAP host '+cfg.host+' for system '+cfg.sid+'. Check the host name.';
   case 'RFC_TIMEOUT':return 'SAP system '+cfg.sid+' at '+where+' timed out (it did not answer in time). Try again; if it keeps happening, check the SAP system and network.';
   case 'RFC_CONNECTION_LOST':return 'The connection to SAP system '+cfg.sid+' at '+where+' was interrupted. Try again.';
-  case 'RFC_LOGON_FAILED':return 'Logon failed for user '+cfg.user+' on '+system+': wrong password or user locked.'+(lab(cfg)?' The TD Simulator password differs from the one saved in TD: enter the TD Simulator password in the SAP connection settings.':' Ask SAP Basis to check the user.');
+  case 'RFC_LOGON_FAILED':return 'Logon failed for user '+cfg.user+' on '+system+': wrong password or user locked.'+(lab(cfg)?' The TD Simulator already has a different TDLAB password, set at the first logon. Enter that password, or press Reset TDLAB password in TD Simulator so the next Save and test sets it.':' Ask SAP Basis to check the user.');
   case 'RFC_WRONG_SYSTEM':return 'Wrong system or client: TD expected '+system+' at '+where+(detail.actual?' but that address answered as '+detail.actual:'')+'. Check the system number, port and client.';
   case 'RFC_FUNCTION_NOT_FOUND':
   case 'RFC_NOT_AUTHORIZED':return 'Function module '+fn+' not found or not authorized on '+system+' for user '+cfg.user+'. Ask SAP Basis to check the RFC authorizations.';

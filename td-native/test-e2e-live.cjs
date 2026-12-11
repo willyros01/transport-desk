@@ -407,7 +407,7 @@ try{
  const wrong=await api('/api/admin/test-sap',{});
  assert.equal(wrong.status,502);
  assert(wrong.body.error.startsWith('Logon failed for user TDLAB on DEV/100: wrong password or user locked.'),wrong.body.error);
- assert(wrong.body.error.includes('The TD Simulator password differs from the one saved in TD'),wrong.body.error);
+ assert(wrong.body.error.includes('The TD Simulator already has a different TDLAB password'),wrong.body.error);
  assert(!wrong.body.error.includes('Wrong-Lab-Password-1'),'the password is never shown');
  await ok('/api/admin/sap-setup',{...sapSettings,password:'test-only-pass'});
  assert((await ok('/api/admin/test-sap',{})).pingVerified);
