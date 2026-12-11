@@ -99,6 +99,40 @@ Notes:
 - In every option the output is the same stored rule format, so the engine does not
   care which helper produced it.
 
+### 5a. Bring your own AI (Willy, 11 Dec 2026)
+
+The company enters **its own AI service and key** during Setup, so option A runs under
+the company's own contract and data rules and TD ships with no AI vendor built in.
+
+Setup → **AI helper** (off by default; an operations setting that never pauses
+operations):
+
+- **Provider type:** Anthropic (Claude) · Azure OpenAI · OpenAI · Google (Vertex AI /
+  Gemini) · AWS Bedrock · "OpenAI-compatible endpoint" (covers many company gateways
+  and local models) · Local model on the company network (for example Ollama or vLLM;
+  nothing leaves the company).
+- **Address (endpoint URL)**, **model or deployment name**, region where relevant.
+- **API key or credentials**, stored in TD's vault like the mailbox password: never
+  shown again in full, never logged, replaceable.
+- Optional **certificate (CA file)** for company gateways, using the same per-address
+  mechanism as sign-in, tickets and cTMS (0.5.7).
+- Optional **proxy** setting.
+- **Test connection** button with a plain result (wrong key, model not found, quota
+  exceeded, unreachable).
+- **What may be sent:** switches for what the helper may include (landscape and system
+  names, people's names, object names), plus a preview of exactly what one request
+  sends. Passwords, keys and tokens are never sent.
+- **Limits:** maximum conversations per day, and maximum length, to control cost.
+- **If the AI is down or switched off:** the guided helper (option B) takes over
+  automatically for new conversations; saved rules keep working because they never
+  depend on the AI.
+- Every AI call is recorded (who, when, provider, size); the conversation is kept with
+  the rule's history.
+
+Lab: a **pretend AI service** in TD Simulator (an OpenAI-compatible endpoint with
+scripted, realistic answers) so the AI helper can be tested end-to-end without a real
+key; Willy can also enter his own real key to try a real model.
+
 ## 6. Pieces to build (when we come back to it)
 
 1. **Rules engine** in TD Server: rule storage, versioning, evaluation on every request
@@ -119,7 +153,8 @@ Notes:
 
 1. Who certifies rule authors: any administrator, or only the first administrator?
 2. Must a second administrator approve a new or changed rule before it takes effect?
-3. Helper option: A (AI), B (guided, no AI) or C (both)?
+3. Helper option: A (AI), B (guided, no AI) or C (both)? (Leaning: C, with the company
+   bringing its own AI service and key, see 5a.) Which providers to support first?
 4. Release: 0.5.8, a later release, or a separate scheduled task?
 5. Rule priority when rules overlap: explicit order, or most-specific wins?
 6. Can rules ever loosen the normal approval rules, or only make them stricter?
