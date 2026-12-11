@@ -409,13 +409,15 @@ $('#request-form').addEventListener('submit', event => {
   busy($('#request-send'), status, 'Requesting…', async () => {
     const reason = form.elements.reason.value.trim();
     if (!reason) { form.elements.reason.focus(); throw Error('Write a reason: the approver reads it.'); }
+    const when = form.elements.runAt.value, runAt = when ? new Date(when).toISOString() : undefined;
+    if (when && !Number.isFinite(Date.parse(when))) { form.elements.runAt.focus(); throw Error('Enter a valid date and time, or leave it empty to import at the next run.'); }
     const chosen = work.releasedMine.filter(item => ticked.has(item.routeId + ' ' + item.transportId)), done = [], failed = [];
     for (const [index, item] of chosen.entries()) {
       say(status, 'Requesting ' + item.transportId + (chosen.length > 1 ? ' (' + (index + 1) + ' of ' + chosen.length + ')' : '') + '…');
-      try { await api('/api/requests', {routeId: item.routeId, transportId: item.transportId, reason, force: item.forceOnly}); done.push(item.transportId); ticked.delete(item.routeId + ' ' + item.transportId); }
+      try { await api('/api/requests', {routeId: item.routeId, transportId: item.transportId, reason, runAt, force: item.forceOnly}); done.push(item.transportId); ticked.delete(item.routeId + ' ' + item.transportId); }
       catch (failure) { failed.push(item.transportId + ': ' + failure.message); }
     }
-    if (!failed.length) { form.elements.reason.value = ''; untouch(form.elements.reason); }
+    if (!failed.length) { form.elements.reason.value = ''; form.elements.runAt.value = ''; untouch(form.elements.reason); }
     await refreshWork();
     say(status, [done.length ? 'Requested ' + done.join(', ') + '. Follow ' + (done.length === 1 ? 'it' : 'them') + ' under My requests.' : '', ...failed].filter(Boolean).join(' '), failed.length ? 'error' : 'ok');
   });
@@ -570,7 +572,8 @@ function updatePerson(row, person) {
   if (person.authType === 'local' && !approverWithAccount) meta.push(person.email);
   if (person.pendingSignIn) meta.push('waits for the first company sign-in');
   put(text.children[1].firstChild, meta.join(' · '));
-  show(row.parts.resend, !person.passwordSet);
+  show(row.parts.resend, person.authType === 'local' && !person.self);
+  put(row.parts.resend, person.passwordSet ? 'Send password reset link' : 'Send link again');
   show(row.parts.remove, !person.self);
   show(middle, approverWithAccount);
   for (const button of row.parts.seg.children) button.setAttribute('aria-checked', String(button.dataset.channel === person.channel));

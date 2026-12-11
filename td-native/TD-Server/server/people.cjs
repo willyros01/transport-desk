@@ -42,10 +42,11 @@ function createPeople({commission, mail, publicOrigin}) {
     return access.saveUser({id: user.id, name: user.name, email: user.email, authType: user.authType, login: user.login || '', sapUserId: user.sapUserId || '',
       enabled: user.requestedEnabled ?? user.enabled, admin: user.admin === true, permissions: user.permissions || {}, approvalChannel: user.approvalChannel, ...changes}, actor);
   }
-  function sendLink(user) {
+  // A link for a person who already has a password is a reset: the old password works until the link is used.
+  function sendLink(user, reset = false) {
     const link = links.issue(user.id);
-    mail.queueDirect({key: 'password-link:' + link.token, to: [user.email], audience: 'Set-password link', subject: 'Transport Desk: set your password',
-      text: 'Hello ' + user.name + ',\n\nYou have a Transport Desk account. Your user ID is ' + user.id + ' (your SAP login name).\n\n' +
+    mail.queueDirect({key: 'password-link:' + link.token, to: [user.email], audience: 'Set-password link', subject: reset ? 'Transport Desk: reset your password' : 'Transport Desk: set your password',
+      text: 'Hello ' + user.name + ',\n\n' + (reset ? 'Your administrator sent you a link to choose a new Transport Desk password.' : 'You have a Transport Desk account.') + ' Your user ID is ' + user.id + ' (your SAP login name).\n\n' +
         'Set your password with this link. It works once and expires on ' + plain.when(link.expiresAt) + ':\n' + publicOrigin + '/?set-password=' + link.token +
         '\n\nAfterwards you sign in at ' + publicOrigin + ' with your user ID and your password.'});
   }
@@ -104,8 +105,8 @@ function createPeople({commission, mail, publicOrigin}) {
   }
   function resend({id}, actor) {
     const user = person(id);
-    if (user.authType !== 'local' || identities.hasPassword(user.id)) throw error(409, user.name + ' already has a password.');
-    sendLink(user);
+    if (user.authType !== 'local') throw error(409, user.name + ' signs in with company sign-in or by email; there is no TD password to set.');
+    sendLink(user, identities.hasPassword(user.id));
     return settled(list(actor));
   }
   function list(actor) {

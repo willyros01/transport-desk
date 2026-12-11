@@ -7,7 +7,7 @@
 <form id="create" class="card"><h3>Initialize owner authority</h3><label>Owner passphrase<input name="passphrase" type="password" minlength="16" required></label><label>Confirm passphrase<input name="confirm" type="password" required></label><button class="btn">Initialize authority</button></form>
 <form id="prepare" class="card"><h3>Public verification key — owner build setup only</h3><button class="btn2">Show public authority</button><label>Public key for release builder<textarea id="authorityOut" readonly></textarea></label></form>
 <form id="issue" class="card"><h3>Generate license and administrator keys</h3><label>Organization<input name="organization" required></label><label>Validity in days (0 = no expiry)<input name="days" type="number" min="0" max="3650" value="0"></label><label>Owner passphrase<input name="passphrase" type="password" required></label><button class="btn">Generate both keys</button></form>
-<div id="result" class="card" hidden><label>License key<textarea readonly id="key"></textarea></label><button id="copyLicense" class="btn2">Copy License Key</button><label>Administrator setup key<textarea readonly id="adminKey"></textarea></label><button id="copyAdmin" class="btn2">Copy Administrator Key</button></div></section>
+<div id="result" class="card" hidden><label>Licence key<textarea readonly id="key"></textarea></label><button id="copyLicense" class="btn2">Copy Licence Key</button><label>Administrator setup key<textarea readonly id="adminKey"></textarea></label><button id="copyAdmin" class="btn2">Copy Administrator Key</button></div></section>
 
 <section id="simulator" class="card" hidden>
  <div class="big"><span class="light" id="simLight"></span><span id="simWord" role="status" aria-live="polite">Checking…</span></div>

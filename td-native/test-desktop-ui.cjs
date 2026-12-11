@@ -94,7 +94,10 @@ function control(action, input = {}, where = payload) {
     await page.getByRole('button', {name: 'Stop', exact: true}).click();
     await feedback.getByText('Stopped.', {exact: true}).waitFor();
     await word.getByText('Stopped', {exact: true}).waitFor();
-    await assert.rejects(fetch('https://127.0.0.1:19766/api/health'), error => error.cause?.code === 'ECONNREFUSED');
+    // After Stop nothing may answer on the port. A closing socket can briefly reset instead of refusing, so allow 3 s.
+    let lastHealth = '';
+    for (let i = 0; i < 15; i++) { try { await fetch('https://127.0.0.1:19766/api/health'); lastHealth = 'answered'; } catch (error) { lastHealth = error.cause?.code || error.message; if (lastHealth === 'ECONNREFUSED') break; } await new Promise(r => setTimeout(r, 200)); }
+    assert.equal(lastHealth, 'ECONNREFUSED', 'TD Server no longer answers after Stop (last: ' + lastHealth + ')');
     assert.throws(() => process.kill(pid, 0), {code: 'ESRCH'});
     console.log('PASS server window saves, starts and stops the service');
 

@@ -46,10 +46,10 @@ def _added(before, after):
     return added
 
 def import_requests(conn, requests, sid, client, queue):
-    """Import several queued requests into one target in ONE CTS API call, in target-queue order.
+    """Import several queued requests into one target in ONE CTS API call, in the order given (approval order).
 
-    Every request must be in the target queue and have no earlier import history. The call
-    order is the queue order, not the order asked for. Evidence is read per request from
+    Every request must be in the target queue and have no earlier import history. TD does not
+    re-sort them: SAP's tp decides the import sequence. Evidence is read per request from
     TPALOG afterwards; a request without new log rows is reported as uncertain and must not
     be redispatched automatically.
     """
@@ -58,7 +58,7 @@ def import_requests(conn, requests, sid, client, queue):
     order=[x["TRKORR"] for x in queue if x["TARCLI"]==client]
     for request in requests:
         if order.count(request)!=1: raise ValueError("RFC_IMPORT_NOT_IN_QUEUE")
-    ordered=sorted(requests,key=order.index)
+    ordered=list(requests)
     before={r:logs(conn,r,sid,client) for r in ordered}
     if any(before.values()): raise ValueError("RFC_IMPORT_EXISTING_HISTORY")
     result=conn.call("CTS_API_IMPORT_CHANGE_REQUEST",SYSTEM=sid,CLIENT=client,REQUESTS=[{"REQUEST":r,"RETCODE":""} for r in ordered])
