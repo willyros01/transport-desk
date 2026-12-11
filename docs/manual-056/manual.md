@@ -1,0 +1,800 @@
+---
+title: Transport Desk 0.5.6
+subtitle: Complete Installation and Operations Manual
+---
+
+# 1. What Transport Desk is
+
+Transport Desk (TD) moves SAP transports from one SAP system to the next, for example from development to quality and then to production. A person asks for the move, an approver says yes or no, and TD imports the transport into the next system through SAP's own transport system. Every step is recorded.
+
+## 1.1 SAP words used in this manual
+
+| Word | What it means |
+| --- | --- |
+| Transport (Transport Request) | A package of changes made in SAP, with a number such as DEVK900101. |
+| Released | The developer has finished the transport in SAP. Only released transports can be moved. |
+| Import | Copying a transport into another SAP system. |
+| Import Queue | The list of transports waiting to be imported into one SAP system. |
+| Route | The path from one system to the next, written DEV/100 → QAS/200 (system ID / client). |
+| Client | A three-digit number that separates data inside one SAP system, for example 100. |
+| STMS / tp | SAP's own transport management and its import program. They decide the final import order. |
+| Return code | SAP's result number: 0 = success, 4 = imported with warnings, 8 = errors, 12 or more = the import stopped. |
+| RFC user | The technical SAP user TD logs on with. SAP Basis creates it. |
+| SAP Basis | The team that runs the SAP systems. |
+
+## 1.2 The four parts
+
+| Part | Who needs it | What it does |
+| --- | --- | --- |
+| TD Server | Every installation, on an always-on computer | Keeps the settings, requests and history, checks who may do what, reads approval emails and talks to SAP. |
+| TD Client | Every installation | Shows the Transport Desk pages to web browsers (computer, iPad, phone) over HTTPS. |
+| TD Simulator | Lab only | A pretend SAP landscape with three systems (DEV, QAS, PRD) for practice and testing. Never needed with real SAP. |
+| TD Owner | Only the person who issues licences | Makes the licence key and the administrator setup key. It is never given to customers. |
+
+## 1.3 One computer or separate computers
+
+- **One computer (simplest, and Willy's lab):** TD Server, TD Client and, for the lab, TD Simulator all run on the same Mac or PC. TD Client finds TD Server by itself.
+- **Separate computers:** TD Server runs on a company server; TD Client runs on another computer. TD Client then needs, under **More settings**, the TD Server address and a copy of TD Server's certificate file (see section 4.6).
+
+People never install anything. They open Transport Desk in a web browser, on a computer, an iPad or a phone.
+
+# 2. Installing
+
+Each part has its own installer. Install TD Server and TD Client on every installation; install TD Simulator only for a lab. TD Owner stays with the licence issuer.
+
+## 2.1 Mac
+
+There is one disk image per part, for both Apple silicon and Intel Macs ("universal"): **TD-Server-universal.dmg**, **TD-Client-universal.dmg**, **TD-Simulator-universal.dmg**.
+
+1. Double-click the disk image, for example **TD-Server-universal.dmg**.
+2. Drag the app into the **Applications** folder.
+3. Close the disk image window and eject it.
+4. Open the app from **Applications** (or Launchpad).
+5. Repeat for TD Client, and for TD Simulator if this is a lab.
+
+> **Note:** If macOS asks "TD Client would like to find and connect to devices on your local network", choose **Allow**. You can change this later in **System Settings > Privacy & Security > Local Network**.
+
+## 2.2 Windows
+
+There is one installer (.exe) per part: TD-Server, TD-Client, TD-Simulator. Each installs for the signed-in Windows user.
+
+1. Double-click the installer, for example the TD-Server installer.
+2. Follow the pages and press **Install**, then **Finish**.
+3. The installer puts a shortcut on the desktop (**TD-Server**, **TD-Client**, **TD-Simulator**) and an entry in the Start menu with the same name.
+4. Open the part from its desktop shortcut or the Start menu.
+
+## 2.3 Ubuntu 24.04
+
+There is one Debian package (.deb) per part, for **amd64** (Intel/AMD) or **arm64** computers.
+
+1. Open a Terminal and type `dpkg --print-architecture` to see whether you need amd64 or arm64.
+2. Go to the folder that holds the package, for example `cd ~/Downloads`.
+3. Install it: `sudo apt install ./<file>.deb` (put the real file name in place of `<file>`).
+4. Open the part from the applications menu.
+
+## 2.4 Upgrading to 0.5.6
+
+Do this right after downloading the new installers. Your settings, people and history are kept.
+
+1. Open the TD Server window and press **Stop**. Do the same in the TD Client window (and press **Stop** in TD Simulator in a lab).
+2. Install the new version over the old one, in the same way as above, under the **same** user account.
+3. Do **not** delete the runtime folders. They hold the settings, history and certificates:
+
+| Part | Runtime folder |
+| --- | --- |
+| TD Server on Mac | ~/Library/Application Support/TransportDesk-CS |
+| TD Server on Windows and Ubuntu | .transportdesk-cs in your home folder |
+| TD Client (all systems) | .transportdesk-client in your home folder |
+| TD Simulator (all systems) | .td-rfc-lab in your home folder |
+
+4. Keep the **credential key** with TD Server's data. Saved passwords are encrypted with it:
+   - Mac: in your login Keychain (keep the same Mac user account).
+   - Windows: the file `vault-key` in TD Server's `data` folder, locked to your Windows user. Start TD Server under the same Windows account.
+   - Ubuntu: the file `vault-key` in TD Server's `data` folder. Back it up together with the data folder.
+5. Open TD Server and press **Start**, then TD Client and press **Start**.
+
+# 3. Licence and first start
+
+## 3.1 The two keys from TD Owner
+
+TD Owner runs only on the licence issuer's own computer. It makes two keys for each installation:
+
+- the **licence key** (it starts with TDL2), and
+- the **administrator setup key** (it starts with TDA2). It is also needed later to reset a local administrator password, so keep it safe.
+
+1. Open TD Owner. The first time only, type an owner passphrase (16 or more characters) twice and press **Initialize authority**.
+2. Under **Generate license and administrator keys**, type the organization name, the validity in days (0 = no expiry) and the owner passphrase.
+3. Press **Generate both keys**.
+4. Press **Copy License Key** and **Copy Administrator Key** and give both keys to the person who installs TD.
+
+![TD Owner, first use: create the owner authority with a passphrase typed twice.](images/owner-init.png){w=70}
+
+![TD Owner: generate the licence key and the administrator setup key.](images/owner-issue.png){w=70}
+
+![TD Owner: the two keys with their Copy buttons (key text hidden in this picture).](images/owner-keys.png){w=70}
+
+## 3.2 First start: one screen
+
+When TD Server and TD Client are running (chapter 4), press **Open Transport Desk** in the TD Client window. The first time, Transport Desk shows one screen.
+
+1. Paste the **Licence key**.
+2. Paste the **Administrator setup key**.
+3. Type **Your SAP login name**, for example WROSALES. It becomes your user ID in TD (up to 12 letters, digits, _ or -).
+4. Type your **Email**.
+5. Type one **Password** (12 or more characters, not containing your user ID). Tap the eye to see what you typed.
+6. Press **Activate and create administrator**.
+
+TD checks both keys before it saves anything. You are signed in and taken to Setup step 1 (chapter 7). TD has no pre-created accounts: this first administrator is the only one until you add people.
+
+![First start: both keys, your SAP login name, email and one password on one screen.](images/first-start.png)
+
+## 3.3 Signing in later
+
+- **Without company sign-in:** type your SAP login name and password and press **Sign in**.
+- **With company sign-in (SSO):** press the one big button. Its name comes from your company's sign-in provider: "Sign in with Microsoft", "Sign in with Okta", "Sign in with Google", "Sign in with OneLogin", "Sign in with Ping", or otherwise "Sign in with your company account". Below it, **Sign in with SAP user and password instead** shows the password form.
+- **Forgot your password?** An administrator's password is reset in the TD Server window (section 4.8). For other people, **Send link again** on the People page works only while the person has not set a password yet. In 0.5.6 there is no screen to reset a password a person has already set.
+
+![Sign in without company sign-in: SAP login name and password.](images/sign-in.png){w=70}
+
+![Sign in with company sign-in: one button named after the provider; the password form on request.](images/sign-in-sso.png){w=70}
+
+## 3.4 New people set their own password
+
+When an administrator adds a person with a local password, TD emails them "Transport Desk: set your password". The email names their user ID (their SAP login name). The link works once and expires after 7 days.
+
+1. Open the link in the email.
+2. Type a new password (12 or more characters).
+3. Press **Set password and sign in**.
+
+![A new person sets their own password from the emailed one-time link.](images/set-password.png){w=70}
+
+# 4. The TD Server and TD Client windows
+
+TD Server and TD Client each have a small window. It starts and stops the background service and shows its state. Closing the window does not stop the service.
+
+![The TD Server window: green light, Running, address and process; "Use from other devices" ticked. The address in the picture comes from the test computer.](images/server-window.png)
+
+![The TD Client window: Running, listening on all networks, connected to TD Server; Open Transport Desk; Show certificate file (root.crt).](images/client-window.png)
+
+## 4.1 The status light
+
+| Light | Word | Meaning |
+| --- | --- | --- |
+| Green | Running | The service answers. The line below shows the address, where it listens and the process number. |
+| Red | Stopped | The service is not running. A reason is shown if TD knows one. |
+| Orange | Not responding | A TD process is there but does not answer. The window says what to do, usually "Press Stop, then Start." |
+
+The window checks the state again every 10 seconds, also when you press nothing.
+
+## 4.2 Start, Stop and Open Transport Desk
+
+1. Open TD Server and press **Start**. Wait for the green light.
+2. Open TD Client and press **Start**. On one computer it finds TD Server by itself.
+3. In TD Client, press **Open Transport Desk**. Your web browser opens Transport Desk.
+4. To stop a service, press **Stop** in its window.
+
+Start TD Server before TD Client. If TD Server is not running, TD Client says: "TD Server is not running or not answering at … Start TD Server first, then start TD Client."
+
+## 4.3 Use from other devices on my network (iPad, phone)
+
+One tick box does the network settings for you. Tick it in **both** windows. Each window saves the choice at once and restarts its service if it is running.
+
+- In TD Server, the window shows "Address for iPad and phone: …".
+- In TD Client, the window shows "On the iPad open …. First install this certificate on the iPad:" and the button **Show certificate file (root.crt)**. The button shows the file in Finder (Mac) or File Explorer (Windows), with its full path.
+
+Chapter 5 gives the exact steps for an iPad.
+
+## 4.4 Plain failure reasons
+
+When **Start** fails, the window says why in plain words next to the buttons, for example:
+
+- "Port 8765 is already in use by … Close that program or choose another port."
+- "The certificate does not cover … Press Confirm configuration to renew it."
+- "TD Server is not running or not answering at …"
+- "TD Server expects the browser address …, but TD Client uses …. Use the same browser address in both windows and press Confirm configuration."
+- "This computer could not reach its own network address …: macOS may be blocking local network access. Open System Settings > Privacy & Security > Local Network and turn on TD Client."
+- "Part of the installation is missing. Reinstall TD Client."
+
+A service that does not answer within 20 seconds is stopped again, so no half-started copy is left behind. The full details stay in the file desktop-launch.log in the runtime folder.
+
+## 4.5 Leftover copies and old messages
+
+- **Leftover copies:** if an older TD copy is still running with earlier settings, the window says so ("… is still running with older settings … Press Start to restart it with the new settings."). **Start** stops the old copy and starts the new one. A TD copy that runs without this window can also be stopped with **Stop**.
+- **Another program on the port:** the window names the port and the program.
+- **Old messages are cleared:** every new action or save starts clean, so an old red message never stays on screen after a later success.
+
+## 4.6 More settings
+
+Open **More settings** only when the tick box is not enough.
+
+| Field | Meaning |
+| --- | --- |
+| Browser HTTPS address | The address people open in the browser (TD Client's address). |
+| Listening address | Where the service listens: this computer only (127.0.0.1), one network, or all networks (0.0.0.0). |
+| TD Server HTTPS address | Where TD Client finds TD Server (TD Server's own address in the TD Server window). |
+| Server public CA certificate file | TD Client only: TD Server's certificate file root.crt, so TD Client can trust TD Server. |
+
+Press **Confirm configuration** to save. If the service is running, it restarts with the new settings.
+
+**TD Client on a separate computer:** in TD Server, set the Listening address to the network the client computer can reach, and copy TD Server's root.crt (in the tls folder of TD Server's runtime folder) to the client computer. In TD Client, enter TD Server's address and that root.crt file, and press **Confirm configuration**.
+
+## 4.7 Certificates
+
+TD makes its own HTTPS certificates the first time a service is set up, signed by a local certificate authority (the file root.crt in the tls folder of each runtime folder). On a Mac, TD Client adds its root.crt to your login keychain as trusted, so the Mac's browser trusts Transport Desk. Other devices must install TD Client's root.crt once (chapter 5). Renewal is automatic (section 9.4).
+
+## 4.8 Reset a local administrator password
+
+Use this when the administrator cannot sign in. You need the administrator setup key from the licence (TDA2…).
+
+1. On the TD Server computer, open TD Server and press **Stop**.
+2. Open **More settings**, then **Reset a local administrator password**.
+3. Type the administrator's user ID, paste the administrator setup key, and type the new password twice.
+4. Press **Reset password**. The window says "Password reset for … Start TD Server, then sign in."
+5. Press **Start**, then sign in with the new password.
+
+![TD Server, More settings: Reset a local administrator password.](images/server-recovery.png){w=70}
+
+# 5. Use Transport Desk from an iPad
+
+These are the exact steps and values for Willy's Mac, whose network address is **192.168.68.118**.
+
+## 5.1 The simplest way
+
+1. Open **TD Server** and tick **Use from other devices on my network (iPad, phone)**.
+2. Open **TD Client** and tick the same box.
+3. Check the values under **More settings**. They should be:
+
+| Window | Setting | Value |
+| --- | --- | --- |
+| TD Server | Listening address | This computer only (127.0.0.1) |
+| TD Server | Browser HTTPS address | https://192.168.68.118:8765 |
+| TD Server | TD Server HTTPS address | https://127.0.0.1:8766 |
+| TD Client | Listening address | All networks on this computer (0.0.0.0) |
+| TD Client | Browser HTTPS address | https://192.168.68.118:8765 |
+| TD Client | TD Server HTTPS address | https://127.0.0.1:8766 |
+| TD Client | Server public CA certificate file | TD Server's root.crt (filled in by itself) |
+
+4. Both windows should show the green light and **Running**. TD Client shows "listening on all networks · connected to TD Server".
+
+> **Note:** If macOS asks "TD Client would like to find and connect to devices on your local network", choose **Allow**. If you said no earlier, open **System Settings > Privacy & Security > Local Network** and turn **TD Client** on.
+
+## 5.2 Install the certificate on the iPad (once)
+
+1. In TD Client, press **Show certificate file (root.crt)**. Finder opens with the file selected.
+2. Send the file to the iPad: AirDrop it, or email it to yourself and open the attachment on the iPad.
+3. On the iPad, open **Settings > General > VPN & Device Management**, tap the downloaded profile and tap **Install**.
+4. Then open **Settings > General > About > Certificate Trust Settings** and turn on full trust for the Transport Desk certificate.
+
+The iPad screens for these steps cannot be captured by the tests, so they are described in words only.
+
+## 5.3 Open Transport Desk on the iPad
+
+1. On the iPad, open **Safari** or **Chrome**.
+2. Type **https://192.168.68.118:8765** and open it.
+3. Sign in. Add it to the Home Screen if you like.
+
+## 5.4 Keep the address the same
+
+The iPad address works only while the Mac keeps 192.168.68.118. In your Wi-Fi router, **reserve** this address for the Mac (often called "DHCP reservation" or "fixed IP"). If the Mac's address ever changes, untick and tick the box again in both windows, and use the new address on the iPad.
+
+# 6. TD Simulator (lab only)
+
+TD Simulator pretends to be three SAP systems on your computer, so you can learn and test TD without real SAP. It is never used with real SAP.
+
+| System | Client | Port |
+| --- | --- | --- |
+| DEV (development) | 100 | 3300 |
+| QAS (quality) | 200 | 3301 |
+| PRD (production) | 300 | 3302 |
+
+## 6.1 Start and stop
+
+1. Open TD Simulator and press **Start**. Nothing needs to be typed.
+2. Wait for the green light and **Running**. Each system has its own light: green "answering", orange "not responding", red "stopped".
+3. To stop all three systems, press **Stop**.
+
+The window checks the three systems and its control service every 5 seconds.
+
+![TD Simulator stopped: red lights and Start. The password is not set yet; TD setup sets it at its first logon.](images/simulator-stopped.png)
+
+![TD Simulator running: one green light per system, with Stop, Add 20 test transports and Open Transport Organizer.](images/simulator-running.png)
+
+## 6.2 Not responding or ended unexpectedly
+
+If the window shows orange **Not responding**, or says "The simulator ended unexpectedly" or "stopped unexpectedly":
+
+1. Press **Stop**. Stop works even when the simulator hangs.
+2. Press **Start**.
+3. If it happens again, the reason is in the file **simulator.log** in the folder **.td-rfc-lab** in your home folder (on a Mac: ~/.td-rfc-lab).
+
+![TD Simulator not responding: orange lights and what to do (Press Stop, then Start).](images/simulator-not-responding.png)
+
+## 6.3 The TDLAB password
+
+The RFC user of the lab is **TDLAB**. TD Simulator has no password field, just like a real SAP system where SAP Basis sets a user's password in transaction SU01:
+
+- The first time TD logs on as TDLAB (when you press **Save and test** in TD setup, section 7.2), the password you typed there becomes TDLAB's password.
+- The simulator keeps only a scrambled (hashed) copy, never the password itself. It is not asked again, not at simulator start and not at TD restart.
+- A later logon with a different password is refused: "Logon failed for user TDLAB on DEV/100: wrong password or user locked."
+
+**To change the TDLAB password:**
+
+1. In the TD Simulator window, press **Reset TDLAB password**, then **Reset password**.
+2. In TD, open **Setup > Connect to SAP**, press **Change**, type the new password and press **Save and test**. That logon sets the new password.
+
+## 6.4 Test transports and the Transport Organizer
+
+- **Add 20 test transports** creates 20 released sample transports owned by the lab developers.
+- **Open Transport Organizer** opens **http://127.0.0.1:8780** in your browser on this computer. It is a pretend SAP Transport Organizer where a developer creates and releases transports.
+- The developer logins are **ALICE, BOB, CAROL, DAN** and **ELENA**. Their passwords are printed once, the first time the simulator starts, in **simulator.log** in **~/.td-rfc-lab** (lines "Organizer login …").
+- These are SAP-side identities. In TD they are the **SAP user IDs** you give to requesters (for example the requester ALICE). They are not TD accounts. TD has no pre-created accounts.
+- The simulator checks the TDLAB password, but it does **not** check SAP authorizations.
+
+![The lab Transport Organizer sign-in (SAP user ID and password from simulator.log).](images/organizer-login.png){w=65}
+
+![The lab Transport Organizer: a developer releases their tasks and the transport.](images/organizer-release.png){w=65}
+
+# 7. Setup in four steps
+
+After the first start, an administrator sets up TD in four steps: **1 Connect to SAP · 2 People · 3 Email · 4 Finish**. The lab is set up with exactly the same screens as a real company; only the values differ. The step list at the top shows done (✓), current and not-yet-reachable steps; you can go back to any done step without losing anything.
+
+## 7.1 Before you start
+
+| You need | Company | Lab |
+| --- | --- | --- |
+| SAP connection values | From SAP Basis: system ID, client, system number, host, RFC user and password | DEV, 100, 00, 127.0.0.1, TDLAB, a password you choose |
+| People | Each person's SAP login name (or company login) and email | ALICE as requester; an approver email you can read on your phone |
+| A mailbox for TD | A mailbox for TD, with its password or app password | Any mailbox you own, for example a Gmail or iCloud address with an app password |
+| A released transport | One that may be test-imported along every route | Released lab transport DEVK900101 (owner ALICE) |
+
+## 7.2 Step 1: Connect to SAP
+
+1. Type **System ID**, **Client** and **System number** of the system TD logs on to first (normally development).
+2. Type the **Host**.
+3. Type the **RFC user** and its **Password** (tap the eye to check it).
+4. Only if SAP Basis gave you a special port or SNC encryption, open **More settings (port, SNC)**. The port is needed only if it is not 33 plus the system number.
+5. Press **Save and test**. TD logs on, then finds your systems and routes.
+
+![Step 1 Connect to SAP: the RFC user's values from SAP Basis; port and SNC folded under More settings.](images/connect.png)
+
+**Lab values:** System ID DEV, Client 100, System number 00, Host 127.0.0.1, RFC user TDLAB, Password: the one you want TDLAB to have (see section 6.3).
+
+If something is wrong, the message appears next to the button in plain words, and everything you typed stays (chapter 11 lists the messages).
+
+![A wrong password says so plainly next to the button; everything typed stays.](images/connect-wrong-password.png)
+
+**The route review.** After a successful test the connection shrinks to one line ("✓ Connected to …") with a **Change** link, and the systems and routes found are listed:
+
+1. Check the line "✓ … answer": these systems answered by themselves.
+2. If a system could not be reached or SAP does not tell its client, TD asks only for what is missing. In the lab, type **300** in **Client of PRD**.
+3. Each route is ticked. Untick a route TD should not use.
+4. Each route shows "Approval needed". **Production protection** is ticked only on routes into the last system of the chain (production) and on forced-return routes. Tap the small arrow under a route to change these.
+5. Return routes (forced returns, for example PRD → QAS) are under **More settings (return routes)**. They are off unless you tick them. A forced return always needs approval.
+6. Press **Confirm routes**. TD checks every system again and saves the routes. You confirm each route here.
+
+![After Save and test: the connection folds to one line; every route ticked; production protection only into production. In the lab, type 300 as the client of PRD.](images/routes.png)
+
+## 7.3 Step 2: People
+
+At the top, choose how people sign in:
+
+- **Local password** (the default): each person signs in with their SAP login name and their own password. The administrator never types anyone's password; TD emails each new person a link to set it (section 3.4).
+- **Company sign-in (SSO):** people sign in with their company account. Choose the provider (Microsoft Entra ID, or OpenID Connect for Okta, Google, OneLogin, Ping and others), and type the values from your identity provider: Tenant ID or Issuer address, Application (client) ID, Client secret, and optionally the Production MFA value. Register the sign-in return address shown below the form with your provider. Press **Save and test**. When it works, the line shows the provider and the button name people will see, for example "People see the button "Sign in with Microsoft"".
+
+![Company sign-in form for Microsoft Entra ID.](images/sso-entra.png){w=80}
+
+![Company sign-in form for OpenID Connect providers (Okta, Google, OneLogin, Ping, other).](images/sso-oidc.png){w=80}
+
+**Roles.** Each person gets one role per line you add; add the same person again with another role to give two roles.
+
+| Role | What the person does | Needs |
+| --- | --- | --- |
+| Requester | Asks to import their own released transports | An SAP user (their transports are found by it) |
+| Approver · email only | Approves by replying to emails | Only an email address; no TD account |
+| Approver · email + TD | Approves by email or in TD (one switch; starts on Email) | A TD sign-in |
+| Mover | Imports approved transports (Import All) | A TD sign-in; SAP user optional |
+| Administrator | Sets up TD, People, Reports, Setup | A TD sign-in |
+
+Roles apply to every route that is switched on.
+
+**Add a person (local password):**
+
+1. Choose the **Role**.
+2. Type the **SAP login name** (it becomes the user ID, for example ALICE) and the **Email**. For "Approver · email only", type only the email address.
+3. Press **Add person**. TD says "Added ALICE. TD emails a link to set the password."
+
+**Add a person (company sign-in):** type the **Company login** (their company email) and the **SAP user** (required for requesters, optional for others), choose the role and press **Add person**. They appear as "waits for the first company sign-in" until they sign in once.
+
+![Step 2 People with local password: the user ID is the SAP login name; the approver needs only an email.](images/people-local.png)
+
+![People with company sign-in: company login to SAP user; an approver with a TD account has one switch, Email or In TD.](images/people-sso.png)
+
+**Approver kinds and the Email | In TD switch.** An approver with a TD account has one switch:
+
+- **Email:** TD sends them approval emails; nothing waits for them in TD.
+- **In TD:** TD sends them **no** approval emails at all; their approvals wait under **My Approvals** in TD. If they reply to an old email anyway, TD answers "You approve in Transport Desk" and does not use the reply.
+
+Never both at once. Switching moves the waiting requests to the new channel.
+
+**Other links on a person's line:** **Send link again** (a new set-password link, for people who have not set a password yet) and **Remove** (tap twice: Remove, then Confirm remove). Removing switches the person off.
+
+**Continue.** You need at least one requester and one approver who is not that requester. Each person needs their own email address: TD does not send approval emails to an address that two enabled people share. Press **Continue**.
+
+**Lab example:** add ALICE as Requester with an email you can read, and an "Approver · email only" with another email you can read on your phone.
+
+## 7.4 Step 3: Email
+
+TD needs its own mailbox. It sends approval emails from it and reads the approvers' replies in it. Any mailbox works: a company mailbox, or for a lab a personal one.
+
+1. Type the **TD mailbox address**. TD recognises the provider from the address and shows only the fields that provider needs.
+2. Fill in what is asked (see the table).
+3. Press **Save and send test email**. TD sends a test email to the mailbox and watches for it: "Test email sent. Waiting for it to arrive… 0:05", then "✓ Test email sent and received (0:14)". It waits up to 3 minutes.
+4. When the test email arrived, TD goes on to step 4 by itself.
+
+| Address | What TD asks | Where to make the password |
+| --- | --- | --- |
+| @gmail.com, @googlemail.com | Gmail app password | https://myaccount.google.com/apppasswords |
+| @icloud.com, @me.com, @mac.com | iCloud app-specific password | https://support.apple.com/102654 |
+| @outlook.com, @hotmail.com, @live.com, @msn.com | Outlook.com app password | Microsoft's "How to get and use app passwords" page (link on screen) |
+| @yahoo.com, @ymail.com, @rocketmail.com | Yahoo app password | https://help.yahoo.com/kb/SLN15241.html |
+| Company address, Microsoft 365 | Choose **Microsoft 365**, press **Sign in with Microsoft** | No password: you sign in once |
+| Company address, Google Workspace | Choose **Google Workspace**, Google app password | https://myaccount.google.com/apppasswords |
+| Company address, other mail server | Choose **Other mail server** and type the server details | From your mail administrator |
+
+An app password is a special password made on the provider's website for one program. It is not your normal password. Each screen has a **How to create one** link.
+
+**Microsoft 365:** after **Sign in with Microsoft**, TD shows a code. Press **Open Microsoft sign-in**, sign in as the mailbox and enter the code, then press **I have signed in**. TD then sends the test email.
+
+**Other mail server:** Sending server (SMTP) and Port, "TLS from the start" if the server needs it, User name and Password if needed, and how replies arrive: **Reading the mailbox (IMAP)** (Mailbox server, user and password) or **A mail gateway that forwards them to TD** (Gateway token).
+
+If the test email does not arrive in 3 minutes, TD says so and offers **Send again** and **Check again**.
+
+![Email: a Gmail address asks only for an app password, with a link to where it is made.](images/email-gmail.png)
+
+![Email: an iCloud address asks for an iCloud app-specific password.](images/email-icloud.png){w=80}
+
+![Email: a company mailbox on Microsoft 365 uses one Sign in with Microsoft.](images/email-microsoft.png)
+
+![Email: a company address with Other mail server shows only the mail server fields.](images/email-server.png)
+
+## 7.5 Step 4: Finish
+
+When Finish opens, TD runs its ten setup checks by itself:
+
+| No. | Check | What it means |
+| --- | --- | --- |
+| 1 | Installation license activated | The licence key was accepted. |
+| 2 | Discovered routes | The routes you confirmed exist in SAP. |
+| 3 | Private server storage | TD Server's data folder is private to its user account. |
+| 4 | HTTPS certificate matches the server address | The certificate is valid and covers TD Server's address. |
+| 5 | Named administrator exists | A real administrator account exists. |
+| 6 | Requesters and approvers assigned | Each route has a requester and an independent approver. |
+| 7 | Approval channel and MFA are compatible | The production approval rule fits the sign-in method. |
+| 8 | Sending and receiving verified | The test email was sent and received. |
+| 9 | Backend connection | Every SAP system answered and its import queue could be read. |
+| 10 | Selected backend interfaces verified | SAP has the functions TD needs, and every route was proven by a test import. |
+
+- Failed checks are listed first, each with a plain fix and a **Go to …** button to the step that fixes it. **Check again** runs them again.
+- When all pass, they fold into one line: "✓ All 10 setup checks passed" (tap **show** to see them).
+- Before the test import, check 10 waits: "✓ 9 of 10 setup checks passed. The test import below proves the routes."
+
+**The test import.** TD proposes one released transport waiting in the first import queue, your own transports first. Tap **change** to pick another. The routes are listed in delivery order.
+
+1. Read the authorization sentence, for example "I authorize this test import of DEVK900101 into QAS/200 and PRD/300."
+2. Tick it. TD imports the transport along each route in delivery order: first DEV/100 → QAS/200, then QAS/200 → PRD/300. Each route shows Waiting, Importing…, then "✓ Imported · Return code 0". Keep the page open.
+3. If a route fails, the routes after it are not run. Each route and transport is tried only once: to try again, pick a different released transport.
+4. When every check passed, press **Start using Transport Desk**. The top menu appears.
+
+**Lab example:** the proposed transport is DEVK900101 (owner ALICE). It is imported into QAS/200 and then PRD/300.
+
+![Step 4 Finish: the checks ran by themselves; one tick authorizes the test import along both routes in delivery order.](images/finish-authorize.png)
+
+![Step 4 Finish: all ten checks passed, both routes imported with return code 0; one button starts.](images/finish-ready.png)
+
+![Finish: a failed check comes first, in plain words, with a button to the step that fixes it.](images/finish-failed.png)
+
+## 7.6 Setup later (the Setup menu)
+
+Administrators open setup again from **Setup** in the top menu. The four steps show as done.
+
+- **Looking never pauses anything.** Opening the steps and reading the settings changes nothing.
+- **Saving a real setup decision pauses operations** (imports and approvals) until an administrator confirms it. Real decisions are: the SAP connection (system, host, client, port, RFC user, SNC), the routes and their approval settings, the approval rules, people who approve, import or administer (added, removed, role, approval channel, email, SAP user), the mailbox identity, the company sign-in identity and the TD address.
+- **These never pause anything:** adding a requester, anyone changing a password, a new SAP password for the RFC user, and Microsoft's automatic token refresh.
+- After a pause, a yellow line at the top says what changed, with **Review and confirm**. Finish shows "What changed: …", runs the checks again (no new test import unless a route or the SAP connection changed), and offers **Confirm changes and resume**. When nothing is paused the button reads **Back to Transports**.
+
+![After a saved change: People shows that operations are paused and why, with Review and confirm.](images/people-switch.png)
+
+![Finish names what changed, runs the checks again and asks for one confirmation: Confirm changes and resume.](images/confirm-change.png)
+
+**Setup > Finish > More settings** (after the first setup) has rarely used tools: the production rule "Production approvals need a fresh company sign-in (MFA) and are decided in TD"; an override token and **Approve with override** (anyone with the token can approve with a reason, which is recorded); an **Ownership exception** (let a requester request a transport they do not own); **Add a released transport to an import queue**; and **Emails sent by TD** with **Refresh** and **Check inbox now**.
+
+![Setup > More settings: production rule, override token, ownership exception, add to an import queue, and the emails TD sent.](images/setup-more.png){w=80}
+
+# 8. Everyday work
+
+## 8.1 For everyone
+
+- **Text size:** the **A** button at the top right switches between A, A+ and A++. Your choice is remembered on that device.
+- **The eye:** every password field has an eye. Tap it to see what you typed; tap again to hide it.
+- **Your menu:** tap your initials at the top right for **Change password** (local accounts) and **Sign out**.
+- **Change password:** type your current password and the new one (12 or more characters), press **Change password**, then sign in again with the new password.
+- Pages update by themselves. Updates never move what you are touching or clear what you typed.
+
+![Every password field has an eye: tap to see what you typed, tap again to hide it.](images/password-eye.png){w=75}
+
+![Change password on a phone: the current and the new password, each with an eye.](images/change-password.png){w=55}
+
+## 8.2 Requester
+
+You see **only transports you created in SAP** (your SAP user is their owner) that are released and waiting in the next import queue.
+
+1. Open **My released transports**. Each line shows the transport number, its description, when it was released and the next route, for example "next: DEV/100 → QAS/200".
+2. Tick the transports you want moved.
+3. Type a **Reason**. The approver reads it.
+4. Press **Request Import (n)** (n = how many you ticked).
+5. Follow your requests under **My requests**.
+
+After a transport has been imported into QAS, it appears again when it waits for the next move, for example "next: QAS/200 → PRD/300". The screen asks only for a reason; the transport imports at the next automatic import after it is approved.
+
+**Withdraw:** while a request waits for approval or for its import, tap **Withdraw**, then **Confirm withdraw**.
+
+**Statuses in SAP words:**
+
+| Status | Meaning |
+| --- | --- |
+| Waiting for (approver's name) | The approver has not decided yet. |
+| Approved · imports 14:30 | Approved; it imports at that time. |
+| Importing… | SAP is importing it now. |
+| Imported · Return code 0 | Success. |
+| Imported · Return code 4 | Imported with warnings. |
+| Failed · Return code 8 (or more) | SAP reported errors. Ask SAP Basis to check the import log. TD does not repeat a failed import by itself. |
+| Rejected: (reason) | The approver said no. Nothing was imported. |
+| Withdrawn | You took the request back. |
+| Result uncertain | TD could not confirm the result. Check the import log in SAP. TD will not import it again by itself. |
+
+![Requester: only transports she created in SAP; tick, one reason, Request Import (3).](images/requester-ask.png)
+
+![Requester: My requests in SAP words: Imported · Return code 0, Rejected with the reason, Withdrawn.](images/requester-status.png)
+
+TD also emails the requester when the request was received, approved, rejected or withdrawn, and the import result.
+
+## 8.3 Approver by email
+
+Email is the main way to approve. No TD account is needed, and it works from any mail app (iPhone Mail, Gmail, Outlook, Yahoo).
+
+The approval email's subject reads like "Approve DEVK810799 into QAS?" (with "(Production)" for production). It says who asks and why, the transport, the route, the SAP owner, the number of objects, and when it will import. A yellow warning appears when the transport overlaps with another one (section 8.5).
+
+1. Read the email on your phone or computer.
+2. To approve: tap **Approve**, or simply reply with the word **APPROVE**.
+3. To reject: tap **Reject**, or reply with **REJECT** and your reason, for example "REJECT not tested yet". A reason is required.
+4. Send the reply from the same address the email came to.
+
+The Approve and Reject buttons open a ready-made reply in your mail app; just press Send (add the reason after "Reason:" when rejecting). TD reads the mailbox every 30 seconds. If it cannot read your decision, it emails you a reminder. Afterwards you get a confirmation ("Transport Desk: you approved …") and later the import result.
+
+![The approval email on a phone: what, where, who, why and when; Approve / Reject; or just reply APPROVE or REJECT and a reason.](images/approval-email.png)
+
+## 8.4 Approver in TD (My Approvals)
+
+Approvers set to **In TD** get no approval emails. They sign in and see **My Approvals**: one card per transport with Route, Requested by, Reason, Contents and Imports.
+
+1. Tap **Approve**, or
+2. To reject: tap **Reject**, type why (the requester reads it), and tap **Reject** again.
+
+If the production rule requires it, a production card first asks you to **Sign in again with MFA**.
+
+![My Approvals on a phone, for approvers set to In TD: Reject asks for a reason first.](images/my-approvals.png){w=55}
+
+## 8.5 The overlap warning
+
+TD warns the approver (never blocks) when the transport changes objects that are also in:
+
+- an **older** transport still waiting in the same import queue: if that one is imported later, it will overwrite these changes; or
+- a **newer** transport already imported into the target: importing this older one would overwrite the newer version.
+
+The warning names the other transport and the objects. Decide with the developer before approving.
+
+## 8.6 Mover
+
+Movers (and administrators) see **Approved transports**: one queue per target system and client, for example "QAS client 200 · quality" and "PRD client 300" with an orange **Production** tag. The count says "3 approved" or "None approved".
+
+- Only approved transports appear, in the order they were approved, with the time and the approver.
+- All are selected ("All selected"). Untick only a transport that must wait.
+- A transport scheduled for later shows "imports not before …" and cannot be ticked yet.
+
+1. Open the queue.
+2. Press **Import All** (it reads **Import Selected (n)** when some are unticked).
+3. Watch each transport: Waiting → Importing… (with a bar) → "Imported · Return code 0" or "Failed · (plain reason)".
+4. A line under the queue sums up, for example "Imported 2 transports into QAS/200."
+
+The selected transports go to SAP together in one import call; SAP's transport system (STMS) imports them in its own order (chapter 10). The importing progress cannot be captured in a still picture; the pictures show the queue before and after.
+
+![Mover: one queue per system; only approved transports, in approval order, all selected; Import All.](images/mover.png)
+
+![Mover after Import All: each transport shows its result in SAP words.](images/mover-imported.png)
+
+## 8.7 Automatic import
+
+Movers do not have to press anything: TD imports approved transports automatically. The automatic import runs every 10 seconds; the top line says when it runs next ("Automatic import next runs at 05:05"). It works like Import All: all approved, due transports for one target go to SAP together. Import All is for when you want it now.
+
+Administrators land on the same page after sign-in, with the top menu **Transports · People · Reports · Setup**.
+
+![Administrator: the top menu Transports · People · Reports · Setup, and the approved transports.](images/admin-transports.png)
+
+## 8.8 Reports
+
+Administrators open **Reports**: every request and its result, one line per request, 8 lines per page with **Previous** and **Next**. Released transports never requested are listed as "Not requested".
+
+1. Optionally type a **Search** (transport, person or system), choose a **Status**, or pick **Requested from** (a date).
+2. Press **Show**.
+3. Press **Download Excel** or **Download CSV**. The file (TD-Transport-Register) includes every matching row, with all details (approvers, times, channel, reasons, results).
+
+![Reports: search and status, Excel and CSV one tap each; one line per request.](images/reports.png)
+
+# 9. When operations pause
+
+## 9.1 What causes a pause
+
+TD stops imports and approvals ("operations are paused") only when:
+
+- a real setup decision was saved and not yet confirmed (section 7.6);
+- TD was restarted and is checking SAP and email again (section 9.3);
+- the HTTPS certificate has expired or no longer covers the server address;
+- the licence is not active.
+
+Password changes, adding requesters and Microsoft's token refresh never pause anything.
+
+## 9.2 What you see and how to resume
+
+1. Every enabled administrator gets **one email per pause** ("Transport Desk is locked") with the reason.
+2. In Transport Desk, a yellow line at the top says why. Other people see "Transport Desk is paused until an administrator confirms the setup."
+3. An administrator taps **Review and confirm** (or opens **Setup > Finish**), reads "What changed", and presses **Confirm changes and resume**. Nothing is imported while TD is paused.
+
+## 9.3 After a restart
+
+After TD Server starts, the yellow line says "TD is checking SAP and email after a restart. Imports and approvals wait until it finishes." TD checks every SAP system, sends a test email to its mailbox and waits up to 3 minutes for it, and runs the setup checks.
+
+- If something fails, TD tries again by itself: every 5 minutes, and every 15 minutes after the first hour. The yellow line says when it tries next.
+- If TD is still paused after 30 minutes, the administrators get an email ("Transport Desk is still locked after a restart").
+
+## 9.4 Automatic certificate renewal
+
+- TD's own certificates are valid for one year. At every start and once a day, TD renews a certificate that has fewer than 30 days left, signed by the **same** local certificate authority (root.crt). iPads and other devices keep working; nothing has to be installed again. A renewal never pauses operations.
+- A certificate your company supplied is never replaced. Administrators get an email 30 days before it expires ("Transport Desk: the company HTTPS certificate expires soon").
+
+# 10. Batched imports
+
+When several approved transports for the same target system are due, TD sends them to SAP **together, in one call** of the SAP function CTS_API_IMPORT_CHANGE_REQUEST. This happens both in the automatic import and when a mover presses Import All.
+
+- TD collects them **in approval order** and records that order.
+- TD Server's SAP connector checks that every transport is in the target's import queue and hands them to SAP in the order they stand in that import queue. SAP's transport program (tp) then imports them.
+- After the call, TD reads SAP's import log (table TPALOG) for **each** transport and records its return code.
+- If the result of a transport cannot be confirmed, TD marks it "Result uncertain" and **never sends it again by itself**.
+
+> **SAP Basis must confirm** on the real SAP system that one CTS_API_IMPORT_CHANGE_REQUEST call with several transports keeps them as **one tp import run in queue order**.
+
+**SAP import queue quirk (for Basis).** In standard STMS the import queue keeps its own order, and tp may treat transports imported on their own differently from an "Import All" (depending on the import options, a transport imported alone can stay in the queue and be imported again by a later STMS Import All). The queue reading function TMW_GET_LOCAL_TP_BUFFER also needs SAP note 996613 so that stop marks in the queue are reported correctly. During commissioning, compare TD's queues with STMS (chapter 14).
+
+# 11. SAP error messages and what to do
+
+TD names the system and address in every SAP message. It never shows passwords.
+
+| Message (start) | What it means | What to do |
+| --- | --- | --- |
+| Cannot reach SAP system DEV at 127.0.0.1:3300 (nothing is answering) | Nothing answers at that address. | Check that the SAP system (in the lab: TD Simulator) is running, and the host and port. |
+| Cannot reach … (no network route to that address) | The network blocks the way. | Check the network connection, VPN or firewall. |
+| Cannot find the SAP host … | The host name is unknown. | Check the host name. |
+| Logon failed for user TDLAB on DEV/100: wrong password or user locked | Wrong password, or the user is locked. | Company: ask SAP Basis to check the user. Lab: enter the TDLAB password set at the first logon, or press Reset TDLAB password in TD Simulator (section 6.3). |
+| Wrong system or client: TD expected DEV/100 at … | Another system or client answered. | Check the system number, port and client. |
+| Function module … not found or not authorized on … | SAP lacks the function, or the RFC user may not use it. | Ask SAP Basis to check the RFC authorizations (chapter 13). |
+| SAP system … timed out (it did not answer in time) | No answer in time. | Try again; if it keeps happening, check the SAP system and network. |
+| The connection to SAP system … was interrupted | The connection broke. | Try again. |
+| The transport already has import history in … | It was imported there before. | Check the import log in SAP first. |
+| The import result in … could not be confirmed | TD cannot prove the result. | Check the import log in SAP; TD will not import it again by itself. |
+
+These messages appear wherever SAP is tested: Connect to SAP, the setup checks (naming the failed system), the test import and the everyday screens.
+
+# 12. The SAP RFC technical account
+
+TD logs on to each SAP system with one technical RFC user.
+
+- **Recommended: user type System (B).** Its password never expires and never becomes "initial" (must-change), and only a user administrator can change it.
+- **Communication (C) is acceptable,** but its password follows the password rules. When it expires, logon fails ("Logon failed … wrong password or user locked"). Exempt it from expiry, or renew it in time and update TD (Setup > Connect to SAP > Change > Save and test). Changing this password does not pause operations.
+- **Use one service account for all systems** (DEV, QAS, PRD), with the same name, as SAP's own transport system does with TMSADM.
+- The password is stored encrypted on the TD Server computer (Mac Keychain key, Windows-protected key file, or the vault-key file on Ubuntu). It is never sent to a browser or written to a log.
+
+# 13. Authorization matrix
+
+The RFC user needs the authorizations below. This list comes from TD's code (rfc-runtime.py, rfc_catalog.py, rfc_import.py and the SAP library it uses). Items marked "Confirm by trace" must be confirmed by SAP Basis with an authorization trace (transaction STAUTHTRACE) while TD runs its setup checks, a test import and an Import All. The TD Simulator checks the password but no authorizations, so the lab proves none of this.
+
+Columns: D = Discovery (setup and checks), O = Operational (everyday). "All" = DEV, QAS and PRD. For every S_RFC row the fields are RFC_TYPE = FUNC, RFC_NAME = the function shown, and ACTVT = 16 (Execute); the "FUGR alternative" allows the whole function group instead (RFC_TYPE = FUGR).
+
+<div class="landscape">
+
+| Authorization object | Field | Value(s) | Activity | Function module or table | What TD uses it for | Needed on | D / O | Required | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| S_RFC | RFC_NAME | TMW_CFG_READ_CONFIGURATION | 16 Execute | TMW_CFG_READ_CONFIGURATION | Lists the systems of the transport domain | All | D, O | Required | ST-PI add-on. Function group: look up in SE37. |
+| S_RFC | RFC_NAME | RFC_READ_TABLE | 16 Execute | RFC_READ_TABLE | Reads the tables in the S_TABU_NAM rows | All | D, O | Required | FUGR alternative: SDTX. |
+| S_RFC | RFC_NAME | RFC_GET_FUNCTION_INTERFACE, RFC_GET_STRUCTURE_DEFINITION | 16 Execute | Metadata functions of the RFC library | Checks that the import, release and queue functions exist with the right parameters | All | D, O | Required | FUGR alternative: RFC1. Confirm by trace (the library may call related metadata functions). |
+| S_RFC | RFC_NAME | TMW_GET_LOCAL_TP_BUFFER | 16 Execute | TMW_GET_LOCAL_TP_BUFFER | Reads each import queue | All | D, O | Required | Needs SAP note 996613 (stop marks). |
+| S_RFC | RFC_NAME | CTS_API_IMPORT_CHANGE_REQUEST | 16 Execute | CTS_API_IMPORT_CHANGE_REQUEST | Imports transports (test import, Import All, automatic import) | QAS, PRD (each import target) | O | Required | FUGR alternative: its function group (SE37). |
+| S_RFC | RFC_NAME | /SDF/TMW_MAINTAIN_TR_QUEUE | 16 Execute | /SDF/TMW_MAINTAIN_TR_QUEUE | Adds a released transport to an import queue (Setup > More settings) and forced-return tests | Targets used that way | O | Optional | Its existence is checked on all systems (setup check 10). |
+| S_RFC | RFC_NAME | BAPI_CTREQUEST_RELEASE | 16 Execute | BAPI_CTREQUEST_RELEASE | Not called in 0.5.6; only its existence is checked | None | D | Optional | Execute rights not needed in 0.5.6. |
+| S_RFC | RFC_NAME | RFC_PING | 16 Execute | RFC_PING | Connection test at every logon | All | D, O | Required | Function group SRFC is normally exempt from S_RFC. Confirm by trace. |
+| S_TABU_NAM | ACTVT, TABLE | TCEVERS, TCERELE, TCEDELI, TCETARG | 03 Display | RFC_READ_TABLE | Finds the routes (transport layers, delivery routes, target groups) | DEV (logon system) | D | Required | Read only. |
+| S_TABU_NAM | ACTVT, TABLE | E070, E07T | 03 Display | RFC_READ_TABLE | Transport headers, owners, status and descriptions | All | D, O | Required | Requester's own transports come from E070 owner. |
+| S_TABU_NAM | ACTVT, TABLE | E071 | 03 Display | RFC_READ_TABLE | Object list: object count and overlap warning | DEV (logon system) | O | Required | Read only. |
+| S_TABU_NAM | ACTVT, TABLE | TPALOG | 03 Display | RFC_READ_TABLE | Import log: proof and return code of each import | All | D, O | Required | Read before and after each import. |
+| S_TABU_DIS | ACTVT, DICBERCLS | Authorization groups of the tables above | 03 Display | RFC_READ_TABLE | Alternative to S_TABU_NAM | As above | D, O | Alternative | Groups from table TDDAT. Broader than S_TABU_NAM. Confirm by trace. |
+| S_CTS_ADMI | CTS_ADMFCT | IMPS (import single requests); IMPA is broader (import all) | none | CTS_API_IMPORT_CHANGE_REQUEST | Import of the chosen transports | QAS, PRD | O | Required | Which value SAP checks: confirm by trace. |
+| S_CTS_ADMI | CTS_ADMFCT | TADD (add to import queue) | none | /SDF/TMW_MAINTAIN_TR_QUEUE | Adding a transport to a queue | Targets used that way | O | Optional | Only with the optional queue function. |
+| S_CTS_SADM | CTS_ADMFCT, DOMAIN, DESTSYS | Same functions as S_CTS_ADMI, for the transport domain and the target system | none | CTS_API_IMPORT_CHANGE_REQUEST | System-specific import permission | QAS, PRD | O | Where applicable | Only on SAP releases that check S_CTS_SADM. Confirm by trace. |
+| S_TRANSPRT | ACTVT, TTYPE | ACTVT 43 | 43 Release | BAPI_CTREQUEST_RELEASE | Releasing transports | None in 0.5.6 | — | Not needed | TD 0.5.6 never releases transports; developers release in SAP. |
+
+</div>
+
+# 14. SAP checklist
+
+Give this list to SAP Basis.
+
+1. Create one RFC user with the same name in every system, user type System (B) (chapter 12).
+2. Give it the authorizations of chapter 13, as narrow as possible (S_RFC with FUNC names, S_TABU_NAM with table names).
+3. Make sure the ST-PI add-on is installed (TMW_CFG_READ_CONFIGURATION, TMW_GET_LOCAL_TP_BUFFER, /SDF/TMW_MAINTAIN_TR_QUEUE).
+4. Confirm SAP note **996613** (TMW_GET_LOCAL_TP_BUFFER stop-mark fix) is in place in every system.
+5. Give TD the connection values: system ID, client, system number, host (and port or SNC if used) of the first system.
+6. Run an authorization trace (STAUTHTRACE) during TD's setup checks, the test import and an Import All, and adjust the roles.
+7. Confirm that several transports in one CTS_API_IMPORT_CHANGE_REQUEST call run as one tp import in queue order (chapter 10).
+8. **Compare TD's queue with STMS during commissioning:** the transports TD shows must match the STMS import queue of each system.
+9. Use a dedicated test transport for the test import in an authorized test landscape before production use, and check its import log in STMS.
+
+# 15. Troubleshooting and recovery
+
+## 15.1 A service does not start
+
+Read the message next to the buttons (section 4.4). Common causes:
+
+| Message | What to do |
+| --- | --- |
+| Port … is already in use by … | Close that program, or press Stop/Start if it is an older TD copy. |
+| TD Server is not running or not answering at … | Start TD Server first, then TD Client. |
+| TD Server expects the browser address … | Tick or untick "Use from other devices" in both windows the same way, or make the Browser HTTPS address the same in both and press Confirm configuration. |
+| The certificate does not cover … | Press Confirm configuration under More settings. |
+| This computer no longer has the address … | The network changed: choose the listening address again and press Confirm configuration. |
+| macOS may be blocking local network access | System Settings > Privacy & Security > Local Network > turn on TD Client. |
+| Part of the installation is missing | Reinstall that part. |
+
+## 15.2 Other problems
+
+| Problem | What to do |
+| --- | --- |
+| TD Simulator Not responding | Press Stop, then Start. Details in simulator.log in ~/.td-rfc-lab (section 6.2). |
+| Operations paused | Read the yellow line; an administrator confirms under Setup > Finish (chapter 9). |
+| Logon failed … wrong password | Company: SAP Basis checks the RFC user. Lab: section 6.3. |
+| Test email does not arrive | Check the mailbox address and the app password (not the normal password); press Send again. For Gmail, iCloud, Outlook.com and Yahoo an app password is required. |
+| A person cannot sign in | Never set a password: Send link again on the People page. Administrator: reset the password in TD Server (section 4.8). |
+| A requester sees no transports | Their account needs the SAP user that owns the transports; the transports must be released and waiting in the next import queue. |
+| An approver gets no emails | Check that their approval switch is Email, and that no other enabled person uses the same email address. |
+
+## 15.3 Saved passwords (credential store)
+
+- **Mac:** TD Server keeps its encryption key in the login Keychain. If saving the SAP settings says the Keychain did not answer within 25 seconds, open **Keychain Access**, unlock the **login** keychain, and save again. Nothing was saved by the failed attempt.
+- **Windows:** the key file is protected by Windows for the current user. After an upgrade, start TD Server under the same Windows account.
+- **Ubuntu:** the key is the file vault-key in TD Server's data folder, readable only by its owner. Back it up and restore it together with the data folder.
+
+## 15.4 Uninstalling
+
+Stop each service in its window first (**Stop**).
+
+- **Mac:** quit the app and drag it from **Applications** to the Trash.
+- **Windows:** open **Settings > Apps**, choose **TD-Server** (or TD-Client, TD-Simulator) and **Uninstall**.
+- **Ubuntu:** find the package name with `dpkg -l | grep -i td-` and remove it with `sudo apt remove <package>`.
+
+Uninstalling keeps the runtime folders (section 2.4). Delete them only if you want to remove all settings and history for good.
+
+# 16. What SAP Basis must still confirm
+
+These points cannot be proven with the TD Simulator. They must be confirmed on the real SAP systems:
+
+1. **Authorizations, by trace:** run STAUTHTRACE during setup checks, a test import and an Import All, and confirm the matrix in chapter 13 (especially the S_RFC metadata functions, S_CTS_ADMI IMPS or IMPA, and S_CTS_SADM).
+2. **Batch import as one tp batch:** several transports in one CTS_API_IMPORT_CHANGE_REQUEST call run as one tp import, in queue order.
+3. **SAP note 996613** is in place in every system.
+4. **Queue comparison:** TD's import queues match STMS during commissioning.

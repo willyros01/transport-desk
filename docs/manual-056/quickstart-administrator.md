@@ -1,0 +1,17 @@
+# Quick start: Administrator
+
+**You install, set up and look after Transport Desk.**
+
+1. Install TD Server and TD Client (plus TD Simulator for a lab). Press **Start** in TD Server, then in TD Client, then **Open Transport Desk**.
+2. First start: paste the licence key and the administrator setup key, type your SAP login name, email and a password, and press **Activate and create administrator**.
+3. **Connect to SAP:** type the RFC user's values from SAP Basis and press **Save and test**. Check the routes and press **Confirm routes**.
+4. **People:** add at least one Requester (SAP login name + email) and one Approver (email only is enough). Press **Continue**.
+5. **Email:** type TD's mailbox address and its app password (or sign in with Microsoft). Press **Save and send test email** and wait for "received".
+6. **Finish:** tick the test-import authorization, wait for "Return code 0" on every route, and press **Start using Transport Desk**.
+
+**Later**
+
+- Top menu: **Transports · People · Reports · Setup**. Reports download as Excel or CSV.
+- A saved setup change pauses operations: open **Review and confirm**, then **Confirm changes and resume**. You get one email per pause.
+- iPad: tick **Use from other devices on my network (iPad, phone)** in both windows, install root.crt on the iPad, open the address shown.
+- Forgot your own password: TD Server window > Stop > More settings > **Reset a local administrator password** (needs the administrator setup key).
