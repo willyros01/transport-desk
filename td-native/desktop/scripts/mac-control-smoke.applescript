@@ -13,7 +13,9 @@ on pressButton(buttonName, componentName, guiPid)
         log "Target: " & (name of targetProcess) & ", PID " & guiPid & ", bundle " & actualId & ", expected " & appIdentifier
         if actualId is not appIdentifier then error "Wrong application for " & componentName
         set frontmost of targetProcess to true
+        set attemptCount to 0
         repeat 30 times
+            set attemptCount to attemptCount + 1
             set windowsAvailable to windows of targetProcess
             set uiElements to {}
             -- The window updates its status in place; if its element list changes while being read, read it again.
@@ -27,6 +29,8 @@ on pressButton(buttonName, componentName, guiPid)
                 repeat with uiElement in uiElements
                     try
                         set elementName to name of uiElement
+                        if elementName is missing value or elementName is "" then set elementName to description of uiElement
+                        if role of uiElement is "AXButton" and attemptCount is 3 then log "Button seen: " & elementName
                         if role of uiElement is "AXButton" and elementName is not missing value and elementName starts with buttonName then
                             log "Found " & elementName & ", accessibility enabled: " & (enabled of uiElement)
                             if not (enabled of uiElement) then error "Wait for an enabled control"
