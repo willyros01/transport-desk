@@ -8,7 +8,7 @@ with tempfile.TemporaryDirectory() as home:
  try:
   sim=launch('Simulator')
   for _ in range(5):sim.expect_exact('[Enter to confirm, Q to cancel]');sim.sendline('')
-  sim.expect_exact('Set lab-only RFC password:');sim.sendline('LabPassword-test-1234');sim.expect_exact('RFC lab listening')
+  sim.expect_exact('RFC lab listening')
   server=launch('Server')
   for _ in range(6):server.expect(r'\]: ');server.sendline('')
   server.expect_exact('TD server 0.4.2 listening at')

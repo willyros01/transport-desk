@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),net=require('node:net'),{spawn,spawnSync,execFileSync}=require('node:child_process');
 const root=path.join(os.homedir(),'.td-rfc-lab'),tokenFile=path.join(root,'desktop-control-token');
-const recordFile=path.join(root,'simulator-process.json'),exitFile=path.join(root,'simulator-exit.json'),logFile=path.join(root,'simulator.log');
+const passwordFile=path.join(root,'tdlab-password.json'),recordFile=path.join(root,'simulator-process.json'),exitFile=path.join(root,'simulator-exit.json'),logFile=path.join(root,'simulator.log');
 const script=path.join(__dirname,'application','start_lab.py');
 const SYSTEMS=[['DEV','100',3300],['QAS','200',3301],['PRD','300',3302]],CONTROL=8781,ORGANIZER=8780;
 const ALL_PORTS=[...SYSTEMS.map(s=>s[2]),ORGANIZER,CONTROL];
@@ -85,7 +85,8 @@ async function controlCheck(timeout=2000){
 }
 function record(){const r=readJSON(recordFile);return r&&Number.isInteger(r.pid)?r:null}
 /** The simulator's true state from the control service and each RFC port. Never throws. */
-async function status(){
+async function status(){return {...await check(),passwordSet:fs.existsSync(passwordFile)}}
+async function check(){
  try{
   const rec=record(),running=rec&&alive(rec.pid);
   const [control,...ports]=await Promise.all([controlCheck(),...SYSTEMS.map(s=>rfcCheck(s[2]))]);
@@ -104,14 +105,14 @@ async function status(){
     message:'Landscape stopped. Port '+s.port+' ('+s.sid+'/'+s.client+') is in use by '+describeProcess(pid)+'. Close it, then press Start.'}}
   }
   if(control==='rejected'&&!running)return {running:false,state:'other',stoppable:true,systems,
-   message:'Another TD Simulator, not started from this window, is using the lab ports. Stop it where it was started, or press Stop landscape.'};
+   message:'Another TD Simulator, not started from this window, is using the lab ports. Stop it where it was started, or press Stop.'};
   const parts=[];
   if(control!=='answering')parts.push('the control service (port '+CONTROL+')');
   for(const s of systems)if(s.state!=='answering')parts.push(s.sid+'/'+s.client+' (port '+s.port+')');
   return {running:false,state:'not-responding',stoppable:true,pid,systems,
-   message:'Not responding: '+parts.join(', ')+'. Press Stop landscape, then Start.'};
+   message:'Not responding: '+parts.join(', ')+'. Press Stop, then Start.'};
  }catch(error){
-  return {running:false,state:'unknown',stoppable:true,message:'Could not check the simulator: '+error.message+'. Press Stop landscape, then Start.'};
+  return {running:false,state:'unknown',stoppable:true,message:'Could not check the simulator: '+error.message+'. Press Stop, then Start.'};
  }
 }
 function signalSimulator(rec,signal){
@@ -174,8 +175,7 @@ function plainStartFailure(text){
  const last=text.split('\n').map(l=>l.trim()).filter(Boolean).filter(l=>!/password|login/i.test(l)).slice(-1)[0];
  return 'Simulator could not start'+(last?': '+last:'.');
 }
-async function startUnlocked(password){
- if(!password||password.length<8)throw Error('Enter a lab-only RFC password of at least 8 characters.');
+async function startUnlocked(){
  let current=await status();
  if(current.running)return current;
  if(!['stopped','port-busy'].includes(current.state)||(record()&&alive(record().pid)))await stop();   // clean up a hung or leftover simulator first
@@ -189,7 +189,7 @@ async function startUnlocked(password){
  let offset=0;try{offset=fs.statSync(logFile).size}catch{}
  const log=fs.openSync(logFile,'a',0o600);let child,exited=null;
  try{
-  child=spawn(python,[script,'--state-file',path.join(root,'state.json')],{detached:true,windowsHide:true,stdio:['ignore',log,log],env:{...process.env,TD_LAB_TRANS_DIR:transportDir,TD_LAB_RFC_PASSWORD:password,TD_LAB_CONTROL_TOKEN:controlToken,TD_LAB_RECORD_DIR:root}});
+  child=spawn(python,[script,'--state-file',path.join(root,'state.json')],{detached:true,windowsHide:true,stdio:['ignore',log,log],env:{...process.env,TD_LAB_TRANS_DIR:transportDir,TD_LAB_CONTROL_TOKEN:controlToken,TD_LAB_RECORD_DIR:root}});
   child.on('error',e=>{exited=e.message});child.on('exit',code=>{exited=code});child.unref();
  }finally{fs.closeSync(log)}
  const deadline=Date.now()+30000;   // a first start also creates the sample transports
@@ -201,7 +201,7 @@ async function startUnlocked(password){
  try{signalSimulator({pid:child.pid,pgid:child.pid},'SIGKILL')}catch{}
  throw Error('The simulator did not answer within 30 seconds and was stopped. Transport directory: '+transportDir+'. Details: '+logFile);
 }
-async function start(password){
+async function start(){
  fs.mkdirSync(root,{recursive:true,mode:0o700});
  const lock=path.join(root,'desktop-start.lock'),owner=path.join(lock,'owner.json');
  try{fs.mkdirSync(lock,{mode:0o700})}
@@ -211,22 +211,8 @@ async function start(password){
   fs.rmSync(lock,{recursive:true,force:true});fs.mkdirSync(lock,{mode:0o700});   // left by an interrupted start
  }
  fs.writeFileSync(owner,JSON.stringify({pid:process.pid}),{mode:0o600});
- try{return await startUnlocked(password)}finally{fs.rmSync(lock,{recursive:true,force:true})}
+ try{return await startUnlocked()}finally{fs.rmSync(lock,{recursive:true,force:true})}
 }
-/**
- * Hand-off for TD Server on the same computer: the running simulator's current lab RFC logon.
- * Uses only Node built-ins so TD Server can carry a copy. Never write the result to a file or log.
- * Returns {user, password, systems:[{sid, client, sysnr, host, port}]}; throws a plain Error otherwise.
- */
-async function labCredential({home=os.homedir(),timeoutMs=3000}={}){
- let secret;try{secret=require('node:fs').readFileSync(require('node:path').join(home,'.td-rfc-lab','desktop-control-token'),'utf8').trim()}
- catch{throw Error('TD Simulator has not been started on this computer.')}
- let response;
- try{response=await fetch('http://127.0.0.1:8781/lab-credential',{method:'POST',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(timeoutMs)})}
- catch{throw Error('TD Simulator is not running or not answering on this computer.')}
- if(!response.ok)throw Error('TD Simulator refused the request (status '+response.status+').');
- const body=await response.json();
- if(typeof body.user!=='string'||typeof body.password!=='string'||!Array.isArray(body.systems))throw Error('TD Simulator gave an unexpected answer.');
- return {user:body.user,password:body.password,systems:body.systems};
-}
-module.exports={status,start,stop,generate:count=>call('generate',{count},60000),labCredential};
+/** Reset TDLAB password: forget the hash so TD's next logon sets the password again (as Basis would in SU01). */
+function resetPassword(){fs.rmSync(passwordFile,{force:true});return {passwordSet:false}}
+module.exports={status,start,stop,resetPassword,generate:count=>call('generate',{count},60000)};

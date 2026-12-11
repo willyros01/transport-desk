@@ -1,8 +1,8 @@
 """Independent lab systems on three listeners sharing one atomic state store."""
-import argparse, os, threading, getpass, signal, sys, time, json, faulthandler, traceback, tempfile, errno
+import argparse, os, threading, signal, sys, time, json, faulthandler, traceback, tempfile, errno
 from datetime import datetime
 from pathlib import Path
-from peer import Peer
+from peer import Peer, LabPassword
 from generator import generate
 from organizer import serve
 from transport_store import TransportStore, default_root
@@ -118,12 +118,11 @@ def main():
         raise SystemExit(1)
     print(f"Lab transport directory: {store.root}",flush=True)
     if sys.stdin.isatty() and not os.environ.get("TD_LAB_RFC_PASSWORD"):
-        print("\nTRANSPORT DESK | SAP SIMULATOR | 0.4.2-r4")
+        print("\nTRANSPORT DESK | SAP SIMULATOR | 0.5.6")
         for name,value in [("DEV", "127.0.0.1:3300 / client 100"),("QAS", "127.0.0.1:3301 / client 200"),("PRD", "127.0.0.1:3302 / client 300"),("State file",args.state_file),("RFC user",os.environ.get("TD_LAB_RFC_USER","TDLAB"))]:
             if input(f"{name}: {value} [Enter to confirm, Q to cancel] ").strip().lower()=="q": return
-        print("Use the same lab password on subsequent starts.")
-    password=os.environ.pop("TD_LAB_RFC_PASSWORD",None) or getpass.getpass("Set lab-only RFC password: ")
-    if not password: raise SystemExit("A lab password is required.")
+    # Like SU01: TD setup's first logon sets the RFC user's password. TD_LAB_RFC_PASSWORD (test harnesses) sets it now.
+    password=LabPassword(preset=os.environ.pop("TD_LAB_RFC_PASSWORD",None))
     user=os.environ.get("TD_LAB_RFC_USER","TDLAB")
     lifecycle.started(args.state_file)
     lock=threading.RLock(); peers=[];parts=[];organizer=None;control=None
@@ -151,7 +150,7 @@ def main():
             def health():
                 now=time.monotonic()
                 return [{"name":part.name,"alive":part.thread.is_alive(),"idleSeconds":round(now-part.server.heartbeat,1)} for part in parts]
-            try:control=start_control(peers[0],done,os.environ["TD_LAB_CONTROL_TOKEN"],peers=peers,health=health)
+            try:control=start_control(peers[0],done,os.environ["TD_LAB_CONTROL_TOKEN"],health=health)
             except OSError as error:
                 error.td_port=8781;raise
             part=Part("control service (port 8781)",control);part.start();parts.append(part)

@@ -12,10 +12,8 @@ class WatchedHTTPServer(ThreadingHTTPServer):
     def service_actions(self):
         self.heartbeat = time.monotonic()
 
-def start_control(peer, done, token, port=8781, peers=None, health=None):
-    """peers: the three RFC listeners (for the credential hand-off);
-    health: callable returning the supervisor's view of each part."""
-    peers = peers or [peer]
+def start_control(peer, done, token, port=8781, health=None):
+    """health: callable returning the supervisor's view of each part."""
     class Handler(BaseHTTPRequestHandler):
         timeout = 10
         def log_message(self,*args): pass
@@ -34,13 +32,6 @@ def start_control(peer, done, token, port=8781, peers=None, health=None):
                     with peer.lock:
                         state=peer.read_state();seed,rows=generate(state,count,None);peer.write_state(state)
                     result={"generated":len(rows),"seed":seed}
-                elif self.path=="/lab-credential" and self.command=="POST":
-                    # Local hand-off of the lab RFC logon to TD Server on this computer.
-                    # Loopback callers with the control token only; never logged.
-                    if self.client_address[0]!="127.0.0.1":
-                        self.send_error(403);return
-                    result={"user":peer.user,"password":peer.password,
-                            "systems":[{"sid":p.sid,"client":p.client,"sysnr":p.sysnr,"host":"127.0.0.1","port":p.server_address[1]} for p in peers]}
                 elif self.path=="/stop" and self.command=="POST":
                     result={"stopping":True};done.set()
                 else:self.send_error(404);return

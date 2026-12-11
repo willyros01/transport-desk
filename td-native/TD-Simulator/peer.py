@@ -3,6 +3,7 @@ Protocol reference: saprfclib docs/protocol/handshake.md and framing.md.
 Not a native JCo interoperability claim.
 """
 import argparse
+import hashlib
 import hmac
 import json
 from pathlib import Path
@@ -266,7 +267,7 @@ class Handler(socketserver.BaseRequestHandler):
             valid = (len(raw) >= 5 and
                      hmac.compare_digest(tags.get(0x0111,b"").upper(), cfg.user.encode()) and
                      hmac.compare_digest(tags.get(0x0114,b""), cfg.client.encode()) and
-                     hmac.compare_digest(body, _password_bytes(cfg.password)))
+                     cfg.password.check(bytes(body)))
             if not valid:
                 send(s, header(0x06cb, handle, reply=True) + records([(0x0402,wide("Logon rejected"))]))
                 return
@@ -306,10 +307,53 @@ def failure_reply(cfg, tlv, error):
     # Return code 1 with a message: the client reports it as SYSTEM_FAILURE with this text.
     return records([(0x0402, wide(f"Lab {cfg.sid} could not process {name}: {text}"[:200])), (0x0420, struct.pack(">I", 1))])
 
+def password_file():
+    return Path.home()/".td-rfc-lab"/"tdlab-password.json"
+
+class LabPassword:
+    """The RFC user's password, kept as Basis keeps it in SU01: set by the first logon (TD setup's
+    "Save and test"), then required. Only a salted scrypt hash is stored (file mode 0600); the
+    file is read at every logon, so deleting it (Reset TDLAB password) lets the next logon set it again."""
+    N, R, P = 2**14, 8, 1
+    def __init__(self, file=None, preset=None):
+        self.file = Path(file) if file else password_file()
+        self.lock = threading.Lock()
+        if preset is not None:
+            with self.lock: self._store(_password_bytes(preset))
+    def _digest(self, secret, salt, n=N, r=R, p=P):
+        return hashlib.scrypt(secret, salt=salt, n=n, r=r, p=p, dklen=32)
+    def _store(self, secret):
+        salt = secrets.token_bytes(16)
+        record = {"scheme": "scrypt", "n": self.N, "r": self.R, "p": self.P, "salt": salt.hex(), "hash": self._digest(secret, salt).hex()}
+        self.file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(dir=self.file.parent)
+        try:
+            with os.fdopen(fd, "w") as out: json.dump(record, out)
+            os.chmod(name, 0o600); os.replace(name, self.file)
+        finally:
+            if os.path.exists(name): os.unlink(name)
+    def check(self, secret):
+        """True when the logon's password matches; the first logon (no hash yet) sets it."""
+        if not secret: return False
+        with self.lock:
+            try: record = json.loads(self.file.read_text())
+            except FileNotFoundError:
+                self._store(secret)
+                print(f"{datetime.now().isoformat(timespec='seconds')} TDLAB password set by the first logon.", flush=True)
+                return True
+            except (OSError, ValueError):
+                return False
+            try:
+                given = self._digest(secret, bytes.fromhex(record["salt"]), record["n"], record["r"], record["p"])
+                return hmac.compare_digest(given, bytes.fromhex(record["hash"]))
+            except (KeyError, TypeError, ValueError):
+                return False
+
 class Peer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
     def __init__(self, port, sid, sysnr, client, user, password, state_file=None, transport_store=None, lock=None):
+        """password: the LabPassword shared by all three systems."""
         self.sid,self.sysnr,self.client,self.user,self.password = sid,sysnr,client,user.upper(),password
         self.state_file=Path(state_file) if state_file else None
         self.transport_store=transport_store
@@ -348,5 +392,5 @@ if __name__ == "__main__":
     p.add_argument("--port",type=int,required=True)
     p.add_argument("--state-file",required=True)
     a=p.parse_args()
-    with Peer(a.port,a.sid,a.sysnr,a.client,os.environ["TD_LAB_RFC_USER"],os.environ["TD_LAB_RFC_PASSWORD"],a.state_file) as peer:
+    with Peer(a.port,a.sid,a.sysnr,a.client,os.environ.get("TD_LAB_RFC_USER","TDLAB"),LabPassword(preset=os.environ.pop("TD_LAB_RFC_PASSWORD",None)),a.state_file) as peer:
         peer.serve_forever()

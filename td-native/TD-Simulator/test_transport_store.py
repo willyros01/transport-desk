@@ -1,13 +1,14 @@
 import tempfile, threading, json
 from pathlib import Path
-from peer import Peer
+from peer import Peer, LabPassword
 from transport_store import TransportStore
 from organizer import create,release
 import saprfclib
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)/"trans"; state=Path(tmp)/"state.json"
     store=TransportStore(root)
-    peers=[Peer(0,s,n,c,"TDLAB","test-only-pass",state,store) for s,n,c in [("DEV","00","100"),("QAS","01","200"),("PRD","02","300")]]
+    password=LabPassword(Path(tmp)/"tdlab-password.json")
+    peers=[Peer(0,s,n,c,"TDLAB",password,state,store) for s,n,c in [("DEV","00","100"),("QAS","01","200"),("PRD","02","300")]]
     lock=threading.RLock()
     for p in peers:p.lock=lock;threading.Thread(target=p.serve_forever,daemon=True).start()
     try:
@@ -29,5 +30,21 @@ with tempfile.TemporaryDirectory() as tmp:
         except ValueError:pass
         else:raise AssertionError("accepted real SAP directory")
         print("PASS release, RFC QAS/PRD import, physical files, queues, logs, restart and real-SAP guard")
+        # TDLAB's password works like SU01: the first logon above set it; only a salted hash is kept.
+        logon=lambda secret,peer=peers[0]:saprfclib.connect(ashost="127.0.0.1",sysnr=peer.sysnr,client=peer.client,user="TDLAB",passwd=secret,lang="EN",port=peer.server_address[1],max_retries=0,read_timeout=5)
+        text=password.file.read_text();record=json.loads(text)
+        assert "test-only-pass" not in text and record["scheme"]=="scrypt" and len(bytes.fromhex(record["salt"]))==16,text
+        assert password.file.stat().st_mode&0o777==0o600
+        try:logon("another-password")
+        except saprfclib.exceptions.LogonError:pass
+        else:raise AssertionError("a different password logged on")
+        logon("test-only-pass").close()
+        password.file.unlink()   # Reset TDLAB password
+        logon("new-password-2").close()
+        try:logon("test-only-pass",peers[2])
+        except saprfclib.exceptions.LogonError:pass
+        else:raise AssertionError("the old password still works after a reset")
+        assert LabPassword(Path(tmp)/"preset.json",preset="harness-pass").check(b"harness-pass")
+        print("PASS TDLAB password: first logon sets it, a different one is rejected, reset lets the next logon set it, the file holds only a salted hash")
     finally:
         for p in peers:p.shutdown();p.server_close()
