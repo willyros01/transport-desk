@@ -44,7 +44,7 @@ function Install-Silent($exe) {
 function Install-Interactive($exe, $role) {
   $p = Start-Process -FilePath $exe -PassThru
   $pages = New-Object System.Collections.Generic.List[string]
-  $tick = 0
+  $tick = 0; $miss = 0; $shell = New-Object -ComObject WScript.Shell
   $deadline = (Get-Date).AddMinutes(4)
   while (!$p.HasExited) {
     if ((Get-Date) -gt $deadline) { $p | Stop-Process -Force; throw "TD-$role installer did not finish. Pages seen: $($pages -join ' > ')" }
@@ -69,10 +69,19 @@ function Install-Interactive($exe, $role) {
           break
         }
       }
+      if (!$hit) {
+        $miss++
+        if ($miss % 10 -eq 1) { Write-Host "Installer window '$($window.Current.Name)' buttons: $(($buttons | ForEach-Object { "'$($_.Current.Name)' enabled=$($_.Current.IsEnabled) offscreen=$($_.Current.IsOffscreen)" }) -join '; ')" }
+        # Fallback the way a person uses the keyboard: Enter presses the page's default button (Next, Install, Finish).
+        if ($miss % 4 -eq 0 -and $shell.AppActivate($p.Id)) { Start-Sleep -Milliseconds 300; $shell.SendKeys('{ENTER}'); $pages.Add("Enter on '$($window.Current.Name)'") | Out-Null }
+      }
     }
   }
   if ($p.ExitCode -ne 0) { throw "TD-$role installer ended with code $($p.ExitCode). Pages: $($pages -join ' > ')" }
-  if (!($pages -match 'Finish')) { throw "TD-$role installer closed without showing its Finish page. Pages: $($pages -join ' > ')" }
+  # Proof the Finish page was used: its "Run TD-<Role>" option (ticked by default) starts the app after Finish.
+  $ran = $false; for ($i = 0; $i -lt 20 -and !$ran; $i++) { Start-Sleep -Milliseconds 500; $ran = [bool](Get-Process -Name "TD-$role" -ErrorAction SilentlyContinue) }
+  if (!($pages -match 'Finish') -and !$ran) { throw "TD-$role installer closed without its Finish page being used. Pages: $($pages -join ' > ')" }
+  Get-Process -Name "TD-$role" -ErrorAction SilentlyContinue | Stop-Process -Force
   Pass "TD-$role installed through every page, including Finish ($($pages -join ' > '))"
 }
 function Check-Link($link, $role, $where) {
