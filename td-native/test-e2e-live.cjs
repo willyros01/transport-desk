@@ -393,6 +393,7 @@ try{
  const ops=[older,newer].map(id=>both.operations.find(o=>o.transportId===id&&[olderRequest.id,newerRequest.id].includes(o.requestId)));
  assert.equal(ops[0].batchId,ops[1].batchId,'one import call');
  assert.deepEqual(ops.map(o=>[o.batchOrder,o.batchSize]),[[1,2],[0,2]],'approval order: the newer transport, approved first, goes first');
+ {const sid=ops[0].target.split('/')[0],calls=JSON.parse(fs.readFileSync(path.join(tmp,'state.json'),'utf8')).logs.filter(r=>r.TARSYSTEM===sid&&r.TRSTEP==='I').map(r=>r.TRKORR);assert(calls.indexOf(newer)>=0&&calls.indexOf(newer)<calls.indexOf(older),'SAP received the newer transport first, in approval order: '+calls.join(','));}
  for(const id of [olderRequest.id,newerRequest.id]){const a=both.attempts.find(x=>x.requestId===id);assert.equal(a.code,0);assert(a.steps.length>0,'TPALOG evidence per transport');assert.equal(both.requests.find(r=>r.id===id).statusText,'Imported · Return code 0')}
 
  console.log('19 Approvers and requesters get confirmation emails after each decision and after the import');

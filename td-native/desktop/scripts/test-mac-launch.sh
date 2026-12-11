@@ -18,6 +18,8 @@ for line in request.results ?? [] { if let text = line.topCandidates(1).first?.s
 SWIFT
 reports="$HOME/Library/Logs/DiagnosticReports"
 mkdir -p "$reports"
+# The window starts with the heading "Transport Desk" and "Checking…"; the runtime replaces them with "TD <Component>".
+ready() { grep -qx "$title" <<< "$seen" && ! grep -qxE 'Transport Desk|Desktop control panel' <<< "$seen" && ! grep -q 'Checking' <<< "$seen"; }
 check() {
   local mode="$1" pid="$2" expect_translated="$3"
   for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null && break; sleep 0.5; done
@@ -33,10 +35,11 @@ check() {
   for _ in $(seq 1 20); do
     sleep 1
     screencapture -x "$shot"
-    seen=$(swift "$ocr" "$shot" 2>/dev/null || true)
-    grep -qx "$title" <<< "$seen" && ! grep -q 'Desktop control panel' <<< "$seen" && break
+    # Strip bullets and dashes OCR reads from the logo and title bar in front of words.
+    seen=$(swift "$ocr" "$shot" 2>/dev/null | sed -E 's/^[^[:alnum:]]+//' || true)
+    ready && break
   done
-  if ! grep -qx "$title" <<< "$seen" || grep -q 'Desktop control panel' <<< "$seen"; then echo "FAIL: $title ($mode) window did not show its heading. Screen text:"; echo "$seen" | head -40; return 1; fi
+  if ! ready; then echo "FAIL: $title ($mode) window did not show its heading. Screen text:"; echo "$seen" | head -40; return 1; fi
   if grep -qE '^(Error|TypeError|SyntaxError|RangeError)' <<< "$seen"; then echo "FAIL: $title ($mode) window shows an error:"; echo "$seen" | head -40; return 1; fi
   sleep 4
   kill -0 "$pid" 2>/dev/null || { echo "FAIL: $title ($mode) closed by itself"; return 1; }

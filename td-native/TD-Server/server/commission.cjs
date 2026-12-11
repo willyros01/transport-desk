@@ -166,7 +166,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     try {
       const sent = mail.notifyAdmins({key: alertKey, subject,
         text: 'Transport Desk has stopped imports and approvals.\n\nWhy: ' + reason.reason +
-          '\n\nWhat to do: sign in to Transport Desk as an administrator (' + publicOrigin + '), check the change, and validate setup again. Nothing is imported while TD is locked.'});
+          '\n\nWhat to do: sign in to Transport Desk as an administrator (' + publicOrigin + '), check the change, then open Setup and press Confirm changes and resume. Nothing is imported while TD is locked.'});
       lastLock.notified = sent.queued;
     } catch (failure) { console.error('Administrator alert could not be queued:', failure.message); }
     return lastLock;

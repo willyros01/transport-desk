@@ -78,9 +78,10 @@ function belongsHere(pid){const command=normal(commandLine(pid));return [expecte
 function ourProcesses(){
  if(process.platform==='win32'){
   // One PowerShell call: matching processes and their listening sockets ("pid address port").
+  // The query's own PowerShell process carries the path in its command line too, so it is left out.
   const found=new Map();
   try{
-   const out=powershell("foreach($x in (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*"+expected.replaceAll("'","''")+"*' })){ $l=@(Get-NetTCPConnection -OwningProcess $x.ProcessId -State Listen -ErrorAction SilentlyContinue); if($l.Count){ foreach($c in $l){ \"$($x.ProcessId) $($c.LocalAddress) $($c.LocalPort)\" } } else { \"$($x.ProcessId)\" } }");
+   const out=powershell("foreach($x in (Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.Name -notmatch '^(powershell|pwsh)' -and $_.CommandLine -like '*"+expected.replaceAll("'","''")+"*' })){ $l=@(Get-NetTCPConnection -OwningProcess $x.ProcessId -State Listen -ErrorAction SilentlyContinue); if($l.Count){ foreach($c in $l){ \"$($x.ProcessId) $($c.LocalAddress) $($c.LocalPort)\" } } else { \"$($x.ProcessId)\" } }");
    for(const line of out.split('\n')){const [pid,address,port]=line.trim().split(' ');if(!/^\d+$/.test(pid||'')||Number(pid)===process.pid)continue;if(!found.has(Number(pid)))found.set(Number(pid),[]);if(address&&port)found.get(Number(pid)).push({address:address==='::'?'0.0.0.0':address,port:Number(port)})}
   }catch{}
   const record=readRecord();
