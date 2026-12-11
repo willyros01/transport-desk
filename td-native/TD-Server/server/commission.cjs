@@ -430,16 +430,6 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     clearTimeout(startup.timer); startup.nextAttemptAt = null; startup.lastFailure = null;
     wasOperational = operational(); return status();
   }
-  // Moves between setup screens. {to: n} opens screen n (any done screen, or the next one); the 0.5.5 form
-  // {step, back} is still understood. Every forward move is checked against the server-side gates.
-  async function advance(input, actor) {
-    if (Number.isInteger(input.to)) return navigate(input.to, actor);
-    const step = load().wizardStep ?? 0;
-    if (input.step !== step) throw error(409, 'Reload the current setup screen.');
-    return navigate(input.back === true ? Math.max(0, step - 1) : step + 1, actor);
-  }
-  // From an operational installation: lock and open setup again on a screen (everything set up is kept).
-  function reopen(actor, to = 0) { return navigate(Math.min(to, wizard().reachable), actor); }
   // After a screen's own Save succeeded: open the next screen (navigate checks the gates).
   function next(from, actor) { return load().wizardStep === from ? navigate(from + 1, actor) : status(); }
 
@@ -500,7 +490,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
   }
   const watcher = setInterval(watch, envMs('TD_LOCK_WATCH_MS', 5000));
   watcher.unref?.();
-  return {status, validate, prove, provePlan, proofProposal, complete, advance, navigate, reopen, next, confirmRoutes, saveReview, peopleChecks, wizard,
+  return {status, validate, prove, provePlan, proofProposal, complete, navigate, next, confirmRoutes, saveReview, peopleChecks, wizard,
     startup: startupAttempt, operational, assertOperational, lockReason, watch, decisions,
     routeEnabled: id => load().settings.routes?.includes(id) === true};
 }

@@ -2,8 +2,8 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 
-// Manual screenshots: on the guide branch, or locally with TD_GUIDE_CAPTURES=1. The wizard's lab variants
-// (TD Simulator hand-off, lab people) are captured on an iPad by test-wizard-ipad.cjs (test-results/early-look).
+// Manual screenshots: on the guide branch, or locally with TD_GUIDE_CAPTURES=1. iPad screenshots of every browser
+// screen are made by test-wizard-ipad.cjs and test-everyday-ipad.cjs (test-results/early-look).
 const enabled=process.env.GITHUB_REF_NAME==='td-e2e-validation-055'||process.env.TD_GUIDE_CAPTURES==='1';
 async function shot(page,name,selector){
   if(!enabled)return;

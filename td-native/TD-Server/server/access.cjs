@@ -34,13 +34,8 @@ function canSee(user, record) {
   return user.admin || record.requesterId === user.id || ['import', ...record.route.approvers].some(role => permitted(user, record.route.id, role));
 }
 function approvalPolicy(state = read(accessFile)) { return {requirePrdMfa: state.approvalPolicy?.requirePrdMfa === true}; }
-function emailSettings(state = read(accessFile)) { return {subjectPrefix: state.emailSettings?.subjectPrefix || 'Approval needed for', senderName: state.emailSettings?.senderName || 'Transport Desk'}; }
+function emailSettings(state = read(accessFile)) { return {senderName: state.emailSettings?.senderName || 'Transport Desk'}; }
 function configuration() { const state = read(accessFile); return {routes: landscape.routes, users: state.users, approvalPolicy: approvalPolicy(state), emailSettings: emailSettings(state)}; }
-function saveEmailSettings(input) {
-  const {subjectPrefix, senderName} = input;
-  if (![subjectPrefix, senderName].every(v => typeof v === 'string' && v.trim() && v.length <= 80 && !/[\x00-\x1f\x7f]/.test(v))) throw error(400, 'Enter a sender name and subject prefix of up to 80 characters.');
-  const state = read(accessFile); state.emailSettings = {subjectPrefix: subjectPrefix.trim(), senderName: senderName.trim()}; write(accessFile, state); return emailSettings(state);
-}
 function saveApprovalPolicy(input, actor) {
   if (typeof input.requirePrdMfa !== 'boolean') throw error(400, 'Choose whether to require production MFA.');
   const provider=require('./sso-config.cjs').settings();
@@ -120,5 +115,5 @@ function resolveSso(claims) {
   user.revision = require('node:crypto').randomUUID(); write(accessFile, state); return user;
 }
 module.exports = {initializeAccess, accounts, addressOk, bootstrapRequired, permitted, channel, mayApprove, canReview, canSee, configuration, saveUser,
-  approvalPolicy, saveApprovalPolicy, emailSettings, saveEmailSettings, resolveSso};
+  approvalPolicy, saveApprovalPolicy, emailSettings, resolveSso};
 Object.defineProperty(module.exports, 'routeIds', {get: () => landscape.routes.map(route => route.id)});

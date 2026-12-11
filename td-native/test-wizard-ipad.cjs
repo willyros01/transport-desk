@@ -34,7 +34,7 @@ const oldTotals = {screens: 9, fields: OLD.reduce((n, row) => n + row[1], 0), ta
   let lab, browser; const errors = [], captions = [];
   try {
     console.log('First start and setup on an iPad: the lab through the company screens, from the first start to Start using Transport Desk');
-    fs.rmSync(early, {recursive: true, force: true});
+    for (const file of fs.existsSync(early) ? fs.readdirSync(early) : []) if (/^\d\d-/.test(file)) fs.rmSync(path.join(early, file)); // this test's own screenshots
     lab = await startLab({name: 'wizard', origin, serverUrl, smtpPort, mailAddress, smtpSecret});
     const engine = await browserEngine();
     browser = engine.browser;
@@ -330,7 +330,7 @@ const oldTotals = {screens: 9, fields: OLD.reduce((n, row) => n + row[1], 0), ta
     assert.deepEqual(errors, [], 'no script errors on the page');
     // One caption list for Willy: the everyday screens' lines (test-everyday-ipad) stay, the setup lines are replaced.
     const captionFile = path.join(early, 'captions.txt');
-    const everydayLines = fs.existsSync(captionFile) ? fs.readFileSync(captionFile, 'utf8').split('\n').filter(line => line.startsWith('everyday-')) : [];
+    const everydayLines = fs.existsSync(captionFile) ? fs.readFileSync(captionFile, 'utf8').split('\n').filter(line => /^(everyday|onboarding)-/.test(line)) : [];
     fs.writeFileSync(captionFile, [...captions, ...everydayLines].join('\n') + '\n');
     console.log('Screenshots: ' + early + ' (' + captions.length + ' with captions.txt)');
     console.log('PASS first start and setup on an iPad');

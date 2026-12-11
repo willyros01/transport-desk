@@ -482,8 +482,7 @@ async function start() {
         if (!user.admin) throw model.error(403, 'Administrator access required.');
         // Setup screens (0.5.6): every Save tests at once; the gates are kept in commission.cjs.
         if (method === 'GET' && route === '/api/setup/details') return json(response, 200, await setupSteps.details(user));
-        if (method === 'POST' && route === '/api/setup/wizard') return json(response, 200, await commission.advance(data, user));
-        if (method === 'POST' && route === '/api/setup/reopen') return json(response, 200, commission.reopen(user, Number.isInteger(data.to) ? data.to : 0));
+        if (method === 'POST' && route === '/api/setup/wizard') return json(response, 200, commission.navigate(data.to, user));
         if (method === 'POST' && route === '/api/setup/connect') return json(response, 200, await setupSteps.connect(data, user));
         if (method === 'POST' && route === '/api/setup/routes') return json(response, 200, await setupSteps.confirmRoutes(data, user));
         if (method === 'POST' && route === '/api/setup/people') return json(response, 200, setupSteps.people(user));
@@ -603,7 +602,6 @@ async function start() {
       if (method === 'GET' && route === '/api/admin/sap-setup') return json(response, 200, require('./sap-connection.cjs').publicSettings());
       if (method === 'POST' && route === '/api/admin/sap-setup') return json(response, 200, require('./sap-connection.cjs').save(data));
       if (method === 'POST' && route === '/api/admin/test-sap') return json(response, 200, await require('./sap-connection.cjs').ping());
-      if (method === 'POST' && route === '/api/admin/directory-check') return json(response, 200, await require('./directory.cjs').verify(data.login));
       if (method === 'POST' && route === '/api/admin/override-token') return json(response, 200, override.configure(data, user));
       if (method === 'POST' && route === '/api/admin/microsoft-start') return json(response,200,await require('./microsoft-quick.cjs').begin(user.id,data));
       if (method === 'POST' && route === '/api/admin/microsoft-finish') return json(response,200,await require('./microsoft-quick.cjs').finish(user.id,input=>mail.saveSettings(input,true)));
@@ -614,7 +612,6 @@ async function start() {
         commission.watch(); mail.tick();
         return json(response, 200, policy);
       }
-      if (method === 'POST' && route === '/api/admin/email-settings') return json(response, 200, access.saveEmailSettings(data));
       if (method === 'POST' && route === '/api/admin/users') {
         if (data.password && data.password !== data.confirmPassword) throw model.error(400, 'Enter and confirm the same password.');
         const saved = await access.saveUser(data, user);
