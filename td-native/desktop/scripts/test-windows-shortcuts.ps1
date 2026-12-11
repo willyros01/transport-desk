@@ -73,7 +73,11 @@ function Install-Interactive($exe, $role) {
         $miss++
         if ($miss % 10 -eq 1 -and $buttons.Count) { Write-Host "Installer window '$($window.Current.Name)' buttons: $(($buttons | ForEach-Object { "'$($_.Current.Name)' enabled=$($_.Current.IsEnabled) offscreen=$($_.Current.IsOffscreen)" }) -join '; ')" }
         # Fallback the way a person uses the keyboard: Enter presses the page's default button (Next, Install, Finish).
-        if ($miss % 4 -eq 0 -and $shell.AppActivate($p.Id)) { Start-Sleep -Milliseconds 300; $shell.SendKeys('{ENTER}'); $pages.Add('Enter') | Out-Null }
+        # Upgrades run the old version's uninstaller in its own window and process: activate the window that is showing.
+        if ($miss % 4 -eq 0) {
+          if ($shell.AppActivate($window.Current.ProcessId) -or $shell.AppActivate($window.Current.Name)) { Start-Sleep -Milliseconds 300; $shell.SendKeys('{ENTER}'); $pages.Add('Enter') | Out-Null }
+          elseif ($miss % 20 -eq 0) { Write-Host "Could not bring '$($window.Current.Name)' (process $($window.Current.ProcessId)) to the front." }
+        }
       }
     }
   }

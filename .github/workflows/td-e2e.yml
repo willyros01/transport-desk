@@ -13,6 +13,10 @@ on:
         type: boolean
         default: false
         description: Try the new Windows shortcut and Mac launch checks on the accepted 0.5.5 installers (no build)
+      new_installers_run:
+        type: string
+        default: ''
+        description: Optional build run whose Windows installers are installed over 0.5.5 (upgrade check, no build)
 concurrency:
   group: td-e2e-validation-${{ github.ref }}-${{ inputs.installer_trial }}
   cancel-in-progress: true
@@ -73,12 +77,24 @@ jobs:
           run-id: 48406896792
           pattern: td-installer-windows-latest-*
           path: ${{ runner.temp }}/previous
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.new_installers_run != '' }}
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.new_installers_run }}
+          pattern: td-installer-windows-latest-*
+          path: ${{ runner.temp }}/new
       - name: Install all four through every page and check every shortcut
+        if: ${{ inputs.new_installers_run == '' }}
         shell: pwsh
         run: td-native/desktop/scripts/test-windows-shortcuts.ps1 -Installers "$env:RUNNER_TEMP/previous" -Version 0.5.5 -WindowTitle 'Transport Desk'
+      - name: Upgrade over 0.5.5 through every page and check every shortcut
+        if: ${{ inputs.new_installers_run != '' }}
+        shell: pwsh
+        run: td-native/desktop/scripts/test-windows-shortcuts.ps1 -Installers "$env:RUNNER_TEMP/new" -Previous "$env:RUNNER_TEMP/previous" -Version 0.5.6
   mac_launch_trial:
     name: Mac launch checks tried on the 0.5.5 apps
-    if: ${{ inputs.installer_trial }}
+    if: ${{ inputs.installer_trial && inputs.new_installers_run == '' }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
