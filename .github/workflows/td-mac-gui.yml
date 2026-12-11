@@ -61,9 +61,8 @@ jobs:
           import Vision
           let wanted = CommandLine.arguments[1]
           let display = CGMainDisplayID(), bounds = CGDisplayBounds(display)
-          guard let image = CGDisplayCreateImage(display) else { print("no screen image"); exit(2) }
           let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate
-          try VNImageRequestHandler(cgImage: image).perform([request])
+          try VNImageRequestHandler(url: URL(fileURLWithPath: CommandLine.arguments[2])).perform([request])
           for o in request.results ?? [] {
             guard let text = o.topCandidates(1).first?.string, text.trimmingCharacters(in: .whitespaces) == wanted else { continue }
             let b = o.boundingBox
@@ -73,7 +72,7 @@ jobs:
           }
           print("Button \(wanted) not seen on screen"); exit(1)
           SWIFT
-          click_text() { for _ in {1..20}; do swift "$RUNNER_TEMP/click-text.swift" "$1" && return 0; sleep 1; done; return 1; }
+          click_text() { for _ in {1..20}; do screencapture -x "$RUNNER_TEMP/screen.png"; swift "$RUNNER_TEMP/click-text.swift" "$1" "$RUNNER_TEMP/screen.png" && return 0; sleep 1; done; return 1; }
           store="$HOME/Library/Application Support/TransportDesk-CS"
 
           # TD Server: configure through its control program, then use the window's own buttons.
