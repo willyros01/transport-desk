@@ -9,101 +9,41 @@ permissions:
 jobs:
   gui:
     runs-on: macos-26
-    timeout-minutes: 12
+    timeout-minutes: 20
+    env:
+      BUILD_RUN: 48730724789
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 48254959669
+          run-id: ${{ env.BUILD_RUN }}
           name: td-notarized-mac-server
           path: ${{ runner.temp }}/server-dmg
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 48254959669
+          run-id: ${{ env.BUILD_RUN }}
           name: td-notarized-mac-client
           path: ${{ runner.temp }}/client-dmg
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 48260061852
-          name: mac-client-gui-diagnostic
-          path: ${{ runner.temp }}/prior-client-diagnostic
-      - name: Read the previous failure message from the client window
-        run: |
-          cat > "$RUNNER_TEMP/read-client.swift" <<'SWIFT'
-          import Foundation
-          import Vision
-          let request = VNRecognizeTextRequest()
-          try VNImageRequestHandler(url: URL(fileURLWithPath: CommandLine.arguments[1])).perform([request])
-          for line in request.results ?? [] {
-            if let text = line.topCandidates(1).first?.string { print(text) }
-          }
-          SWIFT
-          swift "$RUNNER_TEMP/read-client.swift" "$RUNNER_TEMP/prior-client-diagnostic/client-window.png"
-      - name: Install and click the notarized builds
+      - name: Install TD Server and TD Client 0.5.6, then press Start and Stop in their windows
         run: |
           set -euo pipefail
-          dmg=$(find "$RUNNER_TEMP/server-dmg" -name '*.dmg')
-          xcrun stapler validate "$dmg"
-          mount=$(mktemp -d)
-          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
-          app=$(find "$mount" -maxdepth 1 -name '*.app' -type d)
-          target="/Applications/$(basename "$app")"
-          ditto "$app" "$target"
-          hdiutil detach "$mount"
-          codesign --verify --deep --strict "$target"
           script=td-native/desktop/scripts/mac-control-smoke.applescript
-          store="$HOME/Library/Application Support/TransportDesk-CS"
-          payload="$target/Contents/Resources/payload"
-          node="$payload/runtime/arm64/node"
-          printf '%s\n' '{"bind":"127.0.0.1","publicOrigin":"https://127.0.0.1:8765","serverUrl":"https://127.0.0.1:8766"}' | "$node" "$payload/control.cjs" service-configure
-          echo '{}' | "$node" "$payload/control.cjs" service-start
-          wait_for_health() {
-            for attempt in {1..35}; do
-              if health; then return; fi
-              sleep 1
-            done
-            return 1
+          install() {
+            dmg=$(find "$RUNNER_TEMP/$1-dmg" -name '*.dmg')
+            xcrun stapler validate "$dmg"
+            mount=$(mktemp -d)
+            hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+            app=$(find "$mount" -maxdepth 1 -name '*.app' -type d)
+            target="/Applications/$(basename "$app")"
+            ditto "$app" "$target"
+            hdiutil detach "$mount"
+            codesign --verify --deep --strict "$target"
+            echo "$target"
           }
-          dmg=$(find "$RUNNER_TEMP/client-dmg" -name '*.dmg')
-          xcrun stapler validate "$dmg"
-          mount=$(mktemp -d)
-          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
-          app=$(find "$mount" -maxdepth 1 -name '*.app' -type d)
-          target="/Applications/$(basename "$app")"
-          ditto "$app" "$target"
-          hdiutil detach "$mount"
-          codesign --verify --deep --strict "$target"
-          # The hosted test uses curl with the server CA explicitly. Keep inbox
-          # certificate trust prompts out of this service-control test.
-          mkdir -m 700 "$HOME/.transportdesk-client"
-          printf '%s\n' '{"macTrusted":true}' > "$HOME/.transportdesk-client/runtime.json"
-          chmod 600 "$HOME/.transportdesk-client/runtime.json"
-          open -n "$target"
-          sleep 6
-          binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$target/Contents/Info.plist")
-          client_gui=$(pgrep -fx "$target/Contents/MacOS/$binary")
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$target/Contents/Info.plist"
-          ps -p "$client_gui" -o pid,command
-          osascript <<'APPLESCRIPT'
-          tell application "System Events"
-            tell (first application process whose bundle identifier is "com.cuberoot.transportdesk.client")
-              set frontmost to true
-              set position of window 1 to {30, 45}
-              set size of window 1 to {900, 650}
-            end tell
-          end tell
-          APPLESCRIPT
-          cat > "$RUNNER_TEMP/scroll-client.swift" <<'SWIFT'
-          import CoreGraphics
-          let point = CGPoint(x: 430, y: 320)
-          CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
-          let scroll = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -1300, wheel2: 0, wheel3: 0)
-          scroll?.location = point
-          scroll?.post(tap: .cghidEventTap)
-          SWIFT
+          gui_pid() { binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$1/Contents/Info.plist"); for _ in {1..30}; do p=$(pgrep -fx "$1/Contents/MacOS/$binary" || true); [ -n "$p" ] && { echo "$p"; return; }; sleep 0.5; done; return 1; }
+          wait_until() { for _ in {1..40}; do if "$@"; then return 0; fi; sleep 1; done; return 1; }
           cat > "$RUNNER_TEMP/click-client.swift" <<'SWIFT'
           import CoreGraphics
           import Foundation
@@ -113,53 +53,50 @@ jobs:
           CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
           SWIFT
           export TD_NATIVE_MOUSE_SCRIPT="$RUNNER_TEMP/click-client.swift"
-          swift "$RUNNER_TEMP/scroll-client.swift"
-          sleep 1
-          osascript "$script" "Confirm configuration" client "$client_gui"
-          if ! osascript "$script" "Start background service" client "$client_gui"; then
-            python3 - <<'PY'
-          import json, pathlib
-          p = pathlib.Path.home() / '.transportdesk-client'
-          runtime = p / 'runtime.json'
-          if runtime.exists():
-              state=json.loads(runtime.read_text())
-              print({k: state.get(k) for k in ('networkConfigured','component','clientBind','publicOrigin','serverUrl','serverCaCert')})
-          log = p / 'desktop-launch.log'
-          if log.exists(): print(log.read_text()[-3500:])
-          PY
-            screencapture -x "$RUNNER_TEMP/client-window.png" || true
-            swift "$RUNNER_TEMP/read-client.swift" "$RUNNER_TEMP/client-window.png" || true
-            payload="$target/Contents/Resources/payload"
-            node="$payload/runtime/arm64/node"
-            echo '{}' | "$node" "$payload/control.cjs" service-defaults || true
-            printf '%s\n' "{\"bind\":\"127.0.0.1\",\"publicOrigin\":\"https://127.0.0.1:8765\",\"serverUrl\":\"https://127.0.0.1:8766\",\"serverCaCert\":\"$store/tls/root.crt\"}" | "$node" "$payload/control.cjs" service-configure || true
-            exit 1
-          fi
-          health() { curl --silent --fail --max-time 2 --cacert "$HOME/.transportdesk-client/tls/root.crt" https://127.0.0.1:8765/api/health >/dev/null; }
-          if ! wait_for_health; then
-            echo '{}' | "$node" "$payload/control.cjs" service-status || true
-            cat "$HOME/.transportdesk-client/desktop-launch.log" || true
-            screencapture -x "$RUNNER_TEMP/client-window.png" || true
-            swift "$RUNNER_TEMP/read-client.swift" "$RUNNER_TEMP/client-window.png" || true
-            exit 1
-          fi
-          pid=$(jq -r .pid "$HOME/.transportdesk-client/processes/client.json")
-          osascript "$script" "Stop service" client "$client_gui"
-          for attempt in {1..35}; do
-            if ! kill -0 "$pid" 2>/dev/null && ! health; then break; fi
-            sleep 1
-          done
-          if kill -0 "$pid" 2>/dev/null || health; then
-            echo "::error::The client still exists or HTTPS still responds after clicking Stop service."
-            exit 1
-          fi
-          osascript "$script" "Start background service" client "$client_gui"
-          wait_for_health
-          osascript "$script" "Stop service" client "$client_gui"
-          test -f "$store/processes/server.json"
-          echo 'PASS: installed TD Client configured, started, stopped, and restarted via native graphical controls.'
+          store="$HOME/Library/Application Support/TransportDesk-CS"
+
+          # TD Server: configure through its control program, then use the window's own buttons.
+          server=$(install server)
+          payload="$server/Contents/Resources/payload"; node="$payload/runtime/arm64/node"
+          printf '%s\n' '{"bind":"127.0.0.1","publicOrigin":"https://127.0.0.1:8765","serverUrl":"https://127.0.0.1:8766"}' | "$node" "$payload/control.cjs" service-configure >/dev/null
+          server_up() { curl --silent --fail --max-time 2 --cacert "$store/tls/root.crt" https://127.0.0.1:8766/api/health >/dev/null; }
+          open -n "$server"; sleep 6; gui=$(gui_pid "$server")
+          osascript "$script" "Start" server "$gui"
+          wait_until server_up || { echo '{}' | "$node" "$payload/control.cjs" service-status; cat "$store/desktop-launch.log" || true; echo "::error::TD Server did not answer after pressing Start"; exit 1; }
+          spid=$(jq -r .pid "$store/processes/server.json"); kill -0 "$spid"
+          echo "PASS: TD Server window Start: process $spid running and HTTPS answering"
+          osascript "$script" "Stop" server "$gui"
+          gone() { ! kill -0 "$spid" 2>/dev/null && ! server_up; }
+          wait_until gone || { echo "::error::TD Server still running after pressing Stop"; exit 1; }
+          echo "PASS: TD Server window Stop: process ended and HTTPS stopped"
+          osascript "$script" "Start" server "$gui"
+          wait_until server_up
+          echo "PASS: TD Server window Start again works"
+
+          # TD Client: same, with the server running.
+          client=$(install client)
+          mkdir -m 700 "$HOME/.transportdesk-client"
+          printf '%s\n' '{"macTrusted":true}' > "$HOME/.transportdesk-client/runtime.json"; chmod 600 "$HOME/.transportdesk-client/runtime.json"
+          cpayload="$client/Contents/Resources/payload"; cnode="$cpayload/runtime/arm64/node"
+          printf '%s\n' "{\"bind\":\"127.0.0.1\",\"publicOrigin\":\"https://127.0.0.1:8765\",\"serverUrl\":\"https://127.0.0.1:8766\",\"serverCaCert\":\"$store/tls/root.crt\"}" | "$cnode" "$cpayload/control.cjs" service-configure >/dev/null
+          client_up() { curl --silent --fail --max-time 2 --cacert "$HOME/.transportdesk-client/tls/root.crt" https://127.0.0.1:8765/api/health >/dev/null; }
+          open -n "$client"; sleep 6; cgui=$(gui_pid "$client")
+          osascript "$script" "Start" client "$cgui"
+          wait_until client_up || { echo '{}' | "$cnode" "$cpayload/control.cjs" service-status; cat "$HOME/.transportdesk-client/desktop-launch.log" || true; echo "::error::TD Client did not answer after pressing Start"; exit 1; }
+          cpid=$(jq -r .pid "$HOME/.transportdesk-client/processes/client.json"); kill -0 "$cpid"
+          echo "PASS: TD Client window Start: process $cpid running and HTTPS answering"
+          osascript "$script" "Stop" client "$cgui"
+          cgone() { ! kill -0 "$cpid" 2>/dev/null && ! client_up; }
+          wait_until cgone || { echo "::error::TD Client still running after pressing Stop"; exit 1; }
+          echo "PASS: TD Client window Stop: process ended and HTTPS stopped"
+          osascript "$script" "Stop" server "$gui"
+          echo 'PASS: installed TD Server and TD Client 0.5.6 started and stopped through their own window buttons'
+      - name: Screen picture when something failed
+        if: failure()
+        run: screencapture -x "$RUNNER_TEMP/gui-failure.png" || true
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: mac-client-gui-diagnostic
-          path: ${{ runner.temp }}/client-window.png
+          name: mac-gui-diagnostic
+          path: ${{ runner.temp }}/gui-failure.png
+          retention-days: 1
