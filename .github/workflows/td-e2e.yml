@@ -120,3 +120,46 @@ jobs:
             hdiutil detach "$mount"
             bash td-native/desktop/scripts/test-mac-launch.sh "$target" "$component"
           done
+  mac_installed_trial:
+    name: Mac installed end-to-end check with the built apps (current service code)
+    if: ${{ inputs.installer_trial && inputs.new_installers_run != '' }}
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.new_installers_run }}
+          pattern: td-notarized-mac-*
+          path: ${{ runner.temp }}/new
+      - name: Install the built apps and run the installed end-to-end test
+        working-directory: td-native
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/td-installed" test-results
+          for component in server client simulator owner; do
+            dmg=$(find "$RUNNER_TEMP/new/td-notarized-mac-$component" -name '*.dmg')
+            mount=$(mktemp -d)
+            hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+            app=$(find "$mount" -maxdepth 1 -name '*.app' -type d)
+            target="/Applications/$(basename "$app")"
+            ditto "$app" "$target"
+            hdiutil detach "$mount"
+            ditto "$target/Contents/Resources/payload" "$RUNNER_TEMP/td-installed/$component"
+          done
+          # Only the desktop service code is replaced by the current fix; everything else is the built app.
+          for component in server client; do cp desktop/service.cjs "$RUNNER_TEMP/td-installed/$component/service.cjs"; done
+          keychain="$RUNNER_TEMP/td-acceptance.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
+          npm install --no-save playwright
+          npx playwright install chromium
+          TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" TD_NATIVE_MAC_CI=1 node test-e2e-live.cjs

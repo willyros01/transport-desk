@@ -8,6 +8,9 @@ const env={...process.env,HOME:home,TD_PYTHON:path.resolve('TD-Simulator/.venv/b
 const run=(code,input)=>JSON.parse(execFileSync(process.execPath,['-e',code],{cwd:payload,env,input,encoding:'utf8',timeout:45000}));
 const invoke=(fn,arg)=>run('Promise.resolve(require("./service.cjs").'+fn+'('+JSON.stringify(arg)+')).then(x=>console.log(JSON.stringify(x))).catch(e=>{console.error(e.message);process.exit(1)})');
 try{
+ // A runtime file holding only the Mac certificate-trust flag is not a configuration and must not break the window.
+ {const r=path.join(home,process.platform==='darwin'?'Library/Application Support/TransportDesk-CS':'.transportdesk-cs');fs.mkdirSync(r,{recursive:true});fs.writeFileSync(path.join(r,'runtime.json'),JSON.stringify({macTrusted:true}));
+  assert(!invoke('status').configured);assert.equal(invoke('defaults').saved,false);console.log('PASS a runtime file with only the certificate-trust flag counts as not configured yet');}
  assert(!invoke('status').configured);
  invoke('configure',{bind:'127.0.0.1',publicOrigin:'https://127.0.0.1:18775',serverUrl:'https://127.0.0.1:18776'});
  assert(invoke('status').configured);

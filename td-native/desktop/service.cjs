@@ -15,7 +15,8 @@ const BLOCKED=new Set(['EHOSTUNREACH','ENETUNREACH','EPERM','EACCES']);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const mac=()=>process.platform==='darwin'||process.env.TD_TEST_MAC_WORDING==='1';
 
-function config(){try{return JSON.parse(fs.readFileSync(file))}catch(e){if(e.code==='ENOENT')return null;throw e}}
+// A runtime.json without addresses (e.g. only the Mac certificate-trust flag) is not a configuration yet.
+function config(){try{const c=JSON.parse(fs.readFileSync(file));return c&&c.publicOrigin?c:null}catch(e){if(e.code==='ENOENT')return null;throw e}}
 function network(){return require('./application/shared/network-setup.cjs')}
 /** Where this component listens, from a saved configuration. */
 function listenOf(c){
