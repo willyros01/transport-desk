@@ -71,9 +71,9 @@ function Install-Interactive($exe, $role) {
       }
       if (!$hit) {
         $miss++
-        if ($miss % 10 -eq 1) { Write-Host "Installer window '$($window.Current.Name)' buttons: $(($buttons | ForEach-Object { "'$($_.Current.Name)' enabled=$($_.Current.IsEnabled) offscreen=$($_.Current.IsOffscreen)" }) -join '; ')" }
+        if ($miss % 10 -eq 1 -and $buttons.Count) { Write-Host "Installer window '$($window.Current.Name)' buttons: $(($buttons | ForEach-Object { "'$($_.Current.Name)' enabled=$($_.Current.IsEnabled) offscreen=$($_.Current.IsOffscreen)" }) -join '; ')" }
         # Fallback the way a person uses the keyboard: Enter presses the page's default button (Next, Install, Finish).
-        if ($miss % 4 -eq 0 -and $shell.AppActivate($p.Id)) { Start-Sleep -Milliseconds 300; $shell.SendKeys('{ENTER}'); $pages.Add("Enter on '$($window.Current.Name)'") | Out-Null }
+        if ($miss % 4 -eq 0 -and $shell.AppActivate($p.Id)) { Start-Sleep -Milliseconds 300; $shell.SendKeys('{ENTER}'); $pages.Add('Enter') | Out-Null }
       }
     }
   }
@@ -82,7 +82,8 @@ function Install-Interactive($exe, $role) {
   $ran = $false; for ($i = 0; $i -lt 20 -and !$ran; $i++) { Start-Sleep -Milliseconds 500; $ran = [bool](Get-Process -Name "TD-$role" -ErrorAction SilentlyContinue) }
   if (!($pages -match 'Finish') -and !$ran) { throw "TD-$role installer closed without its Finish page being used. Pages: $($pages -join ' > ')" }
   Get-Process -Name "TD-$role" -ErrorAction SilentlyContinue | Stop-Process -Force
-  Pass "TD-$role installed through every page, including Finish ($($pages -join ' > '))"
+  $how = if ($pages -match 'Finish') { $pages -join ' > ' } else { "$($pages.Count) pages with the Enter key; the Finish page started the app" }
+  Pass "TD-$role installed through every page, including Finish ($how)"
 }
 function Check-Link($link, $role, $where) {
   if (!(Test-Path -LiteralPath $link)) { throw "Missing $where shortcut for TD-$role" }
