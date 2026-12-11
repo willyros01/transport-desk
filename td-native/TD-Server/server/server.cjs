@@ -366,7 +366,10 @@ async function start() {
     const attempted = new Set(state.attempts.map(item => item.requestId));
     const operations = new Map((state.operations || []).map(item => [item.requestId, item]));
     const waiting = described.filter(record => approved(record) && !attempted.has(record.id) && mayImport(user, record)).sort(byApproval);
-    const order = target => model.landscape.systems.indexOf(target);
+    // Delivery order: the entry system, then each system its route delivers to (DEV, QAS, PRD).
+    const chain = [model.landscape.systems.find(system => system.startsWith(model.landscape.entry + '/'))];
+    for (let next; (next = model.landscape.routes.find(route => !route.forceOnly && route.from === chain.at(-1) && !chain.includes(route.to)));) chain.push(next.to);
+    const order = target => { const at = chain.indexOf(target); return at < 0 ? chain.length : at; };
     return targets.sort((a, b) => order(a) - order(b)).map(target => ({
       target, sid: target.split('/')[0], client: target.split('/')[1], online: state.systemStatus?.[target]?.online !== false,
       production: model.landscape.routes.some(route => route.to === target && require('./policy.cjs').isProductionRoute(route)),

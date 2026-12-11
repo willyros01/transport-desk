@@ -298,7 +298,7 @@ const oldTotals = {screens: 9, fields: OLD.reduce((n, row) => n + row[1], 0), ta
     for (const [typed, label, href] of [['transport.desk@gmail.com', 'Gmail app password', 'https://myaccount.google.com/apppasswords'], ['transport.desk@icloud.com', 'iCloud app-specific password', 'https://support.apple.com/102654'],
       ['transport.desk@outlook.com', 'Outlook.com app password', 'microsoft.com'], ['transport.desk@yahoo.com', 'Yahoo app password', 'yahoo.com']]) {
       await address.fill(''); await address.tap(); await page.keyboard.type(typed);
-      assert.equal(await page.locator('#mail-app-password span').textContent(), label);
+      assert.equal(await page.locator('#mail-app-label').textContent(), label);
       assert(await page.locator('#mail-app-password').isVisible() && !await page.locator('#mail-server').isVisible(), 'only the app password is asked for ' + typed);
       assert((await page.locator('#mail-found a').getAttribute('href')).includes(href), 'link for ' + typed);
       if (typed.includes('gmail')) { await page.locator('#mail-app-password input').fill('abcdabcdabcdabcd'); await checkScreen('Email (Gmail)'); await shot('14-email-gmail', 'Email: a Gmail address asks only for an app password, with a link to where it is made.'); await page.locator('#mail-app-password input').fill(''); }

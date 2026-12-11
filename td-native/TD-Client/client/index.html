@@ -199,7 +199,7 @@
             <button type="button" data-kind="microsoft">Microsoft 365</button><button type="button" data-kind="gmail">Google Workspace</button><button type="button" data-kind="custom">Other mail server</button>
           </div>
           <p id="mail-found" class="meta"></p>
-          <label class="f" id="mail-app-password" hidden><span>App password</span><input name="appPassword" type="password" autocomplete="off" spellcheck="false"></label>
+          <label class="f" id="mail-app-password" hidden><span id="mail-app-label">App password</span><input name="appPassword" type="password" autocomplete="off" spellcheck="false"></label>
           <div id="mail-server" hidden>
             <div class="g3">
               <label class="f">Sending server (SMTP)<input name="smtpHost" spellcheck="false" autocapitalize="off"></label>
@@ -229,10 +229,9 @@
       <div class="screen" data-step="3" hidden>
         <p id="change-summary" class="warnline" hidden></p>
         <div class="card">
-          <p id="checks-line" class="okline"></p>
+          <p class="line-row"><span id="checks-line" class="status"></span> <button type="button" id="checks-again" class="link" hidden>Check again</button></p>
           <ol id="checks-failed" class="checks"></ol>
           <details id="checks-passed-box" class="more" hidden><summary>show</summary><ol id="checks-passed" class="checks"></ol></details>
-          <button type="button" id="checks-again" class="link" hidden>Check again</button>
         </div>
         <div id="proof" class="card" hidden>
           <b>Test import</b>

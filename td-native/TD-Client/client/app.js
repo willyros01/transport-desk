@@ -714,10 +714,15 @@ async function goStep(index) {
   try { await api('/api/setup/wizard', {to: index}); await refreshSetup(); }
   catch (failure) { say($('#setup-sub'), failure.message, 'error'); }
 }
+let renderSequence = 0;
 async function renderSetup() {
-  const step = setup.wizard.step;
+  const step = setup.wizard.step, sequence = ++renderSequence;
   paintSteps();
-  if (step !== shown || !details) details = await api('/api/setup/details');
+  if (step !== shown || !details) {
+    const loaded = await api('/api/setup/details');
+    if (sequence !== renderSequence) return; // a later tap opened another step meanwhile
+    details = loaded;
+  }
   if (step !== shown) {
     const first = shown === -1;
     shown = step;
@@ -856,7 +861,7 @@ function paintMail() {
   for (const button of $$('#mail-kind button')) button.setAttribute('aria-checked', String(button.dataset.kind === companyKind));
   show($('#mail-app-password'), Boolean(provider)); show($('#mail-server'), service === 'custom');
   show($('#mail-imap'), f.receive.value === 'imap'); show($('#mail-gateway'), f.receive.value === 'gateway');
-  if (provider) put($('#mail-app-password span'), provider[1]);
+  if (provider) put($('#mail-app-label'), provider[1]);
   const found = $('#mail-found');
   if (provider) {
     const link = node('a', 'How to create one ↗'); link.href = provider[2]; link.target = '_blank'; link.rel = 'noopener noreferrer';
@@ -952,16 +957,17 @@ const finish = (() => {
     const line = $('#checks-line');
     say(line, !checks.length ? 'Running the setup checks…' : !failed.length ? '✓ All 10 setup checks passed' : onlyProofs ? '✓ 9 of 10 setup checks passed. The test import below proves the routes.' :
       failed.length + ' of 10 setup checks need attention', failed.length && !onlyProofs ? 'error' : 'ok');
-    line.classList.toggle('okline', !failed.length || onlyProofs);
-    syncList($('#checks-failed'), onlyProofs ? [] : failed, check => check.id + check.detail, check => {
+    // One line per failed check; the same reason and the same "Go to" are not repeated.
+    const listed = (onlyProofs ? [] : failed).filter((check, index, all) => all.findIndex(other => other.detail === check.detail) === index);
+    syncList($('#checks-failed'), listed, check => check.id + check.detail, check => {
       const item = node('li', null, 'failed'), [fix, screen] = FIXES[check.id] || ['', -1];
-      item.append(node('strong', '✗ ' + check.label), node('p', check.detail, 'meta'));
-      if (fix) item.append(node('p', fix));
-      if (screen >= 0) { const jump = node('button', 'Go to ' + STEPS[screen], 'secondary'); jump.type = 'button'; jump.addEventListener('click', () => goStep(screen)); item.append(jump); }
+      item.append(node('strong', '✗ ' + check.label), node('div', [check.detail, fix].filter(Boolean).join(' '), 'meta'));
+      if (screen >= 0 && listed.find(other => (FIXES[other.id] || [])[1] === screen) === check) { const jump = node('button', 'Go to ' + STEPS[screen], 'link'); jump.type = 'button'; jump.addEventListener('click', () => goStep(screen)); item.append(jump); }
       return item;
     }, () => {});
     const passed = checks.filter(check => check.passed);
     show($('#checks-passed-box'), passed.length > 0);
+    put($('#checks-passed-box summary'), failed.length ? 'show the ' + passed.length + ' passed checks' : 'show');
     syncList($('#checks-passed'), passed, check => check.id, check => { const item = node('li', null, 'passed'); item.append(node('strong', '✓ ' + check.label), node('span', ' ' + check.detail, 'meta')); return item; }, () => {});
     show($('#checks-again'), failed.length > 0 && !onlyProofs);
   }
@@ -973,6 +979,8 @@ const finish = (() => {
     const proposal = details.finish || {routes: [], pending: [], transports: []};
     const run = setup.proofRun && (setup.proofRun.running || setup.proofRun.routes.some(step => proposal.routes.some(route => route.id === step.routeId))) ? setup.proofRun : null;
     show($('#proof'), proposal.routes.length > 0);
+    // Proven long ago: one line is enough. During and right after a test import, each route shows its result.
+    const recent = run && (run.running || Date.now() - Date.parse(run.finishedAt) < 600_000);
     const select = $('#proof-transport'), key = JSON.stringify(proposal.transports), waiting = proposal.pending.length > 0;
     if (key !== transportsKey) {
       transportsKey = key;
@@ -981,7 +989,7 @@ const finish = (() => {
       select.value = proposal.transports.some(item => item.id === keep) ? keep : proposal.transportId;
     }
     const chosen = proposal.transports.find(item => item.id === select.value) || {id: run?.transportId || proposal.transportId, description: ''};
-    show($('#proof-pick'), Boolean(chosen.id)); put($('#proof-id'), chosen.id); put($('#proof-desc'), chosen.description + (waiting ? ' (waiting for ' + proposal.routes.find(route => !route.proven)?.to + ')' : ''));
+    show($('#proof-pick'), Boolean(chosen.id) && (waiting || recent)); show($('#proof-routes'), waiting || recent); put($('#proof-id'), chosen.id); put($('#proof-desc'), chosen.description + (waiting ? ' (waiting for ' + proposal.routes.find(route => !route.proven)?.to + ')' : ''));
     show($('#proof-change'), waiting && !run?.running && proposal.transports.length > 1);
     syncList($('#proof-routes'), proposal.routes, route => route.id, () => {
       const row = node('div', null, 'row plain'); row.append(node('span'), node('span', '', 'st right')); return row;

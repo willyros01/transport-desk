@@ -67,7 +67,8 @@ function createSetupSteps({commission, refreshBackend, mail}) {
     const cfg = sap().configuration();
     const clientsOf = sid => sid === cfg.sid ? [cfg.client] : [...new Set([
       ...candidates.filter(item => item.from === sid && item.sourceClient).map(item => item.sourceClient),
-      ...candidates.filter(item => item.to === sid && item.targetClient).map(item => item.targetClient)])];
+      ...candidates.filter(item => item.to === sid && item.targetClient).map(item => item.targetClient),
+      ...Object.keys(cfg.destinations || {}).filter(key => key.startsWith(sid + '/')).map(key => key.split('/')[1])])]; // confirmed before
     const routes = reviewRoutes(candidates, cfg, clientsOf);
     const sids = [...new Set(candidates.flatMap(item => [item.from, item.to]))].filter(sid => sid !== cfg.sid);
     const systems = await Promise.all(sids.flatMap(sid => {

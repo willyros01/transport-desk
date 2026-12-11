@@ -171,3 +171,5 @@ details.more > summary::-webkit-details-marker { display: none; }
 .row.people .actions { display: inline-flex; margin: 0; gap: 16px; font-size: .875em; }
 .rows > .row.people { padding-top: 10px; padding-bottom: 10px; }
 #sap-done { margin: 0; }
+.line-row { margin: 0 0 4px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.line-row .status { margin: 0; }
