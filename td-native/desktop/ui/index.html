@@ -1,30 +1,53 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Transport Desk</title><link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
-<main><header><button id="textSize" type="button">A+</button><div class="brand"><span class="brand-mark" aria-hidden="true"><img src="td-approved-logo.png" alt=""></span><strong>Transport Desk</strong><small>0.5.6</small></div><h1 id="title">Desktop control panel</h1></header>
+<header class="shell"><img src="td-approved-logo.png" alt="Transport Desk"><h1 id="title">Transport Desk</h1><span class="top-right">0.5.6 · <button id="textSize" type="button" class="link" aria-label="Text size">A</button></span></header>
+<main>
 <p id="notice" role="status">Checking application…</p>
 <section id="owner" hidden><h2>Owner licensing</h2><p id="status"></p>
-<form id="create"><h3>Initialize owner authority</h3><label>Owner passphrase<input name="passphrase" type="password" minlength="16" required></label><label>Confirm passphrase<input name="confirm" type="password" required></label><button>Initialize authority</button></form>
-<form id="prepare"><h3>Public verification key — owner build setup only</h3><button>Show public authority</button><label>Public key for release builder<textarea id="authorityOut" readonly></textarea></label></form>
-<form id="issue"><h3>Generate license and administrator keys</h3><label>Organization<input name="organization" required></label><label>Validity in days (0 = no expiry)<input name="days" type="number" min="0" max="3650" value="0"></label><label>Owner passphrase<input name="passphrase" type="password" required></label><button>Generate both keys</button></form>
-<div id="result" hidden><label>License key<textarea readonly id="key"></textarea></label><button id="copyLicense">Copy License Key</button><label>Administrator setup key<textarea readonly id="adminKey"></textarea></label><button id="copyAdmin">Copy Administrator Key</button></div></section>
-<section id="simulator" hidden><h2>SAP laboratory</h2><p id="simStatus" role="status" aria-live="polite"></p><p id="simNote" hidden></p>
-<form id="simStart"><label>Lab-only RFC password<input name="password" type="password" minlength="8" required></label><button>Start DEV, QAS and PRD</button></form>
-<button id="simStop" type="button">Stop landscape</button>
-<form id="simGenerate"><label>Random transports<input name="count" type="number" min="1" max="500" value="100" required></label><button>Generate transports</button></form><p>Transport Organizer: http://127.0.0.1:8780 on this computer.</p></section>
-<section id="service" hidden><h2>Network configuration</h2><p id="serviceStatus" role="status" aria-live="polite"></p>
-<form id="serviceForm" novalidate><label class="choice"><input type="checkbox" name="otherDevices" id="otherDevices"> Use from other devices on my network (iPad, phone)</label><p id="otherDevicesInfo" hidden></p><label>Browser HTTPS address<input name="publicOrigin" required></label>
-<details id="moreSettings"><summary>More settings</summary><label>Listening address<select name="bind"></select></label><label id="serverUrlField">TD Server HTTPS address<input name="serverUrl" required></label><label id="serverCaField">Server public CA certificate file<input name="serverCaCert"></label></details><button>Confirm configuration</button></form>
-<div class="service-controls"><button id="serviceStart">Start background service</button><button id="serviceStop">Stop service</button><button id="serviceRefresh">Check status</button></div><p id="serviceAddress"></p>
-<details id="adminRecovery" hidden>
-  <summary>Reset a local administrator password</summary>
-  <form id="adminRecoveryForm">
-    <p>Stop TD Server first. Use the administrator setup key issued with this installation’s license.</p>
-    <label>Administrator user ID<input name="userId" required autocomplete="off"></label>
-    <label>Administrator setup key<textarea name="setupKey" required rows="2" autocomplete="off"></textarea></label>
-    <label>New password<input name="password" type="password" minlength="12" maxlength="256" required autocomplete="new-password"></label>
-    <label>Confirm new password<input name="confirmPassword" type="password" minlength="12" maxlength="256" required autocomplete="new-password"></label>
-    <button type="submit">Reset password</button>
-  </form>
-</details><button id="openOperations" hidden>Open Transport Desk</button></section>
+<form id="create" class="card"><h3>Initialize owner authority</h3><label>Owner passphrase<input name="passphrase" type="password" minlength="16" required></label><label>Confirm passphrase<input name="confirm" type="password" required></label><button class="btn">Initialize authority</button></form>
+<form id="prepare" class="card"><h3>Public verification key — owner build setup only</h3><button class="btn2">Show public authority</button><label>Public key for release builder<textarea id="authorityOut" readonly></textarea></label></form>
+<form id="issue" class="card"><h3>Generate license and administrator keys</h3><label>Organization<input name="organization" required></label><label>Validity in days (0 = no expiry)<input name="days" type="number" min="0" max="3650" value="0"></label><label>Owner passphrase<input name="passphrase" type="password" required></label><button class="btn">Generate both keys</button></form>
+<div id="result" class="card" hidden><label>License key<textarea readonly id="key"></textarea></label><button id="copyLicense" class="btn2">Copy License Key</button><label>Administrator setup key<textarea readonly id="adminKey"></textarea></label><button id="copyAdmin" class="btn2">Copy Administrator Key</button></div></section>
+
+<section id="simulator" class="card" hidden>
+ <div class="big"><span class="light" id="simLight"></span><span id="simWord" role="status" aria-live="polite">Checking…</span></div>
+ <p id="simMessage" class="meta warn" hidden></p>
+ <ul id="simSystems" class="systems">
+  <li data-port="3300"><span class="light"></span><span class="name"><b>DEV</b> client 100</span><span class="meta">port 3300</span></li>
+  <li data-port="3301"><span class="light"></span><span class="name"><b>QAS</b> client 200</span><span class="meta">port 3301</span></li>
+  <li data-port="3302"><span class="light"></span><span class="name"><b>PRD</b> client 300</span><span class="meta">port 3302</span></li>
+ </ul>
+ <p class="meta">RFC user TDLAB · <span id="simPassword">password set in TD setup</span> · checked every 5 seconds<span id="simResetWrap" hidden> · <button id="simReset" type="button" class="link">Reset TDLAB password</button></span></p>
+ <div id="simConfirm" class="confirm" hidden><span>TD’s next logon as TDLAB will set a new password. Reset it?</span><button id="simResetYes" type="button" class="btn2">Reset password</button><button id="simResetNo" type="button" class="link">Cancel</button></div>
+ <div id="simActions" class="actions"><button id="simStart" type="button" class="btn" hidden>Start</button><button id="simStop" type="button" class="btn2" hidden>Stop</button><button id="simGenerate" type="button" class="btn2" hidden>Add 20 test transports</button><button id="simOrganizer" type="button" class="btn2" hidden>Open Transport Organizer</button></div>
+</section>
+
+<section id="service" hidden>
+ <div class="card">
+  <div class="big"><span class="light" id="svcLight"></span><span id="svcWord" role="status" aria-live="polite">Checking…</span></div>
+  <p id="svcDetail" class="meta" hidden></p>
+  <p id="svcMessage" class="meta warn" hidden></p>
+  <div id="svcActions" class="actions"><button id="openOperations" type="button" class="btn" hidden>Open Transport Desk</button><button id="serviceStart" type="button" class="btn" hidden>Start</button><button id="serviceStop" type="button" class="btn2" hidden>Stop</button></div>
+ </div>
+ <div class="card">
+  <label class="tick"><input type="checkbox" id="otherDevices"> Use from other devices on my network (iPad, phone)</label>
+  <p id="otherDevicesInfo" class="meta" hidden></p>
+  <button id="showCertificate" type="button" class="btn2" hidden>Show certificate file (root.crt)</button>
+  <details id="moreSettings"><summary>More settings</summary>
+   <form id="serviceForm" novalidate><label>Browser HTTPS address<input name="publicOrigin" required></label><label>Listening address<select name="bind"></select></label><label id="serverUrlField">TD Server HTTPS address<input name="serverUrl" required></label><label id="serverCaField">Server public CA certificate file<input name="serverCaCert"></label><button class="btn2">Confirm configuration</button></form>
+   <details id="adminRecovery" hidden>
+    <summary>Reset a local administrator password</summary>
+    <form id="adminRecoveryForm">
+     <p class="meta">Stop TD Server first. Use the administrator setup key issued with this installation’s license.</p>
+     <label>Administrator user ID<input name="userId" required autocomplete="off"></label>
+     <label>Administrator setup key<textarea name="setupKey" required rows="2" autocomplete="off"></textarea></label>
+     <label>New password<input name="password" type="password" minlength="12" maxlength="256" required autocomplete="new-password"></label>
+     <label>Confirm new password<input name="confirmPassword" type="password" minlength="12" maxlength="256" required autocomplete="new-password"></label>
+     <button type="submit" class="btn2">Reset password</button>
+    </form>
+   </details>
+  </details>
+ </div>
+</section>
 <section id="pending" hidden><h2>Development preview</h2><p>The native service controls are not ready. Use the existing tested laboratory launchers for now.</p></section>
 </main></html>

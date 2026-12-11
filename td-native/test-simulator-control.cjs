@@ -22,11 +22,11 @@ try{
  const trans=path.join(home,'trans');for(const dir of ['cofiles','data','log','buffer','bin'])assert(fs.statSync(path.join(trans,dir)).isDirectory());
  assert(fs.readdirSync(path.join(trans,'cofiles')).length>50);assert.equal(fs.readdirSync(path.join(trans,'cofiles')).length,fs.readdirSync(path.join(trans,'data')).length);assert(JSON.parse(fs.readFileSync(path.join(trans,'buffer','QAS'))).length>50);
  assert.equal((await call('generate',{count:501})).status,400);
- // W5 hand-off: the lab logon is given only to a loopback caller with the control token.
- assert.equal((await call('lab-credential',{},'wrong')).status,403);
- const credential=await (await call('lab-credential',{})).json();
- assert.equal(credential.user,'TDLAB');assert.equal(credential.password,'test-only-pass');
- assert.deepEqual(credential.systems.map(s=>s.sid+'/'+s.client+':'+s.port),['DEV/100:3300','QAS/200:3301','PRD/300:3302']);
+ // Nothing hands out a password: the former lab hand-off is gone, even with the control token.
+ assert.equal((await call('lab-credential',{})).status,404);
+ // Harnesses that pass TD_LAB_RFC_PASSWORD pre-set TDLAB's password: only its salted hash is stored.
+ const preset=fs.readFileSync(path.join(home,'.td-rfc-lab','tdlab-password.json'),'utf8');
+ assert(!preset.includes('test-only-pass')&&JSON.parse(preset).scheme==='scrypt',preset);
  // An unexpected error inside a call is answered with a reason and the connection stays usable.
  execFileSync(python,['-c',`
 import saprfclib
@@ -42,7 +42,8 @@ c.ping();c.close()
  assert((await call('stop',{})).ok);
  await new Promise((resolve,reject)=>{if(p.exitCode!==null)return resolve();p.once('exit',resolve);setTimeout(()=>reject(Error('Stop timed out')),7000).unref()});
  console.log('PASS simulator control: authenticated live status, random generation, invalid count rejection, graceful stop');
- console.log('PASS lab password hand-off answers only with the control token');
+ console.log('PASS no password hand-off: the simulator control service has no lab-credential endpoint');
+ console.log('PASS a harness password (TD_LAB_RFC_PASSWORD) pre-sets TDLAB and is kept only as a salted hash');
  console.log('PASS an unexpected error in an RFC call is answered with a reason and the simulator keeps running');
 }finally{if(p.exitCode===null)p.kill();fs.rmSync(home,{recursive:true,force:true})}
 
@@ -86,89 +87,146 @@ const control=(action,input={})=>new Promise((resolve,reject)=>{const c=execFile
 const lab=path.join(winHome,'.td-rfc-lab'),record=()=>JSON.parse(fs.readFileSync(path.join(lab,'simulator-process.json'),'utf8'));
 const alive=pid=>{try{process.kill(pid,0);return !/^\d+ \(.*\) [ZX] /s.test(fs.readFileSync('/proc/'+pid+'/stat','utf8'))}catch{return false}};
 let browser;const frozen=[];
+// TD's own SAP logon (TD Server's rfc-runtime.py) and the plain message TD shows for its result.
+const {plainMessage}=require('./TD-Server/server/sap-connection.cjs');
+function tdLogon(password,[sid,sysnr,client,port]=['DEV','00','100',3300]){
+ const cfg={sid,client,sysnr,host:'127.0.0.1',port:String(port),user:'TDLAB',password,connectionType:'application'};
+ const r=require('node:child_process').spawnSync(python,['TD-Server/server/rfc-runtime.py'],{env:{...env,TD_RFC_CONFIG:JSON.stringify(cfg),TD_RFC_CALL:JSON.stringify({operation:'PING'})},encoding:'utf8',timeout:30000});
+ const code=r.stderr.match(/^RFC_ERROR (\w+)$/m)?.[1];
+ return code?plainMessage(code,cfg):r.stdout.includes('TD_RFC_V1 ')?'ok':'no answer: '+r.stderr;
+}
+const shots=path.resolve('test-results','early-look');fs.mkdirSync(shots,{recursive:true});
+const captions=[];
 try{
  browser=await chromium.launch({headless:true,executablePath:process.env.TD_CHROMIUM||undefined,args:['--no-sandbox']});
- const page=await browser.newPage({viewport:{width:1000,height:800}});
+ const page=await browser.newPage({viewport:{width:1100,height:800},deviceScaleFactor:2});
  await page.exposeFunction('tdControl',(action,input)=>control(action,input));
  await page.addInitScript(()=>{window.__TAURI__={core:{invoke:(command,args)=>command==='component'?Promise.resolve('simulator'):window.tdControl(args.action,args.input)}}});
  await page.goto(pathToFileURL(path.resolve('desktop/ui/index.html')).href);
- const statusLine=page.locator('#simStatus'),stopFeedback=page.locator('#simStop + .action-feedback');
- await statusLine.getByText('Landscape stopped',{exact:true}).waitFor();
+ const word=page.locator('#simWord'),message=page.locator('#simMessage'),feedback=page.locator('#simActions + .action-feedback');
+ const rows=async()=>page.$$eval('#simSystems li',items=>items.map(li=>li.querySelector('.light').className.replace('light ','')+' '+li.querySelector('.meta').textContent));
+ // Each window state fits 1100×800 without scrolling, at A, A+ and A++.
+ async function fits(state){
+  for(let i=0;i<3;i++){
+   const size=await page.evaluate(()=>[document.documentElement.scrollWidth,document.documentElement.scrollHeight,document.documentElement.style.fontSize]);
+   assert(size[0]<=1100&&size[1]<=800,'simulator window ('+state+') at '+size[2]+' fits 1100×800: '+size);
+   await page.locator('#textSize').click();
+  }
+ }
+ async function shot(file,caption){await page.screenshot({path:path.join(shots,file)});captions.push('Window: '+file+' — '+caption)}
+ await word.getByText('Stopped',{exact:true}).waitFor();
+ assert.equal(await page.locator('#simulator input[type=password]').count(),0,'no password field');
+ assert.equal(await page.locator('#simulator input').count(),0,'nothing to type');
+ assert.deepEqual(await rows(),['red port 3300 · stopped','red port 3301 · stopped','red port 3302 · stopped']);
+ await fits('stopped');
+ await shot('w3-simulator-stopped.png','TD Simulator stopped: red light, Start');
+ console.log('PASS simulator window has no password field: Start needs nothing typed');
  async function startFromWindow(){
-  await page.locator('#simStart input').fill('test-only-pass');
-  await page.locator('#simStart button:not(.reveal-toggle)').click();
-  await stopFeedback.getByText('Landscape started successfully.').waitFor({timeout:40000});
-  await statusLine.getByText('DEV/100 · QAS/200 · PRD/300 — running').waitFor();
+  await page.locator('#simStart').click();
+  await feedback.getByText('Landscape started.',{exact:true}).waitFor({timeout:40000});
+  await word.getByText('Running',{exact:true}).waitFor();
  }
  await startFromWindow();
- console.log('PASS simulator window starts DEV, QAS and PRD');
+ assert.deepEqual(await rows(),['green port 3300 · answering','green port 3301 · answering','green port 3302 · answering']);
+ assert.equal(await page.locator('#simLight').getAttribute('class'),'light green');
+ for(const name of ['Stop','Add 20 test transports','Open Transport Organizer'])assert(await page.getByRole('button',{name,exact:true}).isVisible(),name);
+ await page.locator('p.meta').getByText('RFC user TDLAB · password not set yet: TD setup sets it at its first logon · checked every 5 seconds').waitFor();
+ console.log('PASS simulator window starts DEV, QAS and PRD; one green light per system says "port 3300 · answering"');
+
+ // TDLAB's password, as in real SAP: TD's first logon sets it, a different one is rejected, Reset lets the next logon set it.
+ const hashFile=path.join(lab,'tdlab-password.json');
+ assert(!fs.existsSync(hashFile),'no password before the first logon');
+ assert.equal(tdLogon('td-setup-pass-1'),'ok');
+ const stored=fs.readFileSync(hashFile,'utf8');
+ assert(!stored.includes('td-setup-pass-1')&&JSON.parse(stored).scheme==='scrypt'&&(fs.statSync(hashFile).mode&0o777)===0o600,stored);
+ assert.equal(tdLogon('td-setup-pass-1',['QAS','01','200',3301]),'ok','the same password works on every system');
+ console.log('PASS first logon from TD sets the TDLAB password; the hash file holds no plain password');
+ const rejected=tdLogon('another-password');
+ assert(rejected.startsWith('Logon failed for user TDLAB on DEV/100: wrong password'),rejected);
+ console.log('PASS a different password later is rejected and TD says "'+rejected.split('.')[0]+'"');
+ await page.locator('p.meta').getByText('RFC user TDLAB · password set in TD setup · checked every 5 seconds').waitFor({timeout:8000});
+ await fits('running');
+ await shot('w3-simulator-running.png','TD Simulator running: one light per system, RFC user TDLAB line');
+ await page.getByRole('button',{name:'Reset TDLAB password'}).click();
+ await page.locator('#simConfirm').getByText('TD’s next logon as TDLAB will set a new password',{exact:false}).waitFor();
+ assert(fs.existsSync(hashFile),'nothing is reset before the confirmation');
+ await page.locator('#simResetYes').click();
+ await feedback.getByText('TDLAB password reset.',{exact:false}).waitFor();
+ assert(!fs.existsSync(hashFile));
+ await page.locator('p.meta').getByText('password not set yet',{exact:false}).waitFor();
+ assert.equal(tdLogon('td-setup-pass-2',['PRD','02','300',3302]),'ok');
+ assert(tdLogon('td-setup-pass-1').startsWith('Logon failed'),'the old password no longer works');
+ console.log('PASS Reset TDLAB password (confirmed in the window) lets the next TD logon set it again');
+ const labPassword='td-setup-pass-2';
 
  let first=record();
  process.kill(-first.pgid,'SIGKILL');
  let started=Date.now();
- await statusLine.getByText('Landscape stopped',{exact:true}).waitFor({timeout:10000});
- await page.locator('#simNote').getByText('ended unexpectedly',{exact:false}).waitFor({timeout:1000});
+ await word.getByText('Stopped',{exact:true}).waitFor({timeout:10000});
+ await message.getByText('ended unexpectedly',{exact:false}).waitFor({timeout:1000});
  assert(await page.locator('#simStart').isVisible());
  console.log('PASS window shows the simulator stopped '+((Date.now()-started)/1000).toFixed(1)+' s after it was killed, with no stale running text');
  await startFromWindow();
- console.log('PASS Start brings the landscape back after the simulator was killed');
+ assert.equal(tdLogon(labPassword),'ok','the password is kept across a restart');
+ console.log('PASS Start brings the landscape back after the simulator was killed; the TDLAB password is kept');
 
  let second=record();assert.notEqual(second.pid,first.pid);
  process.kill(-second.pgid,'SIGSTOP');frozen.push(second.pgid);
  started=Date.now();
- await statusLine.getByText('Not responding',{exact:false}).waitFor({timeout:10000});
- const text=await statusLine.textContent();
- for(const part of ['DEV/100 (port 3300)','QAS/200 (port 3301)','PRD/300 (port 3302)','control service (port 8781)','Press Stop landscape, then Start'])assert(text.includes(part),text);
- console.log('PASS window shows "not responding" '+((Date.now()-started)/1000).toFixed(1)+' s after the simulator froze, naming each part');
+ await word.getByText('Not responding',{exact:true}).waitFor({timeout:10000});
+ const text=await message.textContent();
+ for(const part of ['DEV/100 (port 3300)','QAS/200 (port 3301)','PRD/300 (port 3302)','control service (port 8781)','Press Stop, then Start'])assert(text.includes(part),text);
+ assert.equal(await page.locator('#simLight').getAttribute('class'),'light orange');
+ assert.deepEqual(await rows(),['orange port 3300 · not responding','orange port 3301 · not responding','orange port 3302 · not responding']);
+ console.log('PASS window shows "Not responding" '+((Date.now()-started)/1000).toFixed(1)+' s after the simulator froze, naming each part, with an orange light per system');
+ await fits('not responding');
+ await shot('w3-simulator-not-responding.png','TD Simulator frozen: orange "Not responding" with what to do');
  assert(await page.locator('#simStop').isEnabled());
  await page.locator('#simStop').click();
- await stopFeedback.getByText('Landscape stopped.',{exact:true}).waitFor({timeout:30000});
+ await feedback.getByText('Landscape stopped.',{exact:true}).waitFor({timeout:30000});
  assert(!alive(second.pid),'frozen simulator ended');
  for(const port of LAB_PORTS)assert(!await open(port),'port '+port+' is free after Stop');
- console.log('PASS Stop landscape stops a frozen simulator and frees all its ports');
+ console.log('PASS Stop stops a frozen simulator and frees all its ports');
  await startFromWindow();
  const third=record();
- execFileSync(python,['-c',`
-import saprfclib
-for port,sysnr,client,sid in [(3300,"00","100","DEV"),(3301,"01","200","QAS"),(3302,"02","300","PRD")]:
-    c=saprfclib.connect(ashost="127.0.0.1",port=port,sysnr=sysnr,client=client,user="TDLAB",passwd="test-only-pass",max_retries=0,read_timeout=5)
-    a=c.get_connection_attributes();assert (a.sys_id,a.client)==(sid,client);c.ping();c.close()
-`],{stdio:['ignore','ignore','inherit'],timeout:30000});
+ for(const system of [['DEV','00','100',3300],['QAS','01','200',3301],['PRD','02','300',3302]])assert.equal(tdLogon(labPassword,system),'ok',system[0]);
  console.log('PASS Start brings DEV, QAS and PRD back: all three answer RFC logons');
 
  process.kill(-third.pgid,'SIGSTOP');frozen.push(third.pgid);
- await statusLine.getByText('Not responding',{exact:false}).waitFor({timeout:10000});
+ await word.getByText('Not responding',{exact:true}).waitFor({timeout:10000});
  await startFromWindow();
  assert(!alive(third.pid),'Start removed the frozen leftover first');
  assert.notEqual(record().pid,third.pid);
  console.log('PASS Start cleans up a frozen leftover simulator before starting');
 
- const sim=require(path.join(payload,'simulator.cjs'));
- const previousHome=process.env.HOME;
- const handoff=await sim.labCredential({home:winHome});
- assert.equal(handoff.user,'TDLAB');assert.equal(handoff.password,'test-only-pass');assert.equal(handoff.systems.length,3);
- process.env.HOME=previousHome;
+ await page.getByRole('button',{name:'Add 20 test transports'}).click();
+ await feedback.getByText('Added 20 test transports.',{exact:true}).waitFor({timeout:60000});
+ await page.getByRole('button',{name:'Open Transport Organizer'}).click();
+ await feedback.getByText('http://127.0.0.1:8780',{exact:false}).waitFor();
+ console.log('PASS Add 20 test transports and Open Transport Organizer answer next to the buttons');
+
  const log=fs.readFileSync(path.join(lab,'simulator.log'),'utf8');
- assert(!log.includes('test-only-pass'),'simulator.log never contains the lab password');
+ for(const secret of ['td-setup-pass-1','td-setup-pass-2','another-password'])assert(!log.includes(secret),'simulator.log never contains a password');
+ assert(log.includes('TDLAB password set by the first logon.'),'the first logon is logged (without the password)');
  assert(log.includes('Simulator stopped: stop requested'),'graceful stops are logged with their reason');
- console.log('PASS lab password hand-off helper works and the password never reaches simulator.log');
+ console.log('PASS no password ever reaches simulator.log');
 
  await page.locator('#simStop').click();
- await stopFeedback.getByText('Landscape stopped.',{exact:true}).waitFor({timeout:30000});
+ await feedback.getByText('Landscape stopped.',{exact:true}).waitFor({timeout:30000});
  assert.equal((await control('sim-status')).state,'stopped');
  console.log('PASS simulator window stops the landscape normally');
 
  const squatter=spawn(process.execPath,['-e','require("node:net").createServer().listen(3301,"127.0.0.1",()=>console.log("ready"))'],{stdio:['ignore','pipe','inherit']});
  try{
   await new Promise(r=>squatter.stdout.once('data',r));
-  await statusLine.getByText('Port 3301 (QAS/200) is in use by node (process '+squatter.pid+')',{exact:false}).waitFor({timeout:10000});
-  await page.locator('#simStart input').fill('test-only-pass');
-  await page.locator('#simStart button:not(.reveal-toggle)').click();
-  await page.locator('#simStart button:not(.reveal-toggle) + .action-feedback.error').getByText('Port 3301 is in use by node (process '+squatter.pid+')',{exact:false}).waitFor({timeout:20000});
+  await message.getByText('Port 3301 (QAS/200) is in use by node (process '+squatter.pid+')',{exact:false}).waitFor({timeout:10000});
+  await page.locator('#simStart').click();
+  await page.locator('#simActions + .action-feedback.error').getByText('Port 3301 is in use by node (process '+squatter.pid+')',{exact:false}).waitFor({timeout:20000});
   assert(alive(squatter.pid),'a program that is not the simulator is never stopped');
   for(const port of [3300,3302,8780,8781])assert(!await open(port),'nothing was started');
  }finally{squatter.kill()}
  console.log('PASS another program on a lab port: the window and Start name the port and the program, and nothing is stopped');
+ fs.writeFileSync(path.join(shots,'captions.txt'),[...fs.existsSync(path.join(shots,'captions.txt'))?fs.readFileSync(path.join(shots,'captions.txt'),'utf8').split('\n').filter(l=>l&&!/^Window: w3-/.test(l)):[],...captions].join('\n')+'\n');
 }finally{
  for(const pgid of frozen){try{process.kill(-pgid,'SIGKILL')}catch{}}
  await control('sim-stop').catch(()=>{});

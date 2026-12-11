@@ -81,6 +81,13 @@ try{
  assert.equal(health.service,'td-server');
  await assert.rejects(get('https://'+lan+':'+P+'/api/health',undefined),/self-signed|unable to verify|certificate/i,'without root.crt the device does not trust TD Client');
  console.log('PASS other devices: TD Client on all networks is reached at https://'+lan+':'+P+' by a second HTTPS client that trusts root.crt');
+ assert(s.message.includes('listening on all networks (0.0.0.0) port '+P),'the status says where it really listens: '+s.message);
+ // The one tick box, as the window sends it: a loopback address becomes the LAN address and TD Client listens on all networks.
+ const ticked=service(C,'configure',{bind:'127.0.0.1',otherDevices:true,publicOrigin:'https://127.0.0.1:'+P,serverUrl:'https://127.0.0.1:'+Q,serverCaCert:ca});
+ assert.equal(ticked.publicOrigin,'https://'+lan+':'+P);assert.equal(ticked.bind,'0.0.0.0');assert.equal(ticked.otherDevices,true);assert.equal(ticked.restarted,true);
+ assert.deepEqual(service(C,'status').processes.map(p=>p.listening),[[{address:'0.0.0.0',port:P}]]);
+ assert.equal((await get('https://'+lan+':'+P+'/api/health',root)).status,200);
+ console.log('PASS "Use from other devices" saves the LAN browser address with TD Client listening on 0.0.0.0, and the status says so');
 
  // S2/S5: an older TD Client left running on the old address while the saved settings changed.
  assert(!service(C,'stop').running);
