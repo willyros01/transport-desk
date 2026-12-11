@@ -152,9 +152,9 @@ When an administrator adds a person with a local password, TD emails them "Trans
 
 TD Server and TD Client each have a small window. It starts and stops the background service and shows its state. Closing the window does not stop the service.
 
-![The TD Server window: green light, Running, address and process; "Use from other devices" ticked. The address in the picture comes from the test computer.](images/server-window.png)
+![The TD Server window: green light, Running, address and process; "Use from other devices" ticked. The address in the picture comes from the test computer; on Willy's Mac it is https://192.168.68.118:8765.](images/server-window.png)
 
-![The TD Client window: Running, listening on all networks, connected to TD Server; Open Transport Desk; Show certificate file (root.crt).](images/client-window.png)
+![The TD Client window: Running, listening on all networks, connected to TD Server; Open Transport Desk; Show certificate file (root.crt). The address in the picture comes from the test computer; on Willy's Mac it is https://192.168.68.118:8765.](images/client-window.png)
 
 ## 4.1 The status light
 
@@ -324,7 +324,7 @@ The RFC user of the lab is **TDLAB**. TD Simulator has no password field, just l
 
 ## 6.4 Test transports and the Transport Organizer
 
-- **Add 20 test transports** creates 20 released sample transports owned by the lab developers.
+- **Add 20 test transports** creates 20 sample transports owned by the lab developers. About two in three are released and wait in the QAS import queue; the others are still open and can be released in the Transport Organizer.
 - **Open Transport Organizer** opens **http://127.0.0.1:8780** in your browser on this computer. It is a pretend SAP Transport Organizer where a developer creates and releases transports.
 - The developer logins are **ALICE, BOB, CAROL, DAN** and **ELENA**. Their passwords are printed once, the first time the simulator starts, in **simulator.log** in **~/.td-rfc-lab** (lines "Organizer login …").
 - These are SAP-side identities. In TD they are the **SAP user IDs** you give to requesters (for example the requester ALICE). They are not TD accounts. TD has no pre-created accounts.

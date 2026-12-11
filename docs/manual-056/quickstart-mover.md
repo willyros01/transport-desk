@@ -2,7 +2,7 @@
 
 **You import approved transports into the next SAP system.**
 
-1. Sign in. **Approved transports** shows one queue per system, for example "QAS client 200 · quality" and "PRD client 300 · Production".
+1. Sign in. **Approved transports** shows one queue per system, for example "QAS client 200 · quality" and "PRD client 300" with an orange Production tag.
 2. Open a queue that says "n approved". Only approved transports are listed, in the order they were approved.
 3. All are selected. Untick only a transport that must wait.
 4. Press **Import All** (or **Import Selected (n)**).

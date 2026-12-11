@@ -126,8 +126,8 @@ figcaption { font-size: 13pt; color: #33475b; margin-top: 5pt; text-align: left;
 .toc li.l2 { padding-left: 22pt; font-size: 13pt; }
 .toc .dots { flex: 1; border-bottom: 1.5px dotted #8a99a8; margin: 0 6pt; transform: translateY(-4pt); }
 .toc-end { color: #fff; font-size: 2pt; }
-.card h1 { break-before: page; font-size: 23pt; margin-bottom: 8pt; }
-.card { font-size: 15pt; line-height: 1.32; }
+.card h1 { break-before: page; font-size: 26pt; margin-bottom: 10pt; }
+.card { font-size: 16pt; line-height: 1.33; }
 .card li { margin-bottom: 3pt; }
 .card p { margin-bottom: 6pt; }
 .single h1 { break-before: auto; }
