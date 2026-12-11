@@ -19,7 +19,10 @@ on pressButton(buttonName, componentName, guiPid)
             -- The window updates its status in place; if its element list changes while being read, read it again.
             try
                 if (count of windowsAvailable) > 0 then set uiElements to entire contents of item 1 of windowsAvailable
+            on error readError
+                log "Window not readable yet: " & readError
             end try
+            log "Windows: " & (count of windowsAvailable) & ", elements: " & (count of uiElements)
             if (count of uiElements) > 0 then
                 repeat with uiElement in uiElements
                     try

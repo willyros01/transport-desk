@@ -95,7 +95,16 @@ jobs:
           echo 'PASS: installed TD Server and TD Client 0.5.6 started and stopped through their own window buttons'
       - name: Screen picture when something failed
         if: failure()
-        run: screencapture -x "$RUNNER_TEMP/gui-failure.png" || true
+        run: |
+          screencapture -x "$RUNNER_TEMP/gui-failure.png" || true
+          cat > "$RUNNER_TEMP/read.swift" <<'SWIFT'
+          import Foundation
+          import Vision
+          let request = VNRecognizeTextRequest()
+          try VNImageRequestHandler(url: URL(fileURLWithPath: CommandLine.arguments[1])).perform([request])
+          for line in request.results ?? [] { if let text = line.topCandidates(1).first?.string { print(text) } }
+          SWIFT
+          echo "Screen text:"; swift "$RUNNER_TEMP/read.swift" "$RUNNER_TEMP/gui-failure.png" || true
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
