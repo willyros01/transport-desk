@@ -16,7 +16,10 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
-  ['/td-approved-logo.png', ['td-approved-logo.png', 'image/png']]
+  ['/td-approved-logo.png', ['td-approved-logo.png', 'image/png']],
+  // SAP's 72 typeface (Apache License 2.0, see fonts/LICENSE-72-font.txt and fonts/NOTICE.txt).
+  ['/fonts/72-Regular.woff2', ['fonts/72-Regular.woff2', 'font/woff2']],
+  ['/fonts/72-Bold.woff2', ['fonts/72-Bold.woff2', 'font/woff2']]
 ]);
 const server = https.createServer({
   key: fs.readFileSync(process.env.TD_TLS_KEY), cert: fs.readFileSync(process.env.TD_TLS_CERT), minVersion: 'TLSv1.2'

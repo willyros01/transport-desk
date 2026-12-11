@@ -1,0 +1,2 @@
+SAP 72 font (72-Regular.woff2, 72-Bold.woff2) from the npm package @sap-theming/theming-base-content 11.36.5
+(content/Base/baseLib/baseTheme/fonts), Copyright SAP SE, licensed under the Apache License 2.0: see LICENSE-72-font.txt.
