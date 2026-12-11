@@ -46,7 +46,7 @@ async function desktop(browser){
       await page.locator('#issue button:not(.reveal-toggle)').click();
       await shot(page,'owner-keys','#result');
     }else if(component==='server'){
-      await page.locator('#adminRecovery summary').click();
+      await page.locator('#moreSettings > summary').click();await page.locator('#adminRecovery summary').click();
       await shot(page,'recovery','#adminRecovery');
     }else if(component==='client'){
       await page.locator('#openOperations').waitFor({state:'visible'});

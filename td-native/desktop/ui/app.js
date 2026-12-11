@@ -44,12 +44,17 @@ const revealPasswords = (() => {
 })();
 // The button that sends a form (not a show/hide eye inside it).
 const sendButton = form => form.querySelector('button:not(.reveal-toggle)');
-function notice(s,error=false){$('notice').textContent=s;$('notice').classList.toggle('error',error)}
-function appearance(){const h=new Date().getHours();document.documentElement.classList.toggle('day',h>=7&&h<19)}appearance();setInterval(appearance,60000);
-async function status(){const s=await invoke('owner-status');$('status').textContent=s.initialized?'Existing owner authority detected.':'No owner authority yet.';$('create').hidden=s.initialized;$('prepare').hidden=!s.initialized;$('issue').hidden=!s.initialized}
-let component='';
-(async()=>{const info=await invoke('inspect');component=info.component;$('title').textContent='TD '+info.component[0].toUpperCase()+info.component.slice(1);if(info.component==='owner'){$('owner').hidden=false;await status();notice('Ready. Private keys stay on this computer.')}else if(info.component==='simulator'){$('simulator').hidden=false;await simStatus();notice('Simulator controls ready.');setInterval(simRefresh,5000)}else{$('service').hidden=false;await serviceDefaults();await serviceStatus();notice('Confirm the network configuration before starting.');setInterval(serviceRefresh,10000)}})().catch(e=>notice(String(e),true));
-for(const [id,action] of [['create','owner-create'],['prepare','owner-export'],['issue','owner-issue']])$(id).addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget,button=sendButton(form);if(button.disabled)return;button.disabled=true;feedback(button,'Processing…');try{const r=await invoke(action,Object.fromEntries(new FormData(form)));form.reset();if(r.authority)$('authorityOut').value=r.authority;if(r.license){$('result').hidden=false;$('key').value=r.license;$('adminKey').value=r.admin}await status();feedback(button,'');feedback(form.hidden?$('status'):button,'Completed successfully.')}catch(e){feedback(button,String(e),true)}finally{button.disabled=false}});
+// Change the page only where a value really changed (the 5-second checks must not re-render anything else).
+const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+const show = (el, visible) => { if (el.hidden === visible) el.hidden = !visible; };
+/** The big light and word; when the state changes by itself, earlier action messages no longer apply. */
+function setState(light, word, text, color) {
+  if (word.textContent === text) return;
+  if (!busy && word.textContent !== 'Checking…') clearFeedback(word.closest('section'));
+  word.textContent = text; setLight(light, color);
+}
+const setLight = (el, color) => { const name = 'light' + (color ? ' ' + color : ''); if (el.className !== name) el.className = name; };
+function notice(s, error = false) { $('notice').hidden = false; $('notice').textContent = s; $('notice').classList.toggle('error', error); }
 
 function feedback(anchor, message, error = false) {
   let region = anchor.nextElementSibling;
@@ -65,173 +70,176 @@ function feedback(anchor, message, error = false) {
 }
 // Every new action or save starts clean: no earlier success or error stays on screen.
 function clearFeedback(scope) {
-  for (const region of scope.querySelectorAll('.action-feedback')) {
-    region.textContent = '';
-    region.classList.remove('error');
-  }
+  for (const region of scope.querySelectorAll('.action-feedback')) { region.textContent = ''; region.classList.remove('error'); }
 }
+/** Run an action of one button (or a group of buttons): its buttons disabled meanwhile, old messages cleared, the result next to the group. */
+async function act(group, pending, work) {
+  if (busy) return;
+  const buttons = group.matches('button') ? [group] : [...group.querySelectorAll('button')];
+  for (const b of buttons) b.disabled = true;
+  busy = true;
+  clearFeedback(group.closest('section'));
+  feedback(group, pending);
+  try { const [message, error] = await work(); feedback(group, message, error); }
+  catch (error) { feedback(group, String(error).replace(/^Error: /, ''), true); }
+  finally { for (const b of buttons) b.disabled = false; busy = false; await refresh(); }
+}
+let component = '', busy = false, refresh = async () => {};
 
-// ---- TD Simulator ----------------------------------------------------------------------
-let simBusy = false;
-function showSim(s) {
-  const text = s.message || (s.running ? 'DEV/100 · QAS/200 · PRD/300 — running' : 'Landscape stopped');
-  $('simStatus').textContent = text;
-  $('simStatus').classList.toggle('warning', !s.running && !!s.state && !['stopped'].includes(s.state));
-  $('simNote').textContent = s.note || '';
-  $('simNote').hidden = !s.note;
-  $('simStart').hidden = s.running;
-  $('simStop').disabled = !(s.running || s.stoppable);
-  $('simGenerate').hidden = !s.running;
-}
-async function simStatus(){const s=await invoke('sim-status');showSim(s);return s.running}
-// The window shows what is really happening, also when nothing is pressed.
-async function simRefresh() {
-  if (simBusy || $('simulator').hidden) return;
-  try { const s = await invoke('sim-status'); if (!simBusy) showSim(s); }
-  catch (error) { if (!simBusy) { $('simStatus').textContent = 'Could not check the simulator: ' + error; $('simStatus').classList.add('warning'); } }
-}
-for(const [id,action] of [['simStart','sim-start'],['simGenerate','sim-generate']])$(id).addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget,b=sendButton(f);if(b.disabled)return;b.disabled=true;simBusy=true;clearFeedback($('simulator'));feedback(b,'Working…');try{const result=await invoke(action,Object.fromEntries(new FormData(f)));f.reset();feedback(b,'');await simStatus();feedback(result.generated?b:$('simStop'),result.generated?'Generated '+result.generated+' transports.':'Landscape started successfully.')}catch(e){feedback(b,String(e),true);await simStatus().catch(()=>{})}finally{b.disabled=false;simBusy=false}});
-$('simStop').addEventListener('click',async()=>{const b=$('simStop');b.disabled=true;simBusy=true;clearFeedback($('simulator'));feedback(b,'Stopping landscape…');try{await invoke('sim-stop');
-for(let attempt=0;attempt<20;attempt++){
-  if(!await simStatus()){feedback(sendButton($('simStart')),'');feedback(b,'Landscape stopped.');return;}
-  b.disabled=true;
-  await new Promise(resolve=>setTimeout(resolve,250));
-}
-throw Error('Landscape is still running. Check the simulator and try Stop landscape again.');}catch(e){feedback(b,String(e),true);b.disabled=false}finally{simBusy=false}});
-
-// ---- TD Server / TD Client ---------------------------------------------------------------
-let serviceInfo, serviceSetup = {}, serviceBusy = false;
-async function serviceDefaults(){
-  const d=await invoke('service-defaults'),f=$('serviceForm');serviceSetup=d;
-  f.elements.bind.replaceChildren(...d.addresses.map(x=>new Option((x.name||x.label||'')+' — '+x.address,x.address)));
-  for(const k of ['bind','publicOrigin','serverUrl','serverCaCert'])f.elements[k].value=d[k]||'';
-  // Only what is needed: the TD Server address belongs to "More settings" unless TD Client has no TD Server on this computer.
-  $('serverCaField').hidden=component==='server';
-  $('moreSettings').open=component==='client'&&d.localServer===false;
-  f.elements.otherDevices.checked=!!d.otherDevices;
-  showOtherDevices();
-}
-function browserPort(){try{return Number(new URL($('serviceForm').elements.publicOrigin.value).port)||serviceSetup.browserPort||8765}catch{return serviceSetup.browserPort||8765}}
-function showOtherDevices(){
-  const f=$('serviceForm'),info=$('otherDevicesInfo'),on=f.elements.otherDevices.checked;
-  info.hidden=!on;if(!on)return;
-  const address=f.elements.publicOrigin.value;
-  info.textContent=component==='client'
-    ?'iPad and phone address: '+address+'. Install this certificate on each device first: '+(serviceSetup.rootCertificate||'root.crt')+'.'
-    :'Browsers will use '+address+'. In TD Client, tick the same option.';
-}
-$('otherDevices').addEventListener('change',()=>{
-  const f=$('serviceForm'),port=browserPort();
-  if(f.elements.otherDevices.checked){
-    if(!serviceSetup.lan){f.elements.otherDevices.checked=false;$('otherDevicesInfo').hidden=false;$('otherDevicesInfo').textContent='No Wi-Fi or Ethernet network address was found. Connect this computer to your network first.';return}
-    f.elements.publicOrigin.value='https://'+serviceSetup.lan.address+':'+port;
-    // TD Client listens on all networks: devices reach it and this computer checks it without a network round trip.
-    if(component==='client')f.elements.bind.value='0.0.0.0';
-  }else{
-    f.elements.publicOrigin.value='https://127.0.0.1:'+port;
-    if(component==='client')f.elements.bind.value='127.0.0.1';
-  }
-  showOtherDevices();
-});
-function showService(s){
-  serviceInfo=s;
-  $('serviceStatus').textContent=s.message||(s.running?'Running — HTTPS health check passed':s.configured?'Configured — stopped':'Configuration required');
-  $('serviceStatus').classList.toggle('warning',!!s.warning||['old-settings','not-answering','port-busy','address-unavailable','other-td','leftover'].includes(s.state));
-  $('serviceAddress').textContent=s.publicOrigin?'Browser address: '+s.publicOrigin:'';
-  $('serviceStart').disabled=!s.configured||s.running;
-  $('serviceStop').disabled=!(s.running||s.stoppable);
-}
-async function serviceStatus(){const s=await invoke('service-status');showService(s);$('openOperations').hidden=component!=='client'||!s.running;$('adminRecovery').hidden=component!=='server'||!s.configured}
-async function serviceRefresh(){
-  if(serviceBusy||$('service').hidden)return;
-  try{const s=await invoke('service-status');if(!serviceBusy){showService(s);$('openOperations').hidden=component!=='client'||!s.running}}catch{}
-}
-
-$('serviceForm').addEventListener('submit', async event => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const button = form.querySelector('button[type=submit],button:not([type])');
-  if (button.disabled) return;
-  button.disabled = true;
-  serviceBusy = true;
-  clearFeedback($('service'));
-  feedback(button, 'Saving configuration…');
-  try {
-    const input = Object.fromEntries(new FormData(form));
-    delete input.otherDevices;
-    const result = await invoke('service-configure', input);
-    if (result?.rootCertificate) serviceSetup.rootCertificate = result.rootCertificate;
-    feedback(button, result?.restarted ? 'Configuration saved. ' + (component === 'client' ? 'TD Client' : 'TD Server') + ' restarted with the new settings.' : 'Configuration saved. Start the background service when ready.');
-    await serviceStatus().catch(error => feedback(button, 'Configuration saved. Check status to refresh: ' + error, true));
-  } catch (error) {
-    feedback(button, String(error), true);
-  } finally {
-    button.disabled = false;
-    serviceBusy = false;
-  }
-});
-
-const controls = $('serviceStart').parentElement;
-for (const [id, action, pending, success] of [
-  ['serviceStart', 'service-start', 'Starting and checking HTTPS…', 'Service started.'],
-  ['serviceStop', 'service-stop', 'Stopping service…', 'Service stopped.'],
-  ['serviceRefresh', null, 'Checking service status…', 'Status updated.']
-]) {
-  $(id).onclick = async () => {
-    const buttons = [...controls.querySelectorAll('button')];
-    for (const button of buttons) button.disabled = true;
-    serviceBusy = true;
-    clearFeedback($('service'));
-    feedback(controls, pending);
-    try {
-      if (action) await invoke(action);
-      await serviceStatus();
-      if(id==='serviceStop' && serviceInfo.running)throw Error('The service is still running. Check status and retry.');
-      if(id==='serviceStart' && !serviceInfo.running)throw Error('The service did not pass the HTTPS health check.');
-      feedback(controls, id==='serviceStart'&&serviceInfo.warning ? 'Service started. ' + serviceInfo.message : success, id==='serviceStart'&&!!serviceInfo.warning);
-    } catch (error) {
-      feedback(controls, String(error), true);
-      await serviceStatus().catch(() => {
-        $('serviceStatus').textContent = 'Service status unavailable.';
-      });
-    } finally {
-      $('serviceRefresh').disabled = false;
-      serviceBusy = false;
-    }
-  };
-}
-
-$('adminRecoveryForm').addEventListener('submit', async event => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const button = sendButton(form);
-  if (button.disabled) return;
-  button.disabled = true;
-  clearFeedback($('service'));
-  feedback(button, 'Resetting password…');
-  try {
-    const result = await invoke('recover-administrator', Object.fromEntries(new FormData(form)));
-    form.reset();
-    feedback(button, 'Password reset for ' + result.userId + '. Start TD Server, then sign in.');
-  } catch (error) {
-    feedback(button, String(error), true);
-  } finally {
-    button.disabled = false;
-  }
-});
-
-$('openOperations').onclick = async () => {
-  const button = $('openOperations');
-  clearFeedback($('service'));
-  feedback(button, 'Opening Transport Desk…');
-  try {
-    await window.__TAURI__.core.invoke('open_operations', {url: serviceInfo.publicOrigin});
-    feedback(button, 'Transport Desk opened.');
-  } catch (error) {
-    feedback(button, String(error), true);
-  }
-};
-
-let size=Number(localStorage.getItem("td-text-size")||1);function applySize(){document.documentElement.style.fontSize=[18,22,27][size]+"px";$("textSize").textContent=["A","A+","A++"][size]}applySize();$("textSize").onclick=()=>{size=(size+1)%3;localStorage.setItem("td-text-size",String(size));applySize()};
-
+// ---- TD Owner ------------------------------------------------------------------------------
+async function status(){const s=await invoke('owner-status');$('status').textContent=s.initialized?'Existing owner authority detected.':'No owner authority yet.';$('create').hidden=s.initialized;$('prepare').hidden=!s.initialized;$('issue').hidden=!s.initialized}
+for(const [id,action] of [['create','owner-create'],['prepare','owner-export'],['issue','owner-issue']])$(id).addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget,button=sendButton(form);if(button.disabled)return;button.disabled=true;feedback(button,'Processing…');try{const r=await invoke(action,Object.fromEntries(new FormData(form)));form.reset();if(r.authority)$('authorityOut').value=r.authority;if(r.license){$('result').hidden=false;$('key').value=r.license;$('adminKey').value=r.admin}await status();feedback(button,'');feedback(form.hidden?$('status'):button,'Completed successfully.')}catch(e){feedback(button,String(e),true)}finally{button.disabled=false}});
 for(const [button,field] of [['copyLicense','key'],['copyAdmin','adminKey']])$(button).onclick=async()=>{const el=$(field);el.focus();el.select();try{await navigator.clipboard.writeText(el.value);feedback($(button),'Key copied successfully.')}catch{feedback($(button),'Key selected. Press Ctrl+C or Command+C to copy.')}};
+
+// ---- TD Simulator ----------------------------------------------------------------------------
+const PORT_WORDS = {answering: ['green', 'answering'], silent: ['orange', 'not responding']};
+function showSim(s) {
+  const word = s.running ? 'Running' : ['stopped', 'port-busy'].includes(s.state) ? 'Stopped' : s.state ? 'Not responding' : 'Checking…';
+  setState($('simLight'), $('simWord'), word, {Running: 'green', Stopped: 'red', 'Not responding': 'orange'}[word]);
+  const reason = s.running || s.state === 'stopped' ? '' : (s.message || '').replace(/^Not responding: (.)/, (_, c) => c.toUpperCase());
+  const message = [reason, s.note].filter(Boolean).join(' ');
+  setText($('simMessage'), message); show($('simMessage'), !!message);
+  for (const row of $('simSystems').children) {
+    const port = Number(row.dataset.port), state = s.systems?.find(x => x.port === port)?.state;
+    const [color, text] = PORT_WORDS[state] || (state === 'refused' ? ['red', s.running ? 'not answering' : 'stopped'] : ['', '']);
+    setLight(row.firstElementChild, color);
+    setText(row.lastElementChild, 'port ' + port + (text ? ' · ' + text : ''));
+  }
+  if (s.passwordSet !== undefined) {
+    setText($('simPassword'), s.passwordSet ? 'password set in TD setup' : 'password not set yet: TD setup sets it at its first logon');
+    show($('simResetWrap'), s.passwordSet);
+    if (!s.passwordSet) show($('simConfirm'), false);
+  }
+  show($('simStart'), !s.running);
+  show($('simStop'), !!(s.running || s.stoppable));
+  show($('simGenerate'), !!s.running);
+  show($('simOrganizer'), !!s.running);
+}
+async function simStatus() { const s = await invoke('sim-status'); showSim(s); return s.running; }
+function simulatorWindow() {
+  const group = $('simActions');
+  refresh = () => simStatus().catch(error => { setText($('simMessage'), 'Could not check the simulator: ' + error); show($('simMessage'), true); });
+  // The window shows what is really happening, also when nothing is pressed.
+  setInterval(() => { if (!busy && !document.hidden) refresh(); }, 5000);
+  $('simStart').onclick = () => act(group, 'Starting DEV, QAS and PRD…', async () => { showSim(await invoke('sim-start')); return ['Landscape started.']; });
+  $('simStop').onclick = () => act(group, 'Stopping…', async () => {
+    await invoke('sim-stop');
+    for (let attempt = 0; attempt < 20; attempt++) { if (!await simStatus()) return ['Landscape stopped.']; await new Promise(r => setTimeout(r, 250)); }
+    throw Error('The landscape is still running. Press Stop again.');
+  });
+  $('simGenerate').onclick = () => act(group, 'Adding 20 test transports…', async () => ['Added ' + (await invoke('sim-generate', {count: 20})).generated + ' test transports.']);
+  $('simOrganizer').onclick = () => act(group, 'Opening the Transport Organizer…', async () => {
+    const r = await invoke('sim-open-organizer');
+    return [r.opened ? 'Transport Organizer opened in your browser (' + r.url + ').' : 'Open ' + r.url + ' in a browser on this computer.'];
+  });
+  $('simReset').onclick = () => { clearFeedback($('simulator')); show($('simConfirm'), true); };
+  $('simResetNo').onclick = () => show($('simConfirm'), false);
+  $('simResetYes').onclick = () => act(group, 'Resetting the TDLAB password…', async () => {
+    await invoke('sim-reset-password'); show($('simConfirm'), false);
+    return ['TDLAB password reset. TD’s next logon (Save and test in TD setup) sets it again.'];
+  });
+  return refresh();
+}
+
+// ---- TD Server / TD Client -------------------------------------------------------------------
+let serviceInfo = {}, serviceSetup = {};
+const formInput = () => { const input = Object.fromEntries(new FormData($('serviceForm'))); input.otherDevices = $('otherDevices').checked; return input; };
+function fillForm(d) {
+  const f = $('serviceForm'); serviceSetup = d;
+  f.elements.bind.replaceChildren(...d.addresses.map(x => new Option((x.name || x.label || '') + ' — ' + x.address, x.address)));
+  for (const k of ['bind', 'publicOrigin', 'serverUrl', 'serverCaCert']) f.elements[k].value = d[k] || '';
+  $('otherDevices').checked = !!d.otherDevices;
+  showOtherDevices();
+}
+function showOtherDevices() {
+  const on = $('otherDevices').checked, address = serviceSetup.publicOrigin;
+  setText($('otherDevicesInfo'), !on ? '' : component === 'client'
+    ? 'On the iPad open ' + address + '. First install this certificate on the iPad:'
+    : 'Address for iPad and phone: ' + address + '. Tick the same box in TD Client.');
+  show($('otherDevicesInfo'), on);
+  show($('showCertificate'), on && component === 'client');
+}
+const WORDS = {running: ['green', 'Running'], stopped: ['red', 'Stopped'], unconfigured: ['red', 'Stopped'], 'port-busy': ['red', 'Stopped'], 'address-unavailable': ['red', 'Stopped']};
+function showService(s) {
+  serviceInfo = s;
+  const [color, word] = WORDS[s.state] || ['orange', 'Not responding'];
+  setState($('svcLight'), $('svcWord'), word, color);
+  const where = s.bind === '0.0.0.0' ? 'listening on all networks' : s.bind === '127.0.0.1' ? 'this computer only' : 'listening on ' + s.bind;
+  const detail = s.running ? [s.url, where, component === 'client' && s.state === 'running' ? 'connected to TD Server' : '', s.pid ? 'process ' + s.pid : ''].filter(Boolean).join(' · ') : '';
+  setText($('svcDetail'), detail); show($('svcDetail'), !!detail);
+  const message = s.state === 'unconfigured' ? 'Press Start to use the settings under More settings.' : s.warning || !['running', 'stopped'].includes(s.state) ? s.message || '' : '';
+  setText($('svcMessage'), message); show($('svcMessage'), !!message);
+  show($('openOperations'), component === 'client' && !!s.running);
+  show($('serviceStart'), !s.running);
+  show($('serviceStop'), !!(s.running || s.stoppable));
+  show($('adminRecovery'), component === 'server' && !!s.configured);
+}
+async function save(input) {
+  const result = await invoke('service-configure', input);
+  fillForm(result);
+  return result;
+}
+function serviceWindow() {
+  const group = $('svcActions'), name = component === 'client' ? 'TD Client' : 'TD Server';
+  refresh = async () => { try { showService(await invoke('service-status')); } catch (error) { setText($('svcMessage'), 'Status unavailable: ' + error); show($('svcMessage'), true); } };
+  setInterval(() => { if (!busy && !document.hidden) refresh(); }, 10000);
+  $('serviceStart').onclick = () => act(group, 'Starting and checking HTTPS…', async () => {
+    if (!serviceInfo.configured) await save(formInput());
+    const s = await invoke('service-start'); showService(s);
+    if (!s.running) throw Error(name + ' did not pass the HTTPS health check.');
+    return [s.warning ? 'Started. ' + s.message : 'Started.', !!s.warning];
+  });
+  $('serviceStop').onclick = () => act(group, 'Stopping…', async () => {
+    const s = await invoke('service-stop'); showService(s);
+    if (s.running) throw Error(name + ' is still running. Try Stop again.');
+    return ['Stopped.'];
+  });
+  $('openOperations').onclick = () => act(group, 'Opening Transport Desk…', async () => {
+    await window.__TAURI__.core.invoke('open_operations', {url: serviceInfo.publicOrigin});
+    return ['Transport Desk opened.'];
+  });
+  // The one choice for other devices is saved at once (and a running copy restarts with it).
+  $('otherDevices').addEventListener('change', () => busy ? ($('otherDevices').checked = !$('otherDevices').checked) : act(group, 'Saving…', async () => {
+    try { const r = await save(formInput()); return [r.restarted ? name + ' restarted with the new settings.' : 'Saved.']; }
+    catch (error) { fillForm(await invoke('service-defaults')); throw error; }   // show what is really saved
+  }));
+  $('serviceForm').addEventListener('submit', event => {
+    event.preventDefault();
+    act(sendButton(event.currentTarget), 'Saving configuration…', async () => {
+      const r = await save(formInput());
+      return [r.restarted ? 'Configuration saved. ' + name + ' restarted with the new settings.' : 'Configuration saved.'];
+    });
+  });
+  $('showCertificate').onclick = () => act($('showCertificate'), 'Finding the certificate…', async () => {
+    const r = await invoke('service-show-certificate');
+    return [(r.shown ? 'Shown in ' + (navigator.platform.startsWith('Mac') ? 'Finder' : navigator.platform.startsWith('Win') ? 'File Explorer' : 'your file manager') + ': ' : 'The certificate file is ') + r.path];
+  });
+  $('adminRecoveryForm').addEventListener('submit', event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    act(sendButton(form), 'Resetting password…', async () => {
+      const result = await invoke('recover-administrator', Object.fromEntries(new FormData(form)));
+      form.reset();
+      return ['Password reset for ' + result.userId + '. Start TD Server, then sign in.'];
+    });
+  });
+  $('serverCaField').hidden = component === 'server';
+  return invoke('service-defaults').then(d => { fillForm(d); $('moreSettings').open = component === 'client' && d.localServer === false; }).then(refresh);
+}
+
+(async () => {
+  const info = await invoke('inspect');
+  component = info.component;
+  const title = 'TD ' + component[0].toUpperCase() + component.slice(1);
+  $('title').textContent = title; document.title = title;
+  if (component === 'owner') { $('owner').hidden = false; await status(); notice('Ready. Private keys stay on this computer.'); return; }
+  $('notice').hidden = true;
+  if (component === 'simulator') { $('simulator').hidden = false; await simulatorWindow(); }
+  else { $('service').hidden = false; await serviceWindow(); }
+})().catch(e => notice(String(e), true));
+
+let size = 0;
+try { size = Number(localStorage.getItem('td-text-size') || 0); } catch {}
+function applySize() { size = [0, 1, 2].includes(size) ? size : 0; document.documentElement.style.fontSize = [16, 18, 20][size] + 'px'; $('textSize').textContent = ['A', 'A+', 'A++'][size]; }
+applySize();
+$('textSize').onclick = () => { size = (size + 1) % 3; try { localStorage.setItem('td-text-size', String(size)); } catch {} applySize(); };

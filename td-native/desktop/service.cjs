@@ -24,15 +24,35 @@ function listenOf(c){
 }
 const addressOf=c=>component==='server'?c.serverUrl:c.publicOrigin;
 const ALL_NETWORKS={name:'All networks on this computer',address:'0.0.0.0'};
+const LOOPBACK=new Set(['127.0.0.1','localhost','::1']);
+const where=bind=>bind==='0.0.0.0'?'all networks (0.0.0.0)':bind;
+/** Other devices (iPad, phone) can use it: the browser address is not this computer only, and TD Client listens beyond it. */
+const reachable=(publicOrigin,bind)=>!LOOPBACK.has(new URL(publicOrigin).hostname)&&(component==='server'||!LOOPBACK.has(bind));
+/**
+ * The one choice "Use from other devices on my network": on = the LAN browser address (TD Client listening on all
+ * networks), off = this computer only. Settings without the choice are kept as entered.
+ */
+function applyOtherDevices(input){
+ if(input.otherDevices===undefined)return input;
+ const on=input.otherDevices===true||input.otherDevices==='on',{otherDevices,...rest}=input;
+ let url;try{url=new URL(rest.publicOrigin)}catch{return rest}
+ if(on&&LOOPBACK.has(url.hostname)){
+  const lan=network().lanAddress();
+  if(!lan)throw Error('No Wi-Fi or Ethernet network address was found. Connect this computer to your network first. Nothing was saved.');
+  url.hostname=lan.address;
+ }else if(!on)url.hostname='127.0.0.1';
+ rest.publicOrigin=url.origin;
+ if(component==='client')rest.bind=on?(LOOPBACK.has(rest.bind)||!rest.bind?'0.0.0.0':rest.bind):'127.0.0.1';
+ return rest;
+}
 
 function defaults(){
  const net_=network(),local=net_.localServer(),saved=config(),addresses=net_.choices();
  const lan=net_.lanAddress?net_.lanAddress(addresses):null;
  const publicOrigin=saved?.publicOrigin||(component==='client'&&local?.publicOrigin)||'https://127.0.0.1:8765';
- const host=new URL(publicOrigin).hostname;
  return {addresses:[...addresses,ALL_NETWORKS],saved:!!saved,bind:saved?.[component+'Bind']||'127.0.0.1',publicOrigin,
   serverUrl:saved?.serverUrl||local?.url||'https://127.0.0.1:8766',serverCaCert:saved?.serverCaCert||local?.ca||'',
-  lan,otherDevices:addresses.some(a=>a.address===host&&a.address!=='127.0.0.1'),browserPort:Number(new URL(publicOrigin).port||443),
+  lan,otherDevices:!!saved&&reachable(publicOrigin,listenOf(saved).bind),
   rootCertificate:saved?.tlsSource==='company'?saved.caCert:path.join(root,'tls','root.crt'),localServer:component==='client'&&!!local};
 }
 
@@ -158,7 +178,7 @@ async function status(){
  const c=config();
  const processes=ourProcesses();
  if(!c){
-  if(processes.length)return {configured:false,running:false,state:'leftover',stoppable:true,processes,message:Name+' is running without a configuration (process '+processes[0].pid+'). Press Stop service.'};
+  if(processes.length)return {configured:false,running:false,state:'leftover',stoppable:true,processes,message:Name+' is running without a configuration (process '+processes[0].pid+'). Press Stop.'};
   return {configured:false,running:false,state:'unconfigured',message:'Configuration required'};
  }
  const listen=listenOf(c),url=addressOf(c);
@@ -172,7 +192,11 @@ async function status(){
    if(pid&&!belongsHere(pid))return {...base,running:false,state:'other-td',stoppable:false,message:'Another Transport Desk copy, not installed here, is answering at '+url+' (process '+pid+'). Stop it where it was started.'};
   }
   const pid=own?.pid||portHolder(listen.port)||undefined;
-  return {...base,running:true,state:'running',operational:result.health.operational===true,pid,message:'Running at '+url+' — listening on '+listen.bind+' port '+listen.port+(pid?', process '+pid:'')};
+  const message='Running at '+url+' — listening on '+where(listen.bind)+' port '+listen.port+(pid?', process '+pid:'');
+  // A LAN browser address with TD Client listening on this computer only: iPads and phones cannot reach it.
+  if(component==='client'&&!LOOPBACK.has(new URL(c.publicOrigin).hostname)&&LOOPBACK.has(listen.bind))
+   return {...base,running:true,state:'running',warning:true,pid,message:message+'. Other devices cannot reach it: tick “Use from other devices on my network (iPad, phone)”.'};
+  return {...base,running:true,state:'running',operational:result.health.operational===true,pid,message};
  }
  if(processes.length){
   // A process whose sockets cannot be read is taken as the configured one.
@@ -183,7 +207,7 @@ async function status(){
   if(component==='client'&&result.status===502)return {...base,running:true,state:'server-unavailable',pid:own.pid,warning:true,
    message:'TD Client is running (process '+own.pid+'), but TD Server is not answering at '+c.serverUrl+'. Start TD Server.'};
   if(component==='client'&&result.status===400)return {...base,running:false,state:'old-settings',pid:own.pid,message:'TD Client is still running with an older browser address (process '+own.pid+'). Press Start to restart it with the new settings.'};
-  return {...base,running:false,state:'not-answering',pid:own.pid,message:Name+' is running (process '+own.pid+') but not answering at '+url+': '+reason(result)+'. Press Stop service, then Start.'};
+  return {...base,running:false,state:'not-answering',pid:own.pid,message:Name+' is running (process '+own.pid+') but not answering at '+url+': '+reason(result)+'. Press Stop, then Start.'};
  }
  const free=await portState(listen.bind,listen.port);
  if(free==='busy')return {...base,running:false,state:'port-busy',message:'Stopped. Port '+listen.port+' is in use by '+describeHolder(listen.port)+'.'};
@@ -199,7 +223,7 @@ async function stopProcesses(processes){
  }
  const deadline=Date.now()+35000;
  while(processes.some(p=>alive(p.pid))){
-  if(Date.now()>deadline)throw Error(Name+' is still shutting down. Press Check status, then try again.');
+  if(Date.now()>deadline)throw Error(Name+' is still shutting down. Wait a moment, then try again.');
   await sleep(200);
  }
  const record=path.join(root,'processes',component+'.json');
@@ -227,6 +251,7 @@ function setupError(error){
 async function configure(input){
  const before=await status();
  const ours=before.processes||[],restart=before.running||ours.length>0;
+ input=applyOtherDevices(input);
  let bind=input.bind,port;
  try{port=Number(new URL(component==='server'?input.serverUrl:input.publicOrigin).port||443)}catch{port=null}
  if(port&&bind&&net.isIP(bind)&&!ours.some(p=>p.listening.some(l=>l.port===port))&&await portState(bind,port)==='busy')
@@ -256,8 +281,8 @@ function plainFailure(text,c){
  if((m=text.match(/EADDRINUSE[^\n]*?:(\d+)\b/)))return 'Port '+m[1]+' is already in use by '+describeHolder(Number(m[1]))+'. Close that program or choose another port.';
  if(/EADDRNOTAVAIL/.test(text))return 'This computer no longer has the address '+listen.bind+'. The network may have changed: choose the listening address again and press Confirm configuration.';
  if((m=text.match(/listen EACCES[^\n]*?:(\d+)/)))return 'This computer does not allow port '+m[1]+'. Choose a port above 1024.';
- if((m=text.match(/already running \(PID (\d+)/)))return 'An earlier '+Name+' is still running (process '+m[1]+'). Press Stop service, then Start.';
- if(/Another Transport Desk launcher is active/.test(text))return 'Another start of '+Name+' is still in progress. Wait a moment, then press Check status.';
+ if((m=text.match(/already running \(PID (\d+)/)))return 'An earlier '+Name+' is still running (process '+m[1]+'). Press Stop, then Start.';
+ if(/Another Transport Desk launcher is active/.test(text))return 'Another start of '+Name+' is still in progress. Wait a moment, then try again.';
  if((m=text.match(/The server expects client address (\S+?)\.?\s/)))return 'TD Server expects the browser address '+m[1]+'. Use the same browser address in both windows.';
  if(/Cannot find module/.test(text))return 'Part of the installation is missing. Reinstall '+Name+'.';
  if(/PEM|no start line|ERR_OSSL|\.(?:crt|key)'/.test(text))return 'A certificate file is missing or damaged. Press Confirm configuration to create it again.';

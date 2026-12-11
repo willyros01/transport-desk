@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const {execFile, spawn} = require('node:child_process');
+const https = require('node:https');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -40,37 +41,59 @@ function control(action, input = {}, where = payload) {
   let browser;
   try {
     browser = await chromium.launch({headless: true, executablePath: process.env.TD_CHROMIUM || undefined, args: ['--no-sandbox']});
-    const page = await browser.newPage({viewport: {width: 780, height: 650}});
-    await page.exposeFunction('tdControl', (action, input) => control(action, input));
-    await page.addInitScript(() => {
-      window.__TAURI__ = {core: {invoke(command, args) {
-        if (command === 'component') return Promise.resolve('server');
-        return window.tdControl(args.action, args.input);
-      }}};
-    });
-    await page.goto(pathToFileURL(path.resolve('desktop/ui/index.html')).href);
+    const shots = path.resolve('test-results', 'early-look'), captions = [];
+    fs.mkdirSync(shots, {recursive: true});
+    // Each window fits 1100×800 without scrolling, at A, A+ and A++.
+    async function fits(window, label) {
+      for (let i = 0; i < 3; i++) {
+        const size = await window.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight, document.documentElement.style.fontSize]);
+        assert(size[0] <= 1100 && size[1] <= 800, label + ' at ' + size[2] + ' fits 1100×800: ' + size);
+        await window.locator('#textSize').click();
+      }
+    }
+    async function shot(window, file, caption) { await window.screenshot({path: path.join(shots, file)}); captions.push('Window: ' + file + ' — ' + caption); }
+    const open = async (component, where) => {
+      const window = await browser.newPage({viewport: {width: 1100, height: 800}, deviceScaleFactor: 2});
+      await window.exposeFunction('tdControl', (action, input) => control(action, input, where));
+      await window.addInitScript(component => {
+        window.__TAURI__ = {core: {invoke(command, args) {
+          if (command === 'component') return Promise.resolve(component);
+          if (command === 'open_operations') return Promise.resolve();
+          return window.tdControl(args.action, args.input);
+        }}};
+      }, component);
+      await window.goto(pathToFileURL(path.resolve('desktop/ui/index.html')).href);
+      return window;
+    };
+    const page = await open('server', payload);
     const select = page.locator('#serviceForm select');
     const input = page.locator('#serviceForm [name=publicOrigin]');
-    await page.locator('#serviceStatus').getByText('Configuration required').waitFor();
-    for (const pixels of ['22px', '27px', '18px']) {
+    const word = page.locator('#svcWord'), detail = page.locator('#svcDetail'), feedback = page.locator('#svcActions + .action-feedback');
+    await word.getByText('Stopped', {exact: true}).waitFor();
+    await page.locator('#svcMessage').getByText('Press Start to use the settings under More settings.').waitFor();
+    assert.equal(await page.locator('#svcLight').getAttribute('class'), 'light red');
+    assert.equal(await page.locator('#serviceStop').isVisible(), false, 'nothing to stop');
+    await page.locator('#moreSettings > summary').click();
+    for (const pixels of ['16px', '18px', '20px']) {
       assert.equal(await select.evaluate(el => getComputedStyle(el).fontSize), pixels);
       assert.equal(await input.evaluate(el => getComputedStyle(el).fontSize), pixels);
       await page.locator('#textSize').click();
     }
+    await page.emulateMedia({colorScheme: 'dark'});
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(245, 246, 247)', 'no dark mode: the Fiori light background stays');
     await page.locator('#serviceForm [name=publicOrigin]').fill('https://127.0.0.1:19765');
-    assert.equal(await page.locator('#serviceForm [name=serverUrl]').isVisible(), false, 'the TD Server address stays under More settings');
-    await page.locator('#moreSettings summary').click();
     await page.locator('#serviceForm [name=serverUrl]').fill('https://127.0.0.1:19766');
     await page.getByRole('button', {name: 'Confirm configuration'}).click();
     await page.locator('#serviceForm .action-feedback').getByText('Configuration saved.', {exact: false}).waitFor();
-    if(process.env.GITHUB_REF_NAME==='td-e2e-validation-055')await page.screenshot({path:'test-results/guide-server.png',fullPage:true});
-    const feedback = page.locator('.service-controls + .action-feedback');
-    await page.getByRole('button', {name: 'Start background service'}).click();
-    await feedback.getByText('Service started.', {exact: true}).waitFor();
+    await page.locator('#moreSettings > summary').click();
+    await page.getByRole('button', {name: 'Start', exact: true}).click();
+    await feedback.getByText('Started.', {exact: true}).waitFor();
+    assert.equal(await page.locator('#serviceForm .action-feedback').textContent(), '', 'starting clears the earlier save message');
     const root = path.join(home, process.platform === 'darwin' ? 'Library/Application Support/TransportDesk-CS' : '.transportdesk-cs');
     const {pid} = JSON.parse(fs.readFileSync(path.join(root, 'processes/server.json'), 'utf8'));
-    await page.getByRole('button', {name: 'Stop service'}).click();
-    await feedback.getByText('Service stopped.', {exact: true}).waitFor();
+    await page.getByRole('button', {name: 'Stop', exact: true}).click();
+    await feedback.getByText('Stopped.', {exact: true}).waitFor();
+    await word.getByText('Stopped', {exact: true}).waitFor();
     await assert.rejects(fetch('https://127.0.0.1:19766/api/health'), error => error.cause?.code === 'ECONNREFUSED');
     assert.throws(() => process.kill(pid, 0), {code: 'ESRCH'});
     console.log('PASS server window saves, starts and stops the service');
@@ -79,60 +102,99 @@ function control(action, input = {}, where = payload) {
     const blocker = spawn(process.execPath, ['-e', 'require("node:net").createServer().listen(19766,"127.0.0.1",()=>console.log("ready"))'], {stdio: ['ignore', 'pipe', 'inherit']});
     await new Promise(resolve => blocker.stdout.once('data', resolve));
     try {
-      await page.getByRole('button', {name: 'Start background service'}).click();
-      await page.locator('.service-controls + .action-feedback.error').getByText('Port 19766 is in use by node (process ' + blocker.pid + ')', {exact: false}).waitFor();
+      await page.getByRole('button', {name: 'Start', exact: true}).click();
+      await page.locator('#svcActions + .action-feedback.error').getByText('Port 19766 is in use by node (process ' + blocker.pid + ')', {exact: false}).waitFor();
     } finally { blocker.kill(); }
     await new Promise(resolve => blocker.once('exit', resolve));
+    await page.locator('#moreSettings > summary').click();
     await page.getByRole('button', {name: 'Confirm configuration'}).click();
     await page.locator('#serviceForm .action-feedback').getByText('Configuration saved.', {exact: false}).waitFor();
     assert.equal(await page.locator('.action-feedback.error').count(), 0, 'no earlier error stays on screen after saving');
     assert.equal(await feedback.textContent(), '', 'the old start message is cleared');
+    await page.locator('#moreSettings > summary').click();
     console.log('PASS failed start names the port and program, and its red message is gone after the next save');
 
-    await page.getByRole('button', {name: 'Start background service'}).click();
-    await feedback.getByText('Service started.', {exact: true}).waitFor();
-    assert.match(await page.locator('#serviceStatus').textContent(), /^Running at https:\/\/127\.0\.0\.1:19766 — listening on 127\.0\.0\.1 port 19766, process \d+$/);
-    assert.equal(await page.locator('#serviceForm .action-feedback').textContent(), '', 'starting clears the earlier save message');
+    await page.getByRole('button', {name: 'Start', exact: true}).click();
+    await feedback.getByText('Started.', {exact: true}).waitFor();
+    await word.getByText('Running', {exact: true}).waitFor();
+    assert.equal(await page.locator('#svcLight').getAttribute('class'), 'light green');
+    assert.match(await detail.textContent(), /^https:\/\/127\.0\.0\.1:19766 · this computer only · process \d+$/);
+    console.log('PASS server window: green light, Running, address and process');
 
-    // TD Server window: the one choice for other devices fills the LAN browser address.
+    // TD Server window: the one choice for other devices is saved at once with the LAN browser address.
     if (lan) {
       await page.locator('#otherDevices').check();
-      assert.equal(await page.locator('#serviceForm [name=publicOrigin]').inputValue(), 'https://' + lan + ':19765');
-      await page.locator('#otherDevicesInfo').getByText('In TD Client, tick the same option.', {exact: false}).waitFor();
-      await page.locator('#otherDevices').uncheck();
-      assert.equal(await page.locator('#serviceForm [name=publicOrigin]').inputValue(), 'https://127.0.0.1:19765');
-      // TD Client window: same choice listens on all networks and shows where root.crt is.
-      const client = await browser.newPage({viewport: {width: 780, height: 650}});
-      await client.exposeFunction('tdClient', (action, input) => control(action, input, clientPayload));
-      await client.addInitScript(() => {
-        window.__TAURI__ = {core: {invoke(command, args) {
-          if (command === 'component') return Promise.resolve('client');
-          return window.tdClient(args.action, args.input);
-        }}};
-      });
-      await client.goto(pathToFileURL(path.resolve('desktop/ui/index.html')).href);
-      await client.locator('#serviceStatus').getByText('Configuration required').waitFor();
+      await feedback.getByText('TD Server restarted with the new settings.', {exact: true}).waitFor({timeout: 60000});
+      assert.equal(await input.inputValue(), 'https://' + lan + ':19765');
+      await page.locator('#otherDevicesInfo').getByText('Address for iPad and phone: https://' + lan + ':19765. Tick the same box in TD Client.', {exact: true}).waitFor();
+      await word.getByText('Running', {exact: true}).waitFor();
+      await fits(page, 'TD Server window');
+      await shot(page, 'w1-server.png', 'TD Server running, "Use from other devices" ticked with the iPad address');
+      console.log('PASS server window: ticking "Use from other devices" saves the LAN address at once and restarts TD Server; the window fits 1100×800');
+
+      // TD Client window: same choice listens on all networks, and an iPad (a second HTTPS client) reaches it.
+      const client = await open('client', clientPayload);
+      const cWord = client.locator('#svcWord'), cFeedback = client.locator('#svcActions + .action-feedback'), cBox = client.locator('#otherDevices');
+      await cWord.getByText('Stopped', {exact: true}).waitFor();
       assert.equal(await client.locator('#serviceForm [name=serverUrl]').isVisible(), false, 'TD Server on this computer is found automatically');
-      assert.equal(await client.locator('#serviceForm [name=publicOrigin]').inputValue(), 'https://127.0.0.1:19765', 'TD Client suggests the browser address TD Server expects');
-      await client.locator('#otherDevices').check();
-      assert.equal(await client.locator('#serviceForm [name=publicOrigin]').inputValue(), 'https://' + lan + ':19765');
+      assert.equal(await client.locator('#serviceForm [name=publicOrigin]').inputValue(), 'https://' + lan + ':19765', 'TD Client suggests the browser address TD Server expects');
+      await cBox.check();
+      await cFeedback.getByText('Saved.', {exact: true}).waitFor({timeout: 60000});
       assert.equal(await client.locator('#serviceForm [name=bind]').inputValue(), '0.0.0.0');
-      await client.locator('#otherDevicesInfo').getByText(path.join(home, '.transportdesk-client', 'tls', 'root.crt'), {exact: false}).waitFor();
-      await client.getByRole('button', {name: 'Confirm configuration'}).click();
-      await client.locator('#serviceForm .action-feedback.error').getByText('The server expects client address https://127.0.0.1:19765', {exact: false}).waitFor();
-      await client.locator('#otherDevices').uncheck();
-      await client.getByRole('button', {name: 'Confirm configuration'}).click();
-      await client.locator('#serviceForm .action-feedback').getByText('Configuration saved.', {exact: false}).waitFor();
-      assert.equal(await client.locator('.action-feedback.error').count(), 0);
-      await client.getByRole('button', {name: 'Start background service'}).click();
-      await client.locator('.service-controls + .action-feedback').getByText('Service started.', {exact: true}).waitFor();
-      await client.locator('#openOperations').waitFor();
-      await client.getByRole('button', {name: 'Stop service'}).click();
-      await client.locator('.service-controls + .action-feedback').getByText('Service stopped.', {exact: true}).waitFor();
+      await client.locator('#otherDevicesInfo').getByText('On the iPad open https://' + lan + ':19765. First install this certificate on the iPad:', {exact: true}).waitFor();
+      await client.getByRole('button', {name: 'Start', exact: true}).click();
+      await cFeedback.getByText('Started.', {exact: true}).waitFor({timeout: 60000});
+      assert.match(await client.locator('#svcDetail').textContent(), new RegExp('^https://' + lan.replaceAll('.', '\\.') + ':19765 · listening on all networks · connected to TD Server · process \\d+$'));
+      assert(await client.getByRole('button', {name: 'Open Transport Desk'}).isVisible());
+      const listening = (await control('service-status', {}, clientPayload)).processes.flatMap(p => p.listening);
+      assert.deepEqual(listening, [{address: '0.0.0.0', port: 19765}], 'TD Client really listens on all networks');
+      const rootCrt = path.join(home, '.transportdesk-client', 'tls', 'root.crt');
+      const ipad = await new Promise((resolve, reject) => https.get('https://' + lan + ':19765/api/health', {ca: fs.readFileSync(rootCrt), agent: false, timeout: 5000}, r => { let b = ''; r.on('data', d => b += d); r.on('end', () => resolve({status: r.statusCode, body: b})); }).on('error', reject));
+      assert.equal(ipad.status, 200); assert.equal(JSON.parse(ipad.body).service, 'td-server');
+      console.log('PASS client reachable from another device: ticked in the window, TD Client listens on 0.0.0.0 and a second HTTPS client trusting root.crt reaches https://' + lan + ':19765');
+      await client.getByRole('button', {name: 'Show certificate file (root.crt)'}).click();
+      await client.locator('#showCertificate + .action-feedback').getByText(rootCrt, {exact: false}).waitFor();
+      console.log('PASS Show certificate file (root.crt) shows where the file is');
+      await client.locator('#showCertificate + .action-feedback').evaluate(el => { el.textContent = ''; });
+      await fits(client, 'TD Client window');
+      await shot(client, 'w2-client.png', 'TD Client running on all networks, connected to TD Server, iPad address and Show certificate file (root.crt)');
+      console.log('PASS client window fits 1100×800 at A, A+ and A++');
+
+      // An older save could leave a LAN browser address with TD Client on this computer only ("listening on 127.0.0.1"):
+      // the box is then not ticked and the window says iPads cannot reach it; ticking fixes it.
+      const runtime = path.join(home, '.transportdesk-client', 'runtime.json');
+      await client.getByRole('button', {name: 'Stop', exact: true}).click();
+      await cFeedback.getByText('Stopped.', {exact: true}).waitFor();
+      fs.writeFileSync(runtime, JSON.stringify({...JSON.parse(fs.readFileSync(runtime)), clientBind: '127.0.0.1'}));
+      await client.reload();
+      await cWord.getByText('Stopped', {exact: true}).waitFor();
+      assert.equal(await cBox.isChecked(), false, 'not ticked while other devices cannot reach it');
+      await client.getByRole('button', {name: 'Start', exact: true}).click();
+      await cFeedback.getByText('Other devices cannot reach it', {exact: false}).waitFor({timeout: 60000});
+      assert.match(await client.locator('#svcDetail').textContent(), /· this computer only ·/);
+      await cBox.check();
+      await cFeedback.getByText('TD Client restarted with the new settings.', {exact: true}).waitFor({timeout: 60000});
+      assert.deepEqual((await control('service-status', {}, clientPayload)).processes.flatMap(p => p.listening), [{address: '0.0.0.0', port: 19765}]);
+      assert.equal(await client.locator('#svcMessage').isVisible(), false, 'no warning once it listens on all networks');
+      console.log('PASS a LAN address with TD Client on this computer only is shown truthfully (not ticked, warning), and ticking makes it listen on all networks');
+
+      // Unticking in TD Client while TD Server expects the LAN address: plain reason, nothing saved, the box shows what is saved.
+      await cBox.uncheck();
+      await client.locator('#svcActions + .action-feedback.error').getByText(new RegExp('expects (the browser|client) address https://' + lan.replaceAll('.', '\\.') + ':19765')).waitFor({timeout: 60000});
+      assert.equal(await cBox.isChecked(), true, 'nothing was saved, and the box shows the saved choice again');
+      assert.equal(await client.locator('#serviceForm [name=publicOrigin]').inputValue(), 'https://' + lan + ':19765');
+      await cWord.getByText('Running', {exact: true}).waitFor();
+      await client.getByRole('button', {name: 'Stop', exact: true}).click();
+      await cFeedback.getByText('Stopped.', {exact: true}).waitFor();
       await client.close();
-      console.log('PASS use from other devices fills the LAN address in both windows and shows where root.crt is');
+      console.log('PASS unticking in TD Client while TD Server expects the LAN address names that address, saves nothing and keeps TD Client running');
+      await page.locator('#otherDevices').uncheck();
+      await feedback.getByText('TD Server restarted with the new settings.', {exact: true}).waitFor({timeout: 60000});
+      assert.equal(await input.inputValue(), 'https://127.0.0.1:19765');
     }
-    const simulator = await browser.newPage({viewport: {width: 1100, height: 750}});
+    fs.writeFileSync(path.join(shots, 'captions.txt'), [...fs.existsSync(path.join(shots, 'captions.txt')) ? fs.readFileSync(path.join(shots, 'captions.txt'), 'utf8').split('\n').filter(l => l && !/^Window: w[12]-/.test(l)) : [], ...captions].join('\n') + '\n');
+
+    const simulator = await browser.newPage({viewport: {width: 1100, height: 800}});
     let running = false, stopFails = true;
     await simulator.exposeFunction('tdSimulator', action => {
       if (action === 'inspect') return {component:'simulator'};
@@ -141,50 +203,28 @@ function control(action, input = {}, where = payload) {
         if (stopFails) throw new Error('Shutdown check failed.');
         running = false;
       }
-      return {running};
+      return {running, state: running ? 'running' : 'stopped'};
     });
     await simulator.addInitScript(() => {window.__TAURI__ = {core:{invoke:(_,args)=>window.tdSimulator(args.action)}};});
     await simulator.goto(pathToFileURL(path.resolve('desktop/ui/index.html')).href);
-    // Show password in the desktop windows: the eye shows the lab password unchanged, hides it again, never starts anything.
-    const labField = simulator.locator('#simStart [name=password]'), labEye = simulator.locator('#simStart .reveal-toggle');
-    await labField.click(); await simulator.keyboard.type('test-only');
-    const labBox = await labField.boundingBox();
-    assert.equal(await labField.getAttribute('type'), 'password');
-    assert.equal(await labEye.getAttribute('aria-label'), 'Show password');
-    await labEye.click();
-    assert.equal(await labField.getAttribute('type'), 'text');
-    assert.equal(await labField.inputValue(), 'test-only');
-    assert.equal(await labEye.getAttribute('aria-label'), 'Hide password');
-    assert(await labField.evaluate(input => document.activeElement === input), 'the field keeps the focus');
-    assert.deepEqual(await labField.boundingBox(), labBox, 'nothing moves');
-    assert.equal(running, false, 'the eye starts nothing');
-    await simulator.keyboard.type('-pass');
-    await labEye.click();
-    assert.equal(await labField.getAttribute('type'), 'password');
-    assert.equal(await labField.inputValue(), 'test-only-pass');
-    console.log('PASS the simulator window shows and hides the lab password with the eye');
-    await simulator.locator('#simStart input').fill('test-only-pass');
-    await labEye.click();
-    assert.equal(await labField.getAttribute('type'), 'text');
-    await simulator.locator('#simStart button:not(.reveal-toggle)').click();
+    await simulator.locator('#simWord').getByText('Stopped', {exact: true}).waitFor();
+    assert.equal(await simulator.locator('#simulator input').count(), 0, 'no password field in the simulator window');
+    assert.equal(await simulator.locator('input[type=password]:visible').count(), 0, 'no password field shown anywhere in the simulator window');
+    await simulator.locator('#simStart').click();
     const stop = simulator.locator('#simStop');
-    await simulator.locator('#simStop + .action-feedback').getByText('Landscape started successfully.').waitFor();
-    assert.equal(await labField.getAttribute('type'), 'password', 'a sent password is hidden again');
-    assert.equal(await labEye.getAttribute('aria-label'), 'Show password');
-    console.log('PASS a shown lab password is hidden again once it is sent');
+    await simulator.locator('#simActions + .action-feedback').getByText('Landscape started.').waitFor();
     await stop.click();
-    await simulator.locator('#simStop + .action-feedback.error').getByText('Shutdown check failed.',{exact:false}).waitFor();
+    await simulator.locator('#simActions + .action-feedback.error').getByText('Shutdown check failed.',{exact:false}).waitFor();
     assert(await stop.isEnabled());
     stopFails = false;
     await stop.click();
-    await simulator.locator('#simStop + .action-feedback').getByText('Landscape stopped.',{exact:true}).waitFor();
+    await simulator.locator('#simActions + .action-feedback').getByText('Landscape stopped.',{exact:true}).waitFor();
     await simulator.locator('#simStart').waitFor();
-    assert.equal(await simulator.getByText('Working…',{exact:true}).count(),0);
-    if(process.env.GITHUB_REF_NAME==='td-e2e-validation-055')await simulator.screenshot({path:'test-results/guide-simulator.png',fullPage:true});
-    console.log('PASS adjacent service and simulator feedback, actual service restart, and all three dropdown text sizes');
+    assert.equal(await simulator.getByText('Stopping…',{exact:true}).count(),0);
+    console.log('PASS simulator feedback next to its buttons: a failed Stop keeps Stop usable, the next Stop works');
 
     // Every password field in every desktop window has the eye: TD Server and TD Client administrator recovery,
-    // TD Simulator lab password, TD Owner passphrases.
+    // TD Owner passphrases. The simulator window has no password field at all.
     for (const component of ['server', 'client', 'simulator', 'owner']) {
       const window = await browser.newPage({viewport: {width: 900, height: 800}});
       await window.addInitScript(component => {
@@ -203,6 +243,7 @@ function control(action, input = {}, where = payload) {
       await window.goto(pathToFileURL(path.resolve('desktop/ui/index.html')).href);
       await window.waitForTimeout(500);
       const fields = await window.evaluate(() => [...document.querySelectorAll('input[type=password]')].map(input => [input.name, input.nextElementSibling?.matches('button.reveal-toggle[type=button][aria-label="Show password"]') === true, Boolean(input.getClientRects().length)]));
+      if (component === 'simulator') { assert.equal(fields.filter(([, , visible]) => visible).length, 0, 'no password field in the simulator window ' + JSON.stringify(fields)); await window.close(); console.log('PASS simulator window: no password field'); continue; }
       assert(fields.length >= 1 && fields.every(([, has]) => has), component + ' window: every password field has an eye ' + JSON.stringify(fields));
       const shown = fields.find(([, , visible]) => visible);
       if (component === 'owner') {
@@ -214,6 +255,7 @@ function control(action, input = {}, where = payload) {
         await eye.click(); assert.equal(await field.getAttribute('type'), 'password');
       }
       if (component === 'server') {
+        await window.locator('#moreSettings > summary').click();
         await window.locator('#adminRecovery summary').click();
         const field = window.locator('#adminRecovery [name=password]');
         await field.fill('New-Admin-Password-1'); await window.locator('#adminRecovery [name=password] + .reveal-toggle').click();

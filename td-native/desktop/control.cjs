@@ -1,13 +1,22 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{spawn}=require('node:child_process');
 const component=fs.readFileSync(path.join(__dirname,'COMPONENT'),'utf8').trim();
+/** Open a fixed address, or show a file in Finder / File Explorer / the file manager. Resolves false when that is not possible. */
+function openOnDesktop(target,reveal=false){
+ const [command,args]=process.platform==='darwin'?['/usr/bin/open',reveal?['-R',target]:[target]]
+  :process.platform==='win32'?['explorer.exe',[reveal?'/select,'+target:target]]
+  :['xdg-open',[reveal?path.dirname(target):target]];
+ return new Promise(resolve=>{const child=spawn(command,args,{detached:true,stdio:'ignore',windowsHide:true});child.once('error',()=>resolve(false));child.once('spawn',()=>{child.unref();resolve(true)})});
+}
 async function main(){
  const action=process.argv[2],body=JSON.parse(fs.readFileSync(0,'utf8')||'{}');
  if(action==='inspect')return {component,home:os.homedir(),version:'0.5.6'};
  if(component==='simulator'){
    const sim=require('./simulator.cjs');
    if(action==='sim-status')return sim.status();
-   if(action==='sim-start')return sim.start(body.password);
+   if(action==='sim-start')return sim.start();
+   if(action==='sim-reset-password')return sim.resetPassword();
+   if(action==='sim-open-organizer'){const url='http://127.0.0.1:8780';return {url,opened:await openOnDesktop(url)}}
    if(action==='sim-stop')return sim.stop();
    if(action==='sim-generate')return sim.generate(Number(body.count));
  }
@@ -18,6 +27,11 @@ async function main(){
    if(action==='service-configure')return service.configure(body);
    if(action==='service-start')return service.start();
    if(action==='service-stop')return service.stop();
+   if(action==='service-show-certificate'){
+     const file=service.defaults().rootCertificate;
+     if(!fs.existsSync(file))throw Error('The certificate is created when the settings are saved. Press Start first.');
+     return {path:file,shown:await openOnDesktop(file,true)};
+   }
    if(action==='recover-administrator' && component==='server')return service.recoverAdministrator(body);
  }
  if(component!=='owner')throw Error('Native service control is not yet implemented for this component.');
