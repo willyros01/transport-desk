@@ -571,7 +571,7 @@ async function start() {
       if (method === 'POST' && route === '/api/admin/people/remove') return json(response, 200, await people.remove(data, user));
       if (method === 'POST' && route === '/api/admin/people/resend') return json(response, 200, people.resend(data, user));
       if (method === 'GET' && route === '/api/admin/transports') {
-        return json(response, 200, {catalog: (await callDev('CATALOG')).requests,
+        return json(response, 200, {catalog: (await callDev('CATALOG')).requests, queues: model.snapshot().queues,
           users: access.accounts().filter(item => item.enabled && item.authType !== 'email'),
           routes:model.landscape.routes.map(item=>({...item,label:plain.routeLabel(item)})),requestRoutes:model.landscape.routes.filter(route=>route.from.startsWith(model.landscape.entry+'/'))});
       }

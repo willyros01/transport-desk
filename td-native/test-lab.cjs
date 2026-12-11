@@ -21,7 +21,7 @@ async function startLab({name, origin, serverUrl, smtpPort, mailAddress, smtpSec
   const owner = stage('owner', 'TD-Owner'), worker = stage('server', 'TD-Server'), client = stage('client', 'TD-Client');
   const control = (action, input = {}) => JSON.parse(execFileSync(process.execPath, [path.join(owner, 'control.cjs'), action], {input: JSON.stringify(input), env, encoding: 'utf8', timeout: 60000}));
   const service = (p, fn, arg) => JSON.parse(execFileSync(process.execPath, ['-e', 'Promise.resolve(require("./service.cjs").' + fn + '(' + JSON.stringify(arg) + ')).then(x=>console.log(JSON.stringify(x))).catch(e=>{console.error(e);process.exit(1)})'], {cwd: p, env, encoding: 'utf8', timeout: 90000}));
-  const lab = {tmp, home, env, owner, worker, client, service, origin, serverUrl, mailAddress, gatewayToken, labPassword, messages: [], pending: new Set(), sim: null, smtp: null};
+  const lab = {tmp, home, env, owner, worker, client, service, origin, serverUrl, mailAddress, gatewayToken, labPassword, messages: [], pending: new Set(), sim: null, smtp: null, simOut: ''};
 
   control('owner-create', {passphrase, confirm: passphrase});
   require(path.join(owner, 'application', 'issuer.cjs')).prepareProduct(path.join(home, '.transportdesk-owner'), path.join(worker, 'application'));
@@ -29,7 +29,8 @@ async function startLab({name, origin, serverUrl, smtpPort, mailAddress, smtpSec
 
   lab.call = (route, body) => fetch('http://127.0.0.1:8781/' + route, {method: body ? 'POST' : 'GET', headers: {Authorization: 'Bearer ' + controlToken, 'Content-Type': 'application/json'}, body: body ? JSON.stringify(body) : undefined});
   lab.startSimulator = async () => {
-    lab.sim = spawn(python, ['TD-Simulator/start_lab.py', '--state-file', path.join(tmp, 'state.json')], {env: {...env, TD_LAB_TRANS_DIR: path.join(tmp, 'trans'), TD_LAB_RFC_PASSWORD: labPassword, TD_LAB_CONTROL_TOKEN: controlToken}, stdio: 'ignore'});
+    lab.sim = spawn(python, ['TD-Simulator/start_lab.py', '--state-file', path.join(tmp, 'state.json')], {env: {...env, TD_LAB_TRANS_DIR: path.join(tmp, 'trans'), TD_LAB_RFC_PASSWORD: labPassword, TD_LAB_CONTROL_TOKEN: controlToken}, stdio: ['ignore', 'pipe', 'ignore']});
+    lab.sim.stdout.on('data', chunk => { lab.simOut += chunk; });
     let ready = false;
     for (let i = 0; i < 80 && !ready; i++) { try { ready = (await lab.call('status')).ok; } catch {} if (!ready) await sleep(250); }
     assert(ready, 'TD Simulator started');

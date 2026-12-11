@@ -268,7 +268,7 @@ function collapsible(card, key, open) {
   if (body) show(body, isOpen);
   if (!head.dataset.wired) { head.dataset.wired = '1'; head.addEventListener('click', () => { expanded.set(key, head.getAttribute('aria-expanded') !== 'true'); paintWork(); }); }
 }
-function limited(list, key, button, size = 5) {
+function limited(list, key, button, size = 4) {
   show(button, list.length > size);
   put(button, showAll.has(key) ? 'Show fewer' : 'Show all ' + list.length);
   if (!button.dataset.wired) { button.dataset.wired = '1'; button.addEventListener('click', () => { if (showAll.has(key)) showAll.delete(key); else showAll.add(key); paintWork(); }); }
@@ -382,7 +382,7 @@ function paintRequester() {
     withdraw.type = 'button';
     withdraw.addEventListener('click', () => {
       if (withdraw.textContent === 'Withdraw') { put(withdraw, 'Confirm withdraw'); return; }
-      busy(withdraw, right.lastChild, 'Withdrawing…', async () => { await api('/api/cancel', {id: row.dataset.key, reason: 'No longer needed'}); await refreshWork(); });
+      busy(withdraw, right.lastChild, 'Withdrawing…', async () => { await api('/api/cancel', {id: row.dataset.key, reason: 'No longer needed'}); say(right.lastChild, ''); await refreshWork(); });
     });
     text.append(node('span', '', 'tid'), ' ', node('span', '', 'desc'), node('div', '', 'meta'));
     right.append(node('div', '', 'st'), withdraw, node('p', '', 'status'));
@@ -451,8 +451,8 @@ function updateQueue(card, queue, open) {
   put(system, 'client ' + queue.client + (queue.production ? '' : ' · quality') + (queue.online ? '' : ' · not answering'));
   show(tag, queue.production);
   put(count, queue.transports.length ? queue.transports.length + ' approved' : 'None approved'); count.classList.toggle('zero', !queue.transports.length);
-  collapsible(card, 'queue ' + queue.target, open);
   const results = [...importing].filter(([id, item]) => item.target === queue.target && !queue.transports.some(row => row.requestId === id)).map(([requestId, item]) => ({requestId, ...item.row, finished: true}));
+  collapsible(card, 'queue ' + queue.target, open || results.length > 0);
   const list = [...queue.transports, ...results], selectable = queue.transports.filter(item => item.due);
   const chosen = selectable.filter(item => !unticked.has(item.requestId));
   all.checked = chosen.length > 0 && chosen.length === selectable.length;
@@ -1112,10 +1112,12 @@ const live = window.tdLive = {refreshes: 0, shifted: 0, touching: false, lastScr
 // Measure what sits at the top of the screen before an update and scroll back by any shift after it.
 function keepInPlace(update) {
   const top = $('.shell').getBoundingClientRect().bottom + 1;
-  const anchor = $$('#transports :is(.row, .card, .queue, h1, h2)').find(element => element.getClientRects().length && element.getBoundingClientRect().top >= top);
-  const before = anchor?.getBoundingClientRect().top;
+  // Several anchors: the first one still on the page after the update decides (an anchor may be removed by it).
+  const anchors = $$('#transports :is(.row, .card, .queue, h1, h2, .more-rows, .bar)').filter(element => element.getClientRects().length && element.getBoundingClientRect().top >= top)
+    .slice(0, 6).map(element => [element, element.getBoundingClientRect().top]);
   update();
-  if (!anchor?.isConnected) return;
+  const [anchor, before] = anchors.find(([element]) => element.isConnected && element.getClientRects().length) || [];
+  if (!anchor) return;
   const shift = anchor.getBoundingClientRect().top - before;
   if (Math.abs(shift) >= 1 && scrollY > 0) { const from = scrollY; live.programmatic = Date.now(); window.scrollBy(0, shift); live.shifted += scrollY - from; }
   live.kept = {anchor: anchor.tagName + ' ' + (anchor.textContent || '').trim().slice(0, 30), shift: Math.round(shift), y: Math.round(scrollY)};
