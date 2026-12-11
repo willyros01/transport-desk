@@ -31,6 +31,8 @@ jobs:
           set -euo pipefail
           script=td-native/desktop/scripts/mac-control-smoke.applescript
           install() {
+            # Only the installed path goes to standard output; tool messages go to the log.
+            exec 3>&1 1>&2
             dmg=$(find "$RUNNER_TEMP/$1-dmg" -name '*.dmg')
             xcrun stapler validate "$dmg"
             mount=$(mktemp -d)
@@ -40,7 +42,7 @@ jobs:
             ditto "$app" "$target"
             hdiutil detach "$mount"
             codesign --verify --deep --strict "$target"
-            echo "$target"
+            echo "$target" >&3
           }
           gui_pid() { binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$1/Contents/Info.plist"); for _ in {1..30}; do p=$(pgrep -fx "$1/Contents/MacOS/$binary" || true); [ -n "$p" ] && { echo "$p"; return; }; sleep 0.5; done; return 1; }
           wait_until() { for _ in {1..40}; do if "$@"; then return 0; fi; sleep 1; done; return 1; }
