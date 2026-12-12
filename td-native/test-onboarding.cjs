@@ -71,6 +71,7 @@ const plain = require('./TD-Server/server/plain.cjs');
     await admin.route('**/api/session', route => route.fulfill({json: {licensing: {activated: true}, bootstrapRequired: false, ssoConfigured: true, user: {id: 'WROSALES', name: 'Administrator', admin: true, authType: 'local', permissions: {}}}}));
     await admin.route('**/api/setup', route => route.fulfill({json: {operational: true, commissioned: {at: 'x'}}}));
     await admin.route('**/api/dev', route => route.fulfill({json: {connectionMode: 'sap', releasedMine: [], requests: [], importQueues: [], importPlan: {nextRunAt: new Date().toISOString()}, attempts: [], operations: [], attention: [], approvalPolicy: {}}}));
+    await admin.route('**/api/admin/mail-options', route => route.fulfill({json:{locks:true, certificates:true, other:true, summary:true}}));
     await admin.route('**/api/admin/people', route => route.fulfill({json: {sso: {configured: true, provider: 'Microsoft', host: 'login.microsoftonline.com', button: 'Sign in with Microsoft', type: 'entra'},
       people: [person('alice', 'alice@company.com', ['Requester']), person('carla', 'carla@company.com', ['Requester']), {...person('bruno', 'bruno@gmail.com', ['Approver']), authType: 'email', login: '', sapUserId: '', channel: 'email'},
         {...person('elena', 'elena@company.com', ['Approver']), sapUserId: ''}, person('maria', 'maria@company.com', ['Mover'])], checks: {}, policy: {}}}));
@@ -79,8 +80,10 @@ const plain = require('./TD-Server/server/plain.cjs');
     await admin.locator('#people-rows > .row').first().waitFor();
     const rows = await admin.locator('#people-rows > .row').allInnerTexts();
     assert(rows[0].includes('alice@company.com') && rows[0].includes('SAP user ALICE') && rows[0].includes('Requester'), rows[0]);
-    assert(rows[2].includes('Email only · no TD account · approves by email reply') && !(await admin.locator('#people-rows > .row').nth(2).locator('.seg').isVisible()), 'an email-only approver has no switch');
-    assert(await admin.locator('#people-rows > .row').nth(3).locator('.seg').isVisible() && rows[3].includes('approves in TD · no approval emails'), 'an approver with a TD account has the switch');
+    const bruno = admin.locator('#people-rows > .row[data-key="bruno"]');
+    const elena = admin.locator('#people-rows > .row[data-key="elena"]');
+    assert((await bruno.innerText()).includes('Email only · no TD account · approves by email reply') && !(await bruno.locator('.seg').isVisible()), 'an email-only approver has no switch');
+    assert(await elena.locator('.seg').isVisible() && (await elena.innerText()).includes('approves in TD · no approval emails'), 'an approver with a TD account has the switch');
     assert.equal(await admin.locator('#signin-text').textContent(), 'Microsoft · login.microsoftonline.com — connected. People see the button "Sign in with Microsoft".');
     assert.deepEqual([await admin.locator('#add-login span').first().textContent(), await admin.locator('#add-second span').first().textContent()], ['Company login', 'SAP user']);
     await admin.locator('#add-person [name=login]').fill('diego@company.com'); await admin.locator('#add-person [name=second]').fill('DIEGO');
