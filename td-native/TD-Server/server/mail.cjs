@@ -16,7 +16,7 @@ function escapeHtml(text) {
   return text.replace(/[&<>"']/g, character => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[character]));
 }
 
-function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {}) {
+function createMail(mode, {isOperational = () => false, publicOrigin = '', pendingOverlap = new Set()} = {}) {
   fs.mkdirSync(directory, {recursive: true, mode: 0o700});
   const keyFile = path.join(directory, 'approval-link.key');
   try { fs.writeFileSync(keyFile, randomBytes(32), {flag: 'wx', mode: 0o600}); }
@@ -163,7 +163,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
     const users = accounts();
     const settings = emailSettings();
     for (const record of requests()) {
-      if (!emailAllowed(record)) continue;
+      if (pendingOverlap.has(record.id) || !emailAllowed(record)) continue;
       const role = record.route.approvers[record.approvals.length];
       for (const user of users.filter(item => uniqueAddress(item, users) && channel(item) === 'email' && mayApprove(item, record))) {
         const id = createHash('sha256').update(JSON.stringify([version, record.id, role, user.id, user.email, 'reply'])).digest('hex');
