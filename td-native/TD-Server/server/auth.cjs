@@ -32,6 +32,14 @@ async function createAuth(origin, accounts) {
       source, providerRevision: source === 'sso' ? provider.settings().revision : '', authTime: claims.auth_time, acr: claims.acr, expires: Date.now() + 8 * 3600_000});
     setCookie(response, 'td_session', id, 8 * 3600); setCookie(response, 'td_sso_paused', '', 0);
   }
+  // Only the initiating session follows a self-service role addition.
+  function followRoleChange(request, previous) {
+    const current = sessions.get(cookie(request, 'td_session'));
+    const next = accounts().find(u => u.id === previous.id);
+    if (current?.userId === previous.id && current.userRevision === previous.revision &&
+        next?.enabled && next.admin && next.authType === previous.authType && next.email === previous.email &&
+        next.login === previous.login && next.subject === previous.subject) current.userRevision = next.revision;
+  }
   function logout(request, response) { sessions.delete(cookie(request, 'td_session')); setCookie(response, 'td_session', '', 0); setCookie(response, 'td_sso_paused', '1', 8 * 3600); }
   // The user ID is the SAP login name; people may type it in any case.
   const localAccount = id => accounts().find(u => u.authType === 'local' && u.enabled && typeof id === 'string' && u.id.toLowerCase() === id.trim().toLowerCase());
@@ -131,7 +139,7 @@ async function createAuth(origin, accounts) {
     const required = provider.settings().prdAcr, age = Math.floor(Date.now() / 1000) - identity.authTime;
     if (identity.source !== 'sso' || !required || identity.acr !== required || !Number.isFinite(age) || age < 0 || age > 300) throw error(403, 'This PRD policy requires a verified company session with fresh MFA.');
   }
-  return {get mode() { return hasSso() ? 'mixed' : 'local'; }, get hasSso() { return hasSso(); }, session, localLoginAvailable: async () => accounts().some(u => u.authType === 'local' && u.enabled),
+  return {followRoleChange, get mode() { return hasSso() ? 'mixed' : 'local'; }, get hasSso() { return hasSso(); }, session, localLoginAvailable: async () => accounts().some(u => u.authType === 'local' && u.enabled),
     loginLocal, firstStart, setPasswordFromLink, changePassword, logout, begin, finish, requireFreshPrd};
 }
 module.exports = {createAuth, token};

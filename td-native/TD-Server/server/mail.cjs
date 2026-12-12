@@ -190,7 +190,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
   function messages() {
     return [...records().map(message => ({subject: message.subject, status: message.version === version ? message.status : 'Superseded',
       to: message.to, role: message.role, text: message.text})),
-      ...notices().map(message => ({subject: message.subject, status: message.status, to: message.to, role: message.audience === 'approver' ? 'Approver confirmation' : 'Requester notification', text: message.text})),
+      ...notices().map(message => ({subject: message.subject, status: message.status, to: message.to, role: message.audience === 'mover' ? 'Mover failure' : message.audience === 'approver' ? 'Approver confirmation' : 'Requester notification', text: message.text})),
       ...adminAlerts().map(message => ({subject: message.subject, status: message.status, to: message.to, role: message.audience || 'Administrator alert',
         text: message.text.replace(/set-password=\S+/g, 'set-password=…')}))]; // a set-password link is for its person only
   }
@@ -203,6 +203,11 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
     if (!mailService || !isOperational()) return;
     const state = snapshot(), users = accounts();
     const reachable = id => { const person = users.find(user => user.id === id && user.enabled); return person?.email && !invalidDemoAddress(person.email) ? person : null; };
+    const invitations = new Map();
+    for (const m of records()) if (m.status === 'Sent') {
+      if (!invitations.has(m.requestId)) invitations.set(m.requestId, []);
+      invitations.get(m.requestId).push(m);
+    }
     for (const record of state.requests) {
       const label = record.transportId + (record.transportDescription ? ' (' + record.transportDescription + ')' : '');
       const where = plain.routeLabel(record.route);
@@ -212,8 +217,9 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
       const resultText = result && plain.resultText({...result, to: record.route.to}) + '.' + (result.code >= 8 ? ' Ask SAP Basis to check the import log. TD does not repeat a failed import by itself.' : '');
       const queue = [];
       const person = reachable(record.requesterId);
+      const operation = state.operations?.find(item => item.requestId === record.id);
       if (person) {
-        const events = [{event: 'received', text: 'TD received your request to import ' + label + ' from ' + where + '.\nReason: ' + record.reason + '\nIt now waits for approval.'}];
+        const events = [{event: 'received', text: 'TD received your request to import ' + label + ' from ' + where + '.\nReason: ' + record.reason + '\n' + (record.route.approvers.length ? 'It now waits for approval.' : 'No approval is required.')}];
         if (record.cancellation) events.push({event: 'withdrawn', text: 'Withdrawn by ' + record.cancellation.actorName + '. Reason: ' + record.cancellation.reason + '\nNothing will be imported.'});
         if (!record.cancellation && record.rejection && !record.override) events.push({event: 'rejected', text: 'Rejected by ' + record.rejection.actorName + '. Reason: ' + record.rejection.reason + '\nNothing was imported.'});
         if (approved) events.push({event: 'approved', text: (record.override ? 'Approved by emergency override.' : 'Approved by ' + plain.names(record.approvals.map(item => item.actorName)) + '.') + '\nIt imports automatically ' + importAt + '.'});
@@ -226,7 +232,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
       if (record.rejection) decisions.push({entry: record.rejection, index: 'rejection', decision: 'rejected'});
       for (const {entry, index, decision} of decisions) {
         const approver = reachable(entry.actorId);
-        if (!approver) continue;
+        if (!approver || channel(approver) !== 'email') continue;
         const next = decision === 'rejected' ? 'The requester has been told. Nothing will be imported.' :
           approved ? 'It imports automatically ' + importAt + '. You will get the result by email.' : 'It now waits for the next approval step.';
         queue.push({event: 'decision', sequence: 10, to: approver.email, audience: 'approver',
@@ -236,6 +242,35 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
         if (result && decision === 'approved') queue.push({event: 'result', sequence: 11, to: approver.email, audience: 'approver',
           id: createHash('sha256').update(JSON.stringify([record.id, 'approver-result', approver.email])).digest('hex'),
           subject: 'Transport Desk: ' + record.transportId + ' — result', text: label + ' (' + where + ')\n' + resultText});
+      }
+      // Only email approvers who were actually asked about this request and still hold that role.
+      const participants = new Map();
+      for (const invitation of invitations.get(record.id) || []) {
+        const user = reachable(invitation.userId);
+        if (user && user.email === invitation.to && channel(user) === 'email' &&
+            user.permissions[record.route.id]?.includes(invitation.role)) participants.set(user.id, user);
+      }
+      const extra = (user, event, text, audience, sequence) => {
+        if (!user || queue.some(n => n.to === user.email && n.event === event)) return;
+        queue.push({event, sequence, to:user.email, audience, text:label+' ('+where+')\n'+text,
+          id:createHash('sha256').update(JSON.stringify([record.id, event, user.email])).digest('hex'),
+          subject:'Transport Desk: '+record.transportId+' — '+event});
+      };
+      for (const p of participants.values()) {
+        if (record.cancellation) extra(p,'withdrawn',record.cancellation.reason,'approver',9);
+        else if (record.override) extra(p,'override','Approved by emergency override.','approver',9);
+        else if (record.rejection && record.rejection.actorId !== p.id) extra(p,'rejected',record.rejection.reason,'approver',9);
+        else if (approved && !record.approvals.some(a => a.actorId === p.id)) extra(p,'approved','Approved by '+plain.names(record.approvals.map(a=>a.actorName))+'.','approver',9);
+        if (result) extra(p,'result',resultText,'approver',12);
+      }
+      if (!result && operation && ['Dispatching','EvidenceReceived','Unknown'].includes(operation.status)) {
+        const status = plain.requestStatus(record,{operation});
+        extra(person,status.status,status.statusDetail,'requester',8);
+        for (const p of participants.values()) extra(p,status.status,status.statusDetail,'approver',11);
+      }
+      if (result && ![0,4].includes(result.code)) {
+        for (const mover of users.filter(u => u.permissions?.[record.route.id]?.includes('import')))
+          extra(reachable(mover.id),'result',resultText,'mover',13);
       }
       for (const notice of queue) {
         const file = path.join(noticeDirectory, notice.id + '.json'); if (fs.existsSync(file)) continue;
@@ -283,8 +318,38 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
     deliverAdminAlerts().catch(() => console.error('Direct emails could not be delivered.'));
     return queued;
   }
+  const preferences = path.join(adminDirectory, 'preferences.json');
+  function options(user, changes) {
+    const all = fs.existsSync(preferences) ? read(preferences) : {};
+    const result = {locks:true, certificates:true, other:true, summary:true, ...Object.getOwnPropertyDescriptor(all, user.id)?.value};
+    if (changes) {
+      for (const name of Object.keys(result)) if (typeof changes[name] === 'boolean') result[name] = changes[name];
+      write(preferences, {...all, [user.id]:result});
+    }
+    return result;
+  }
+  const dayFile = path.join(adminDirectory, 'summary-day.json');
+  function daily() {
+    if (!mailService) return;
+    const now = new Date(), today = now.toDateString();
+    if (!fs.existsSync(dayFile)) { write(dayFile, {day:today}); return; }
+    if (read(dayFile).day === today) return;
+    const yesterday = new Date(now); yesterday.setDate(now.getDate()-1);
+    const day = yesterday.toDateString(), same = at => new Date(at).toDateString() === day;
+    const activity = [...records(), ...notices(), ...adminAlerts()].filter(m => m.audience !== 'Daily summary');
+    const recipients = accounts().filter(u => u.enabled && u.email && !invalidDemoAddress(u.email) &&
+      (u.admin ? options(u).summary : Object.values(u.permissions || {}).some(p => p.includes('import'))));
+    const count = fn => activity.filter(fn).length;
+    queueDirect({key:'daily:'+day, to:recipients.map(u => u.email), audience:'Daily summary',
+      subject:'Transport Desk email activity — '+day,
+      text:[day, 'Queued: '+count(m => same(m.createdAt)), 'Sent: '+count(m => same(m.sentAt)),
+        'Approval replies applied: '+count(m => same(m.answeredAt)),
+        'Still pending or failed from that day: '+count(m => same(m.createdAt) && ['Retry','Queued','Failed'].includes(m.status))].join('\n')});
+    write(dayFile, {day:today});
+  }
   function notifyAdmins({key: alertKey, subject, text}) {
-    const recipients = accounts().filter(user => user.admin && user.enabled && user.email && !invalidDemoAddress(user.email)).map(user => user.email);
+    const category = /^(lock|changed):/.test(alertKey) ? 'locks' : alertKey.startsWith('company-certificate:') ? 'certificates' : 'other';
+    const recipients = accounts().filter(user => user.admin && options(user)[category] && user.enabled && user.email && !invalidDemoAddress(user.email)).map(user => user.email);
     return {queued: queueDirect({key: alertKey, to: recipients, subject, text}), recipients};
   }
   let adminDeliveryRunning = false;
@@ -333,7 +398,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
         try {
           await send(service, message, reminder?.text);
           if (service !== mailService) break;
-          write(file, {...message, attempts: message.attempts + (reminder ? 0 : 1), status: 'Sent', reminder: null});
+          write(file, {...message, attempts: message.attempts + (reminder ? 0 : 1), status: 'Sent', sentAt: new Date().toISOString(), reminder: null});
         } catch {
           if (service !== mailService) break;
           const attempts = (reminder ? reminder.attempts : message.attempts) + 1;
@@ -356,7 +421,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
       write(verificationFile, {...pending, receivedAt: new Date().toISOString()});
       return;
     }
-    if (!isOperational() || !['APPROVE', 'REJECT', 'DENY', 'UNCLEAR'].includes(reply.verb)) return;
+    if (!['APPROVE', 'REJECT', 'DENY', 'UNCLEAR'].includes(reply.verb)) return;
     let message, file;
     if (reply.reference) {
       // A plain reply: find the approval email by its signed reference, then read APPROVE or REJECT from the reply.
@@ -380,11 +445,19 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
         text: 'Your email reply was not used. You approve transports in Transport Desk, under My Approvals: ' + publicOrigin + '\n\nYour administrator set your approvals to "In TD", so TD no longer sends you approval emails and does not accept decisions by email.'});
       return;
     }
-    if (message.mailboxKey !== mailService.key || message.status !== 'Sent' || Date.parse(message.expiresAt) <= Date.now()) return;
+    if (!mailService || message.mailboxKey !== mailService.key || message.status !== 'Sent' || Date.parse(message.expiresAt) <= Date.now()) return;
     let record;
     try { ({record} = getRequest(message.requestId)); }
     catch (failure) { if (failure.status === 404) return; throw failure; }
     if (!eligible(user, record, message, users)) return;
+    // Mailbox cursors advance even during commissioning. Save only authenticated,
+    // eligible replies. Recheck every condition, including expiry, on resume.
+    if (!isOperational()) {
+      if (!message.pendingReply || message.pendingReply.verb === 'UNCLEAR' ||
+          (message.pendingReply.verb !== 'APPROVE' && !message.pendingReply.reason))
+        write(file, {...message, pendingReply: reply});
+      return;
+    }
     const decision = reply.verb === 'APPROVE' ? 'approve' : 'reject';
     if (reply.verb === 'UNCLEAR' || (decision === 'reject' && !reply.reason) || reply.reason.length > 500) {
       if (!message.reminder && !(Date.now() - message.remindedAt < 60_000)) {
@@ -399,7 +472,24 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
     write(file, {...read(file), answeredAt: new Date().toISOString(), answer: decision});
     tick();
   }
+  let draining = false;
+  async function resumeReplies() {
+    if (draining || !mailService || !isOperational()) return;
+    draining = true;
+    try {
+      for (const item of records().filter(m => m.pendingReply)) {
+        if (!isOperational()) break;
+        await processReply(item.pendingReply);
+        if (!isOperational()) break;
+        const file = path.join(directory, item.id + '.json'), current = read(file);
+        delete current.pendingReply;
+        write(file, current);
+      }
+    } finally { draining = false; }
+  }
   function tick() {
+    resumeReplies().catch(() => console.error('Pending email decision will be retried.'));
+    try { daily(); } catch { console.error('Daily mail summary will be retried.'); }
     try { reconcile(); }
     catch { console.error('Approval outbox could not be updated.'); }
     deliver().catch(() => console.error('Approval email queue could not be processed.'));
@@ -436,7 +526,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = ''} = {})
       await service.inbox?.poll();
       return this.verification();
     },
-    messages, tick, notifyAdmins, queueDirect, adminAlerts, incoming:() => mailService?.inbox?.status() || mailService?.gatewayStatus || null,
+    options, messages, tick, notifyAdmins, queueDirect, adminAlerts, incoming:() => mailService?.inbox?.status() || mailService?.gatewayStatus || null,
     checkInbox: () => mailService?.inbox?.poll() || null,
     acceptsGateway, receiveGateway,
     settings: config.publicSettings,

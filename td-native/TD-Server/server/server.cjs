@@ -190,6 +190,7 @@ async function start() {
       item.operation = model.updateOperation(item.operation.operationId, {status: 'Dispatching', batchId, batchOrder: index, batchSize: toSend.length,
         initiator: actor ? actor.name + ' (' + actor.id + ')' : 'Transport Desk scheduler', technicalUser, dispatchAt: at, lastError: null});
     }
+    mail.tick();
     let evidence;
     try {
       evidence = await callDev('IMPORT_BATCH', {target, transportIds: toSend.map(item => item.record.transportId), operationIds: toSend.map(item => item.operation.operationId)});
@@ -521,7 +522,9 @@ async function start() {
         return json(response, 200, {
           connectionMode: fresh && (!systems.length || systems.some(item => item.online)) ? 'sap' : 'offline',
           releasedMine: releasedMine(user, state, own, fresh),
-          requests: described.map(record => ({...record, canReview: access.canReview(user, record)})),
+          requests: described.map(record => ({...record, canReview: access.canReview(user, record),
+            processed: mayImport(user, record) && ['imported','warnings','failed','uncertain'].includes(record.status),
+            reviewed: record.approvals.some(entry => entry.actorId === user.id) || record.rejection?.actorId === user.id})),
           importQueues: importQueues(user, state, described), importPlan: importPlan(user),
           attempts: state.attempts.filter(attempt => visible.some(record => record.id === attempt.requestId)).map(attempt => ({...attempt, resultText: plain.resultText(attempt), atText: plain.when(attempt.at)})),
           operations: (state.operations || []).filter(operation => visible.some(record => record.id === operation.requestId)),
@@ -569,7 +572,13 @@ async function start() {
       }
       if (!user.admin) throw model.error(403, 'Administrator access required.');
       if (method === 'GET' && route === '/api/admin/people') return json(response, 200, people.list(user));
-      if (method === 'POST' && route === '/api/admin/people') return json(response, 200, await people.add(data, user));
+      if (method === 'POST' && ['/api/admin/people','/api/admin/people/extend'].includes(route)) {
+        const result = await (route.endsWith('/extend') ? people.extend : people.add)(data, user);
+        if (result.added === user.id) auth.followRoleChange(request, user);
+        return json(response, 200, result);
+      }
+      if (route === '/api/admin/mail-options' && ['GET','POST'].includes(method))
+        return json(response, 200, mail.options(user, data));
       if (method === 'POST' && route === '/api/admin/people/channel') return json(response, 200, await people.setChannel(data, user));
       if (method === 'POST' && route === '/api/admin/people/remove') return json(response, 200, await people.remove(data, user));
       if (method === 'POST' && route === '/api/admin/people/resend') return json(response, 200, people.resend(data, user));

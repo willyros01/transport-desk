@@ -86,6 +86,15 @@ function createPeople({commission, mail, publicOrigin}) {
     if (user.authType === 'local' && !identities.hasPassword(user.id) && !existing) sendLink(user);
     return settled({added: user.id, ...list(actor)});
   }
+  async function extend(input, actor) {
+    const target = person(input.id);
+    if (!actor.admin || !list(actor).missingRoutes.includes(target.id)) throw error(409, 'Refresh People and check the assigned roles.');
+    let permissions = target.permissions;
+    if (Object.values(permissions).some(values => values.includes('request'))) permissions = grant(permissions, 'requester');
+    if (isApprover(target)) permissions = grant(permissions, 'approver-td');
+    await update(target, {permissions}, actor);
+    return settled({...list(actor), added:target.id});
+  }
   function person(id) {
     const user = access.accounts().find(item => item.id === id);
     if (!user) throw error(404, 'That person no longer exists.');
@@ -113,7 +122,8 @@ function createPeople({commission, mail, publicOrigin}) {
     const settings = ssoSettings();
     let host = '';
     try { host = new URL(settings.issuer).host; } catch {}
-    const people = access.accounts().filter(user => user.enabled || user.requestedEnabled).map(user => {
+    const users = access.accounts();
+    const people = users.filter(user => user.enabled || user.requestedEnabled).map(user => {
       const values = Object.values(user.permissions || {}).flat();
       return {id: user.id, name: user.name, email: user.email, login: user.login || '', authType: user.authType, sapUserId: user.sapUserId || '', self: user.id === actor?.id,
         roles: [user.admin && 'Administrator', values.includes('request') && 'Requester', isApprover(user) && 'Approver', values.includes('import') && 'Mover'].filter(Boolean),
@@ -122,8 +132,16 @@ function createPeople({commission, mail, publicOrigin}) {
     });
     return {sso: {configured: settings.configured, managed: settings.managed, type: settings.type, issuer: settings.issuer || '', tenant: settings.tenant || '', clientId: settings.clientId || '',
       prdAcr: settings.prdAcr || '', provider: plain.signInProvider(settings.issuer) || 'Company sign-in', host, button: plain.signInLabel(settings.issuer)},
+    missingRoutes: people.filter(person => {
+      const user = users.find(u => u.id === person.id);
+      return routes().some(route => {
+        const values = user.permissions?.[route.id] || [];
+        return (person.roles.includes('Requester') && !values.includes('request')) ||
+          (person.roles.includes('Approver') && route.approvers.some(role => !values.includes(role)));
+      });
+    }).map(person => person.id),
     people, checks: commission.peopleChecks(), policy: access.approvalPolicy()};
   }
-  return {list, add, setChannel, remove, resend};
+  return {extend, list, add, setChannel, remove, resend};
 }
 module.exports = {createPeople};

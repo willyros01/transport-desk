@@ -220,7 +220,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     for (const route of routes) {
       const requesters = enabled.filter(u => u.authType !== 'email' && require('./ownership.cjs').valid(require('./ownership.cjs').normalize(u.sapUserId)) && access.permitted(u, route.id, 'request'));
       if (!requesters.length) missing.push(plain.routeLabel(route) + ': requester');
-      for (const role of route.approvers) if (!enabled.some(u => u.email && !u.email.endsWith('@example.invalid') &&
+      for (const role of route.approvers) if (requesters.length && !enabled.some(u => u.email && !u.email.endsWith('@example.invalid') &&
           access.permitted(u, route.id, role) && requesters.some(r => r.id !== u.id))) missing.push(plain.routeLabel(route) + ': ' + role);
     }
     const sso = require('./sso-config.cjs').settings();

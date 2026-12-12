@@ -13,8 +13,8 @@ const maxReplyBytes = 1024 * 1024;
 // Mail apps add reply prefixes in many languages (Re:, RE:, AW:, SV:, Antw:, R:) and sometimes repeat them.
 const replyPrefix = String.raw`^(?:(?:re|aw|sv|antw|vs|r|odp|tr|wg)\s*(?:\[\d+\])?\s*:\s*)*`;
 const signedSubject = new RegExp(replyPrefix + String.raw`TD-REPLY (APPROVE|REJECT|DENY|VERIFY) ([a-f0-9]{64})\.([a-f0-9]{64})\s*$`, 'i');
-const referenceSubject = /\[Ref TD-REPLY-([a-f0-9]{32})\]\s*$/i;
-const replySubject = {test: subject => signedSubject.test(String(subject || '').trim()) || referenceSubject.test(String(subject || '').trim())};
+const referenceSubject = /\[Ref\s+TD-REPLY-([a-f0-9]{32})\](?:\s*\[(?:external|extern)\])?\s*$/i;
+const replySubject = {test: subject => signedSubject.test(String(subject || '').trim().replace(/^\[(?:external|extern)\]\s*/i, '')) || referenceSubject.test(String(subject || '').trim())};
 
 // Where the person's own words end: a quoted original, a reply header, a separator or a phone signature.
 const endOfReply = /^(?:\s*>|\s*--\s*$|\s*On\s.+wrote:\s*$|\s*On\s.+\d.+(?:wrote:?|<[^>]*)\s*$|\s*Le .+a écrit\s*:|\s*Am .+schrieb.*:|\s*-{2,}\s*Original Message\s*-{2,}|\s*-{5,}|\s*_{5,}\s*$|\s*\*?From:\*?\s|\s*Sent:\s|\s*Sent from (?:my )?|\s*Sent with |\s*Get Outlook for |\s*Download Outlook |\s*Yahoo Mail:)/i;
@@ -50,7 +50,7 @@ async function parseReply(source) {
   let mail;
   try { mail = await simpleParser(source, {skipTextToHtml: true, skipImageLinks: true}); }
   catch { return null; }
-  const subjectText = String(mail.subject || '').trim();
+  const subjectText = String(mail.subject || '').trim().replace(/^\[(?:external|extern)\]\s*/i, '');
   const signed = subjectText.match(signedSubject), referenced = !signed && subjectText.match(referenceSubject);
   const from = mail.from?.value;
   if ((!signed && !referenced) || mail.headers.has('list-id') ||
