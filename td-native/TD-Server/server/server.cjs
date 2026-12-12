@@ -579,7 +579,11 @@ async function start() {
       }
       if (route === '/api/admin/mail-options' && ['GET','POST'].includes(method))
         return json(response, 200, mail.options(user, data));
-      if (method === 'POST' && route === '/api/admin/people/channel') return json(response, 200, await people.setChannel(data, user));
+      if (method === 'POST' && route === '/api/admin/people/channel') {
+        const updated = await people.setChannel(data, user);
+        if (data.id === user.id) auth.followRoleChange(request, user);
+        return json(response, 200, {...updated, changed:data.id});
+      }
       if (method === 'POST' && route === '/api/admin/people/remove') return json(response, 200, await people.remove(data, user));
       if (method === 'POST' && route === '/api/admin/people/resend') return json(response, 200, people.resend(data, user));
       if (method === 'GET' && route === '/api/admin/transports') {

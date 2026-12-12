@@ -547,6 +547,7 @@ async function importQueue(card) {
 let people = null, ssoEditing = false;
 async function openPeople() {
   showPage('people');
+  $('#signin-settings').open = false;
   const form = $('#mail-options');
   form.querySelector('button').disabled = true;
   await Promise.all([loadPeople(),api('/api/admin/mail-options').then(values => {
@@ -578,6 +579,10 @@ function paintPeople() {
   for (const key of ['type', 'issuer', 'tenant', 'clientId', 'prdAcr']) prefill(f[key], sso[key] || (key === 'type' ? 'oidc' : ''));
   showSsoFields();
   put($('#sso-callback'), 'Register this sign-in return address with your provider: ' + location.origin + '/auth/callback');
+  if (view === 'setup' && shown === 1) {
+    const checks = people.checks;
+    say($('#people-status'),[checks.people,checks.policy,checks.admin].filter(x=>!x.passed).map(x=>x.detail).join(' '),'error');
+  }
   put($('#people-count'), String(people.people.length));
   const role = $('#people-sort').value;
   const sorted = [...people.people].sort((a,b) => Number(b.roles.includes(role))-Number(a.roles.includes(role)) || a.name.localeCompare(b.name));
@@ -608,7 +613,9 @@ function makePerson() {
     if (!extend.dataset.confirm) { extend.dataset.confirm='1'; put(extend,'Confirm all enabled routes, including returns'); return; }
     personAction(row,'/api/admin/people/extend',{},'Updating…','Route permissions updated.');
   });
-  line.lastChild.append(resend, remove, extend);
+  const actions = node('details',null,'more account-actions');
+  actions.append(node('summary','Actions'),resend,remove);
+  line.lastChild.append(actions, extend);
   text.append(status);
   row.append(text, middle, pills);
   row.parts = {extend, seg, resend, remove, status};
@@ -635,6 +642,7 @@ function updatePerson(row, person) {
   show(row.parts.resend, person.authType === 'local' && !person.self);
   put(row.parts.resend, person.passwordSet ? 'Send password reset link' : 'Send link again');
   show(row.parts.remove, !person.self);
+  show(row.parts.remove.parentElement,!person.self);
   show(row.parts.extend,people.missingRoutes?.includes(person.id) === true);
   delete row.parts.extend.dataset.confirm;
   put(row.parts.extend,'Apply requester or approver roles to all routes');
@@ -778,7 +786,7 @@ async function refreshSetup() {
   return setup;
 }
 async function refreshSetupStatus() {
-  if (people?.added === session.user.id) session = await api('/api/session');
+  if (people?.added === session.user.id || people?.changed === session.user.id) session = await api('/api/session');
   setup = await api('/api/setup');
   if (view === 'setup') {
     paintSteps();
@@ -826,7 +834,7 @@ async function renderSetup() {
     say($('#setup-sub'), SUBS[step]);
     if (!first) $('#setup-title').focus({preventScroll: true});
     window.scrollTo(0, 0);
-    if (step === 1) { $('#people-setup').append($('#people-panel')); await loadPeople(); }
+    if (step === 1) { $('#people-setup').append($('#people-panel')); $('#signin-settings').open = true; await loadPeople(); }
     if (step === 3) return finish.enter();
   }
   fill[step]();
