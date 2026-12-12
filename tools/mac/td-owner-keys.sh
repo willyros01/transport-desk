@@ -19,6 +19,13 @@ const rules=[s=>s.replace(/\.\.\./g,'…'),s=>s.replace(/--/g,'—'),s=>s.replac
  s=>s.replace(/  /g,'. '),s=>s.normalize('NFD'),s=>s.normalize('NFC')];
 const tries=new Set([p]);
 for(let m=1;m<(1<<rules.length);m++){let s=p;rules.forEach((r,i)=>{if(m&(1<<i))s=r(s)});tries.add(s)}
+// macOS can also capitalize words or correct spelling in a shown (text) field; and a slip of one key.
+const cap=s=>s.replace(/(^|[\s.!?]\s*)([a-z])/g,(m,a,b)=>a+b.toUpperCase());
+const caseForms=s=>[s,s.trim(),s.charAt(0).toUpperCase()+s.slice(1),s.charAt(0).toLowerCase()+s.slice(1),cap(s),s.toLowerCase(),s.toUpperCase(),[...s].map(c=>c===c.toUpperCase()?c.toLowerCase():c.toUpperCase()).join('')];
+for(const s of [...tries])for(const c of caseForms(s))tries.add(c);
+for(const c of caseForms(p))for(let i=0;i<c.length;i++){tries.add(c.slice(0,i)+c.slice(i+1));tries.add(c.slice(0,i)+c[i]+c.slice(i));
+ tries.add(c.slice(0,i)+(c[i]===c[i].toUpperCase()?c[i].toLowerCase():c[i].toUpperCase())+c.slice(i+1));if(i+1<c.length)tries.add(c.slice(0,i)+c[i+1]+c[i]+c.slice(i+2));}
+for(const e of [' ','.','!','1'])tries.add(p+e);
 let n=0;
 for(const t of tries){n++;
  try{const r=owner.issue(store,t,process.env.ORG,0);
@@ -29,7 +36,7 @@ for(const t of tries){n++;
   console.log('The LICENCE key is on your clipboard now. Paste it into TD Server.');
   require('fs').writeFileSync(path.join(os.tmpdir(),'td-admin-key.txt'),r.admin,{mode:0o600});
   process.exit(0);
- }catch(e){if(!/bad decrypt|unable|decrypt/i.test(e.message)){console.log('Stopped: '+e.message);process.exit(1)}}
+ }catch(e){if(!/routines|decrypt|unsupported|unable/i.test(e.message)){console.log('Stopped: '+e.message);process.exit(1)}}
 }
 console.log('\nThe passphrase did not unlock the owner key ('+n+' versions tried). Nothing was changed.');process.exit(2);
 JS
