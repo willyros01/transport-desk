@@ -10,7 +10,7 @@ function openOnDesktop(target,reveal=false){
 }
 async function main(){
  const action=process.argv[2],body=JSON.parse(fs.readFileSync(0,'utf8')||'{}');
- if(action==='inspect')return {component,home:os.homedir(),version:'0.5.7'};
+ if(action==='inspect')return {component,home:os.homedir(),version:'0.5.8'};
  if(component==='simulator'){
    const sim=require('./simulator.cjs');
    if(action==='sim-status')return sim.status();
