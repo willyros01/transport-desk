@@ -2,8 +2,8 @@
   "version": 1,
   "authorities": [
     {
-      "keyId": "a6bf9d1be9cfe61229a296c9",
-      "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAZC5icR4omV3OA7i0CVSbqPvMcY98id8uIsAK3DWELLM=\n-----END PUBLIC KEY-----\n"
+      "keyId": "27cd977bd1388b9a14785edb",
+      "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAql5tlhJeKSUBm3Dc5GWeY/ahCxVAmaa9nZW/DbH7q8I=\n-----END PUBLIC KEY-----\n"
     }
   ]
 }
