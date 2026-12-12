@@ -18,7 +18,9 @@ async function api(path, data) {
   const response = await fetch(path, data ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)} : {cache: 'no-store'});
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
-    if (response.status === 401 && session?.user && path !== '/api/session') setTimeout(() => initialize().catch(() => {}), 0);
+    if (response.status === 401 && session?.user && path !== '/api/session') api('/api/session').then(current => {
+      if (!current.user || current.user.id !== session?.user?.id) location.reload();
+    }).catch(() => {});
     throw Object.assign(new Error(result.error || 'Transport Desk did not answer. Try again.'), {status: response.status});
   }
   return result;
@@ -120,11 +122,12 @@ const sendButton = form => form.querySelector('button:not(.reveal-toggle):not([t
 // ---- Pages, menu and session --------------------------------------------------------------------------------
 const pages = ['first-start', 'sign-in', 'set-password', 'password-view', 'transports', 'people', 'reports', 'setup'];
 function showPage(name) {
+  if (view === 'setup' && name !== view) { renderSequence++; shown = -1; }
   view = name;
   for (const page of pages) show($('#' + page), page === name);
   for (const button of $$('#menu button')) { if (button.dataset.view === name) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current'); }
   $('#user-menu').hidden = true;
-  if (name !== 'transports') decided.clear();
+  if (name !== 'transports') { decided.clear(); say($('#decision-feedback'),''); }
   if (name === 'people') $('#people-home').append($('#people-panel'));
   window.scrollTo(0, 0);
 }
@@ -173,7 +176,7 @@ function showSignIn(params) {
 for (const button of $$('#menu button')) button.addEventListener('click', () => {
   const target = button.dataset.view;
   if (target === 'transports') openTransports();
-  if (target === 'people') openPeople();
+  if (target === 'people') openPeople().catch(error => say($('#people .sub'),error.message,'error'));
   if (target === 'reports') openReports();
   if (target === 'setup') openSetup();
 });
@@ -250,9 +253,16 @@ async function openTransports() {
 }
 // A message that belongs to no button (the page could not load).
 function notice(failure) { say($('#message'), failure ? failure.message : '', 'error'); show($('#message'), Boolean(failure)); }
+let refreshId = 0;
 async function refreshWork() {
-  try { work = await api('/api/dev'); }
+  const id = ++refreshId;
+  try {
+    const fresh = await api('/api/dev');
+    if (id !== refreshId || view !== 'transports') return;
+    work = fresh;
+  }
   catch (failure) {
+    if (id !== refreshId || view !== 'transports') return;
     if (failure.status !== 423) throw failure;
     work = null; setup = await api('/api/setup');
   }
@@ -277,12 +287,12 @@ function limited(list, key, button, size = 4) {
 function paintWork() {
   const user = session.user, is = roles(user), page = $('#transports');
   const locked = !work;
-  for (const id of ['approvals', 'released', 'my-requests', 'requester-note', 'mover', 'attention', 'offline']) show($('#' + id), false);
+  for (const id of ['processed','reviewed','approvals', 'released', 'my-requests', 'requester-note', 'mover', 'attention', 'offline']) show($('#' + id), false);
   if (locked) { put($('#work-title'), 'Transports'); put($('#work-sub'), ''); return; }
   const inTd = is.approver && user.approvalChannel === 'td';
   const title = is.requester ? 'Transports' : inTd && !is.mover ? 'My Approvals' : 'Approved transports';
   put($('#work-title'), title);
-  const approvals = work.requests.filter(record => record.canReview || decided.has(record.id));
+  const approvals = work.requests.filter(record => record.canReview);
   const next = whenShort(work.importPlan.nextRunAt);
   put($('#work-sub'), is.requester ? 'Tick your transports, add a reason, request the import.' :
     title === 'My Approvals' ? (approvals.length ? plural(approvals.length, 'transport waits', 'transports wait') + ' for your decision.' : 'Nothing waits for your decision.') :
@@ -290,13 +300,40 @@ function paintWork() {
   show($('#offline'), work.connectionMode === 'offline');
   show($('#attention'), work.attention.length > 0);
   put($('#attention'), work.attention.map(item => item.transportId + ': ' + item.statusText + '. ' + item.statusDetail).join(' '));
-  if (inTd) paintApprovals(approvals, title !== 'My Approvals');
+  if (inTd) paintApprovals(approvals, true);
+  if (is.approver) paintHistory('reviewed');
+  if (is.mover) paintHistory('processed');
   if (is.requester) paintRequester();
   if (is.mover) paintMover(title !== 'Approved transports', next);
   page.dataset.ready = '1';
 }
 
 // My Approvals: what, where, who, why and when; overlap warning; Reject needs a reason.
+function paintHistory(key) {
+  const panel = $('#'+key), records = work.requests.filter(item => item[key])
+    .sort((a,b) => (b.statusAt || b.createdAt).localeCompare(a.statusAt || a.createdAt));
+  show(panel,true);
+  put(panel.querySelector('summary span'),String(records.length));
+  const date = value => value ? new Date(value).toLocaleString() : '';
+  syncList(panel.querySelector('.history-list'), records, r => r.id, () => {
+    const row = node('details','', 'more');
+    row.append(node('summary'),node('div'));
+    return row;
+  }, (row,r) => {
+    const attempt = work.attempts.find(a => a.requestId === r.id);
+    const operation = work.operations.find(o => o.requestId === r.id);
+    put(row.firstChild,[r.transportId,r.routeLabel,r.statusText,date(attempt?.at || r.statusAt)].join(' · '));
+    const event = (label,e) => e && [label,e.actorName || e.actorId,date(e.at),e.via,e.reason].filter(Boolean).join(' · ');
+    put(row.lastChild,[r.transportDescription, 'Requester · '+r.requesterName+' ('+r.requesterId+') · '+date(r.createdAt),
+      'SAP owner · '+(r.sapOwner || r.sapRequesterId || 'Unknown'), 'Reason · '+r.reason,
+      'Scheduled · '+date(r.runAt), ...r.approvals.map(a=>event('Approved',a)), event('Rejected',r.rejection),
+      event('Override',r.override),event('Withdrawn',r.cancellation),r.statusDetail,
+      operation && [operation.initiator, operation.technicalUser, date(operation.dispatchAt),operation.operationId].filter(Boolean).join(' · '),
+      attempt && [attempt.trigger,attempt.result,'RC '+attempt.code,date(attempt.at)].join(' · '),
+      ...(attempt?.steps || []).map(step=>[date(step.at),step.message,step.code != null ? 'RC '+step.code : ''].filter(Boolean).join(' · ')),
+      'Request ID · '+r.id].filter(Boolean).join('\n'));
+  }, 'No history yet.');
+}
 function paintApprovals(list, titled) {
   show($('#approvals'), true); show($('#approvals-title'), titled);
   syncList($('#approval-cards'), list, record => record.id, makeApproval, updateApproval, 'Nothing waits for your decision.');
@@ -320,6 +357,7 @@ function makeApproval(record) {
     const text = decision === 'reject' ? 'Rejected. ' + current.requesterName + ' is told why. Nothing will be imported.' :
       more ? 'Approved. It now needs the next approval.' : 'Approved. It imports at the next automatic import.';
     decided.set(current.id, text);
+    say($('#decision-feedback'),text,'ok');
     await refreshWork();
   });
   approve.addEventListener('click', () => decide('approve'));
@@ -509,8 +547,22 @@ async function importQueue(card) {
 let people = null, ssoEditing = false;
 async function openPeople() {
   showPage('people');
-  await loadPeople();
+  const form = $('#mail-options');
+  form.querySelector('button').disabled = true;
+  await Promise.all([loadPeople(),api('/api/admin/mail-options').then(values => {
+    for (const [name,value] of Object.entries(values)) form.elements[name].checked = value;
+    form.querySelector('button').disabled = false;
+  })]);
 }
+$('#mail-options').addEventListener('submit',event => {
+  event.preventDefault();
+  const form = event.currentTarget, status = form.querySelector('p');
+  busy(form.querySelector('button'),status,'Saving…', async () => {
+    await api('/api/admin/mail-options',Object.fromEntries($$('input',form).map(box=>[box.name,box.checked])));
+    say(status,'Email choices saved.','ok');
+  });
+});
+$('#people-sort').addEventListener('change',paintPeople);
 async function loadPeople() {
   people = await api('/api/admin/people');
   paintPeople();
@@ -527,7 +579,9 @@ function paintPeople() {
   showSsoFields();
   put($('#sso-callback'), 'Register this sign-in return address with your provider: ' + location.origin + '/auth/callback');
   put($('#people-count'), String(people.people.length));
-  syncList($('#people-rows'), people.people, person => person.id, makePerson, updatePerson);
+  const role = $('#people-sort').value;
+  const sorted = [...people.people].sort((a,b) => Number(b.roles.includes(role))-Number(a.roles.includes(role)) || a.name.localeCompare(b.name));
+  syncList($('#people-rows'), sorted, person => person.id, makePerson, updatePerson);
   paintAddRow();
   put($('#people-note'), local ? 'The user ID is the SAP login name. Each new person gets an email to set their own password. Approvers need only an email address.' :
     'People sign in with their company login; no TD passwords. An approver approves either by email or in TD, never both.');
@@ -548,10 +602,16 @@ function makePerson() {
   resend.type = remove.type = 'button';
   resend.addEventListener('click', () => personAction(row, '/api/admin/people/resend', {}, 'Sending…', 'A new link is on its way.'));
   remove.addEventListener('click', () => { if (remove.textContent === 'Remove') { put(remove, 'Confirm remove'); return; } personAction(row, '/api/admin/people/remove', {}, 'Removing…'); });
-  line.lastChild.append(resend, remove);
+  const extend = node('button','Apply my roles to all routes','link');
+  extend.type = 'button';
+  extend.addEventListener('click', () => {
+    if (!extend.dataset.confirm) { extend.dataset.confirm='1'; put(extend,'Confirm all enabled routes, including returns'); return; }
+    personAction(row,'/api/admin/people/extend',{},'Updating…','Route permissions updated.');
+  });
+  line.lastChild.append(resend, remove, extend);
   text.append(status);
   row.append(text, middle, pills);
-  row.parts = {seg, resend, remove, status};
+  row.parts = {extend, seg, resend, remove, status};
   return row;
 }
 function personAction(row, path, extra, working, done = '') {
@@ -575,7 +635,12 @@ function updatePerson(row, person) {
   show(row.parts.resend, person.authType === 'local' && !person.self);
   put(row.parts.resend, person.passwordSet ? 'Send password reset link' : 'Send link again');
   show(row.parts.remove, !person.self);
-  show(middle, approverWithAccount);
+  show(row.parts.extend,people.missingRoutes?.includes(person.id) === true);
+  delete row.parts.extend.dataset.confirm;
+  put(row.parts.extend,'Apply requester or approver roles to all routes');
+  show(row.parts.seg, approverWithAccount);
+  if (!middle.lastElementChild.matches('small')) middle.append(node('small'));
+  put(middle.lastElementChild,approverWithAccount ? '' : person.authType === 'email' ? 'Email' : '—');
   for (const button of row.parts.seg.children) button.setAttribute('aria-checked', String(button.dataset.channel === person.channel));
   syncList(pills, person.roles, role => role, role => node('span', role, 'pill'), () => {});
 }
@@ -682,11 +747,29 @@ const STEPS = ['Connect to SAP', 'People', 'Email', 'Finish'];
 const SUBS = ['The technical RFC user that TD logs on with. SAP Basis gives you these values.', 'At least one requester and one approver. Add more later.',
   'The mailbox TD sends approval emails from and reads replies in.', 'TD checked your setup and proposes one test import.'];
 let details = null, shown = -1;
+$('#retry-setup').addEventListener('click',()=>openSetup());
 async function openSetup(step) {
-  if (Number.isInteger(step)) await api('/api/setup/wizard', {to: step}).catch(() => {});
+  const turn = ++renderSequence;
   showPage('setup');
+  show($('#retry-setup'),false);
+  put($('#setup-title'),'Setup');
+  say($('#setup-sub'),'Loading setup…');
+  for (const screen of $$('#setup .screen')) show(screen,false);
+  try {
+  if (Number.isInteger(step)) await api('/api/setup/wizard', {to: step}).catch(() => {});
+  if (turn !== renderSequence || view !== 'setup') return;
   shown = -1;
-  await refreshSetup();
+  details = null;
+  const current = await api('/api/setup');
+  if (turn !== renderSequence || view !== 'setup') return;
+  setup = current;
+  paintBanner();
+  await renderSetup();
+  } catch (error) {
+    if (view !== 'setup') return;
+    say($('#setup-sub'),error.message,'error');
+    show($('#retry-setup'),true);
+  }
 }
 async function refreshSetup() {
   setup = await api('/api/setup');
@@ -694,7 +777,16 @@ async function refreshSetup() {
   if (view === 'setup') await renderSetup();
   return setup;
 }
-async function refreshSetupStatus() { if (view === 'setup' || session.user.admin) { setup = await api('/api/setup'); paintSteps(); paintBanner(); } }
+async function refreshSetupStatus() {
+  if (people?.added === session.user.id) session = await api('/api/session');
+  setup = await api('/api/setup');
+  if (view === 'setup') {
+    paintSteps();
+    const checks = people.checks;
+    say($('#people-status'),[checks.people,checks.policy,checks.admin].filter(x=>!x.passed).map(x=>x.detail).join(' '),'error');
+  }
+  paintBanner();
+}
 function paintSteps() {
   const list = $('#steps');
   if (!list.children.length) list.append(...STEPS.map((label, index) => {
@@ -721,9 +813,9 @@ let renderSequence = 0;
 async function renderSetup() {
   const step = setup.wizard.step, sequence = ++renderSequence;
   paintSteps();
-  if (step !== shown || !details) {
+  if (step !== 1 && (step !== shown || !details)) {
     const loaded = await api('/api/setup/details');
-    if (sequence !== renderSequence) return; // a later tap opened another step meanwhile
+    if (sequence !== renderSequence || view !== 'setup') return; // a later tap opened another step meanwhile
     details = loaded;
   }
   if (step !== shown) {
@@ -1111,7 +1203,7 @@ settingsForm('#add-queue-form', '/api/admin/add-queue', form => ({...Object.from
 $('#exception-revoke').addEventListener('click', () => { const form = $('#exception-form'); form.dataset.revoke = '1'; form.requestSubmit(); delete form.dataset.revoke; });
 
 // ---- Live updates: in place, never under a finger, keeping what is on screen where it is ----------------------
-const live = window.tdLive = {refreshes: 0, shifted: 0, touching: false, lastScroll: 0, lastUse: Date.now(), programmatic: 0, active: 5000, idle: 30000};
+const live = window.tdLive = {refreshes: 0, shifted: 0, touching: false, lastScroll: 0, lastUse: Date.now(), programmatic: 0, active: 5000, idle: 5000};
 // Measure what sits at the top of the screen before an update and scroll back by any shift after it.
 function keepInPlace(update) {
   const top = $('.shell').getBoundingClientRect().bottom + 1;
@@ -1132,11 +1224,11 @@ for (const type of ['touchstart', 'pointerdown', 'keydown']) addEventListener(ty
 for (const type of ['touchend', 'touchcancel']) addEventListener(type, () => { live.touching = false; used(); }, {passive: true, capture: true});
 addEventListener('scroll', () => { if (Date.now() - live.programmatic > 200) { live.lastScroll = Date.now(); used(); } }, {passive: true, capture: true});
 const quiet = () => !live.touching && Date.now() - live.lastScroll > 1200 && !document.hidden &&
-  !document.activeElement?.matches('input:not([type=checkbox]), select') && !document.querySelector('#transports [aria-busy="true"]');
+  !document.querySelector('#transports [aria-busy="true"]');
 async function tick() {
   tickTimer = null;
   if (session?.user && view === 'transports') {
-    if (!quiet()) { schedule(1000); return; }
+    if (!quiet() && (document.hidden || live.touching || Date.now()-live.lastUse < 10000)) { schedule(1000); return; }
     await refreshWork().then(() => notice(), notice);
   }
   schedule(Date.now() - live.lastUse > 120000 ? live.idle : live.active);

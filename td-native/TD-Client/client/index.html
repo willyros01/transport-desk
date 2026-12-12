@@ -93,9 +93,9 @@
       <p id="attention" class="warnline" hidden></p>
       <p id="offline" class="warnline" hidden>SAP is not answering. TD shows what it last saw and tries again by itself.</p>
       <div id="approvals" hidden>
-        <h2 id="approvals-title" hidden>My Approvals</h2>
-        <div id="approval-cards"></div>
-        <p class="note">You can also approve or reject by replying to the email: APPROVE, or REJECT and a reason.</p>
+        <h2 id="approvals-title" hidden>Waiting for approval</h2>
+        <div id="approval-cards"><p id="decision-feedback" class="status" role="status"></p></div>
+        <p class="note">Decide here. A rejection requires a reason.</p>
       </div>
       <div id="released" class="queue" hidden>
         <button type="button" class="qhead" aria-expanded="true"><span class="chev" aria-hidden="true"></span><span class="qname">My released transports</span><span class="count"></span></button>
@@ -115,18 +115,29 @@
         <div class="qbody"><div id="request-rows" class="rows"></div><button type="button" class="link more-rows" hidden></button></div>
       </div>
       <p id="requester-note" class="note" hidden>Only transports you created in SAP are listed.</p>
+      <details id="reviewed" class="card more" hidden><summary>My approval history (<span></span>)</summary><div class="history-list"></div></details>
       <div id="mover" hidden>
         <h2 id="mover-title" hidden>Approved transports</h2>
         <p id="mover-sub" class="sub" hidden></p>
         <div id="queues"></div>
         <p class="note">Listed in the order they were approved. All are selected; untick only a transport that must wait. The selected transports go to SAP together, and SAP's transport system (STMS) imports them in its own order.</p>
       </div>
-    </section>
+    <details id="processed" class="card more" hidden><summary>Processed transports (<span></span>)</summary><div class="history-list"></div></details>
+      </section>
 
     <section id="people" class="page" hidden>
       <h1>People</h1>
       <p class="sub">Who may request, approve and import.</p>
       <div id="people-home"></div>
+      <details class="card more"><summary>My administrator emails</summary>
+        <form id="mail-options">
+          <label class="check"><input type="checkbox" name="locks">Setup changes and operational pauses</label>
+          <label class="check"><input type="checkbox" name="certificates">Certificate expiry</label>
+          <label class="check"><input type="checkbox" name="other">Restart and other service alerts</label>
+          <label class="check"><input type="checkbox" name="summary">Daily email activity summary</label>
+          <button disabled>Save email choices</button><p role="status" class="status"></p>
+        </form>
+      </details>
     </section>
 
     <section id="reports" class="page" hidden>
@@ -148,7 +159,7 @@
     <section id="setup" class="page" hidden>
       <ol id="steps" class="steps" aria-label="Setup steps"></ol>
       <h1 id="setup-title" tabindex="-1"></h1>
-      <p id="setup-sub" class="sub"></p>
+      <p id="setup-sub" class="sub"></p><button type="button" id="retry-setup" hidden>Retry Setup</button>
 
       <div class="screen" data-step="0" hidden>
         <div class="card">
@@ -278,8 +289,10 @@
         </form>
       </div>
       <div class="queue">
-        <div class="qhead static"><span class="qname">People</span><span id="people-count" class="count zero"></span></div>
-        <div id="people-rows" class="rows"></div>
+        <details class="more" open><summary class="pad">People (<span id="people-count"></span>)</summary>
+        <label class="pad">Sort by <select id="people-sort"><option value="">Name</option><option>Administrator</option><option>Requester</option><option>Approver</option><option>Mover</option></select></label>
+        <div class="row people matrix-head"><b>Account and actions</b><b>Approval method</b><b>Roles</b></div>
+        <div id="people-rows" class="rows"></div></details>
         <form id="add-person" class="bar add" novalidate autocomplete="off">
           <label class="f" id="add-login"><span>SAP login name</span><input name="login" spellcheck="false" autocapitalize="off"></label>
           <label class="f" id="add-second"><span>Email</span><input name="second" spellcheck="false" autocapitalize="off"></label>

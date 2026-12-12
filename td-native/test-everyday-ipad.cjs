@@ -224,6 +224,10 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       await tap(card.getByRole('button', {name: 'Approve'}));
       await refreshing;
       await text(pat, '#approval-cards', 'Approved. It imports at the next automatic import.');
+      await pat.locator('#reviewed > summary').tap();
+      await pat.locator('#reviewed details summary',{hasText:tA}).tap();
+      await text(pat,'#reviewed','Fix for incident INC-4471');
+      assert.equal(await card.count(),0,'a decided transport leaves the pending queue');
       const emailOnly = await api(alice, '/api/approve', {id: ids.tA, role: 'Transport Approver', decision: 'approve'});
       assert.equal(emailOnly.status, 403, 'the requester cannot approve');
     });
@@ -254,6 +258,10 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       const attempt = (await ok(maria, '/api/dev')).attempts.find(item => item.requestId === ids.tA);
       assert.equal(attempt.trigger, 'Import All by Maria');
       await text(alice, '#request-rows', 'Imported · Return code 0', 30000);
+      await maria.locator('#processed > summary').tap();
+      await maria.locator('#processed details summary',{hasText:tA}).tap();
+      await text(maria,'#processed','RC 0');
+      await text(pat,'#reviewed','RC 0',30000);
       await alice.evaluate(() => window.scrollTo(0, 0));
       for (const more of await alice.locator('.more-rows', {hasText: 'Show fewer'}).all()) await more.tap(); // back to the normal state
       await fitsEverySize(alice, 'Requester with results', ipad.viewport);

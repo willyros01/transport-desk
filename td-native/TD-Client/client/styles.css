@@ -174,3 +174,15 @@ details.more > summary::-webkit-details-marker { display: none; }
 #sap-done { margin: 0; }
 .line-row { margin: 0 0 4px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 .line-row .status { margin: 0; }
+
+.history-list { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.6; }
+.history-list details { border-top: 1px solid var(--line); padding: .4em 0; }
+#mail-options { display: grid; gap: 1em; justify-items: start; }
+.row.people { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); overflow-wrap: anywhere; }
+.row.people .actions, .row.people .meta, .row.people small, .row.people .pill { font-size: 1em; }
+.row.people .actions { flex-wrap: wrap; }
+.matrix-head { background: var(--soft); }
+@media(max-width: 760px) {
+  .row.people { grid-template-columns: minmax(0,1fr); }
+  .matrix-head { display: none; }
+}
