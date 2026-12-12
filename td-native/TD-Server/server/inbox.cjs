@@ -14,7 +14,14 @@ const maxReplyBytes = 1024 * 1024;
 const replyPrefix = String.raw`^(?:(?:re|aw|sv|antw|vs|r|odp|tr|wg)\s*(?:\[\d+\])?\s*:\s*)*`;
 const signedSubject = new RegExp(replyPrefix + String.raw`TD-REPLY (APPROVE|REJECT|DENY|VERIFY) ([a-f0-9]{64})\.([a-f0-9]{64})\s*$`, 'i');
 const referenceSubject = /\[Ref\s+TD-REPLY-([a-f0-9]{32})\](?:\s*\[(?:external|extern)\])?\s*$/i;
-const replySubject = {test: subject => signedSubject.test(String(subject || '').trim().replace(/^\[(?:external|extern)\]\s*/i, '')) || referenceSubject.test(String(subject || '').trim())};
+// Mobile clients may fold long signed values across MIME header lines.
+function normalizeSubject(subject) {
+  return String(subject || '').trim().replace(/^\[(?:external|extern)\]\s*/i, '')
+    .replace(/(TD-REPLY\s+(?:APPROVE|REJECT|DENY|VERIFY)\s+)([a-f0-9.\s]+)$/i,
+      (_,prefix,token) => prefix.replace(/\s+/g,' ') + token.replace(/\s/g,''))
+    .replace(/(TD-REPLY-)([a-f0-9\s]+)\]/i, (_,prefix,token) => prefix + token.replace(/\s/g,'') + ']');
+}
+const replySubject = {test: subject => signedSubject.test(normalizeSubject(subject)) || referenceSubject.test(normalizeSubject(subject))};
 
 // Where the person's own words end: a quoted original, a reply header, a separator or a phone signature.
 const endOfReply = /^(?:\s*>|\s*--\s*$|\s*On\s.+wrote:\s*$|\s*On\s.+\d.+(?:wrote:?|<[^>]*)\s*$|\s*Le .+a écrit\s*:|\s*Am .+schrieb.*:|\s*-{2,}\s*Original Message\s*-{2,}|\s*-{5,}|\s*_{5,}\s*$|\s*\*?From:\*?\s|\s*Sent:\s|\s*Sent from (?:my )?|\s*Sent with |\s*Get Outlook for |\s*Download Outlook |\s*Yahoo Mail:)/i;
@@ -50,7 +57,7 @@ async function parseReply(source) {
   let mail;
   try { mail = await simpleParser(source, {skipTextToHtml: true, skipImageLinks: true}); }
   catch { return null; }
-  const subjectText = String(mail.subject || '').trim().replace(/^\[(?:external|extern)\]\s*/i, '');
+  const subjectText = normalizeSubject(mail.subject);
   const signed = subjectText.match(signedSubject), referenced = !signed && subjectText.match(referenceSubject);
   const from = mail.from?.value;
   if ((!signed && !referenced) || mail.headers.has('list-id') ||
@@ -66,7 +73,7 @@ async function parseReply(source) {
     from: from[0].address.toLowerCase(), reason: replyReason(mail.text)};
 }
 
-function createInbox(config, processReply) {
+function createInbox(config, processReply, Client = ImapFlow) {
   const {host, port, user, password, mailbox} = config;
   const fingerprint = createHash('sha256').update(JSON.stringify([host, port, user, mailbox])).digest('hex');
   const cursorFile = path.join(storeRoot, 'approval-mail', 'inbox-' + fingerprint + '.json');
@@ -74,7 +81,7 @@ function createInbox(config, processReply) {
   let running;
 
   async function scan() {
-    const client = new ImapFlow({host, port, secure: true, auth: {user, pass: password}, logger: false,
+    const client = new Client({host, port, secure: true, auth: {user, pass: password}, logger: false,
       disableAutoIdle: true, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000});
     client.on('error', () => {});
     try {
@@ -86,13 +93,23 @@ function createInbox(config, processReply) {
         let uid = saved?.uidValidity === uidValidity ? saved.uid : 0;
         const last = client.mailbox.uidNext - 1;
         if (last <= uid) return;
-        const matches = await client.search({uid: (uid + 1) + ':' + last, header: {subject: 'TD-REPLY'}}, {uid: true});
+        // Some servers do not index encoded subjects. Inspect new envelopes locally
+        // after the first scan. Fetch bodies only for recognized reply formats.
+        const query = {uid: (uid + 1) + ':' + last};
+        if (saved?.uidValidity !== uidValidity) query.header = {subject: 'TD-REPLY'};
+        const matches = await client.search(query, {uid:true});
+        if (!Array.isArray(matches)) throw new Error('Mailbox search incomplete');
         const candidates = (matches || []).filter(number => number > uid && number <= last).sort((a, b) => a - b);
         for (const candidate of candidates.slice(0, 25)) {
           const message = await client.fetchOne(String(candidate), {envelope: true, size: true}, {uid: true});
+          if (!message) {
+            const remaining = await client.search({uid:String(candidate)}, {uid:true});
+            if (!Array.isArray(remaining) || remaining.includes(candidate)) throw new Error('Envelope temporarily unavailable');
+          }
           if (replySubject.test(message?.envelope?.subject) && message.size <= maxReplyBytes) {
             const raw = await client.fetchOne(String(candidate), {source: true}, {uid: true});
-            if (raw?.source?.length && raw.source.length <= maxReplyBytes) {
+            if (!raw?.source?.length) throw new Error('Incomplete reply');
+            if (raw.source.length <= maxReplyBytes) {
               const reply = await parseReply(raw.source);
               if (reply) await processReply(reply);
             }

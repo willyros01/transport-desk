@@ -834,7 +834,15 @@ async function renderSetup() {
     say($('#setup-sub'), SUBS[step]);
     if (!first) $('#setup-title').focus({preventScroll: true});
     window.scrollTo(0, 0);
-    if (step === 1) { $('#people-setup').append($('#people-panel')); $('#signin-settings').open = true; await loadPeople(); }
+    if (step === 1) {
+      $('#people-setup').append($('#people-panel'));
+      $('#signin-settings').open = true;
+      // A reachability check may have brought the wizard back from Finish.
+      // Keep it on People while the administrator completes the missing roles.
+      await api('/api/setup/wizard',{to:1});
+      if (sequence !== renderSequence || view !== 'setup') return;
+      await loadPeople();
+    }
     if (step === 3) return finish.enter();
   }
   fill[step]();
@@ -1190,7 +1198,9 @@ function paintOutbox(config) {
   $('#outbox').replaceChildren(...config.messages.slice(-20).reverse().map(item => { const line = node('li'); line.append(node('b', item.subject), node('div', item.status + ' · ' + item.to + ' · ' + item.role, 'meta')); return line; }));
 }
 $('#outbox-refresh').addEventListener('click', event => busy(event.currentTarget, $('#outbox-status'), 'Loading…', async () => paintOutbox(await api('/api/admin'))));
-$('#check-inbox').addEventListener('click', event => busy(event.currentTarget, $('#outbox-status'), 'Checking the inbox…', async () => { await api('/api/admin/check-inbox', {}); paintOutbox(await api('/api/admin')); }));
+$('#check-inbox').addEventListener('click', event => busy(event.currentTarget, $('#outbox-status'), 'Checking the inbox…', async () => { const result = await api('/api/admin/check-inbox', {});
+  paintOutbox(await api('/api/admin'));
+  say($('#outbox-status'),result?.error || (result?.lastChecked ? 'Inbox checked '+new Date(result.lastChecked).toLocaleString() : 'No inbox check recorded.'),result?.error ? 'error' : 'ok'); }));
 function settingsForm(selector, path, data, done) {
   $(selector).addEventListener('submit', event => {
     event.preventDefault();

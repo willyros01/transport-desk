@@ -168,6 +168,20 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       await shot(admin, '03-people-switch', 'People: the approver with a TD account has one switch: Email or In TD (never both).');
       assert(!(await ok(admin, '/api/setup')).operational, 'a changed approval channel pauses operations');
       await confirm();
+      await admin.locator('#menu button[data-view=setup]').tap();
+      await admin.locator('#setup .screen:not([hidden])').waitFor({state:'visible'});
+      await admin.locator('#menu button[data-view=people]').tap();
+      await admin.locator('#people-sort').selectOption('Approver');
+      assert((await admin.locator('#people-rows > .row').first().innerText()).includes('Approver'));
+      const heading = admin.locator('#people-panel .queue > details > summary');
+      await heading.tap();
+      assert(!await admin.locator('#people-rows').isVisible());
+      await heading.tap();
+      await admin.locator('#people > details > summary').tap();
+      await admin.locator('#mail-options input[name=certificates]').uncheck();
+      await admin.locator('#mail-options button').tap();
+      await text(admin,'#mail-options','Email choices saved.');
+      assert.equal((await ok(admin,'/api/admin/mail-options')).certificates,false);
       assert((await ok(admin, '/api/setup')).operational, 'one confirmation resumes');
     });
 

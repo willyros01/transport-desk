@@ -58,6 +58,38 @@ const get = id => access.accounts().find(u=>u.id===id);
   await reply(invitation.to,'APPROVE');
   assert.equal(decisions().length,1);
   console.log('PASS MIME reply, sender, denial reason, pause/resume and replay');
+  // Exercise the same envelope, cursor, MIME and signed-decision code as IMAP.
+  const second = require('node:crypto').randomUUID();
+  model.write(path.join(root,'requests',second+'.json'),{...model.getRequest(id).record,
+    id:second,transportId:'DEVK900002',approvals:[]});
+  mail.tick(); await flush();
+  const msg = out.find(m=>m.subject.startsWith('Approve DEVK900002'));
+  const subject = new URL(msg.text.match(/Approve: (mailto:\S+)/)[1]).searchParams.get('subject');
+  const folded = subject.slice(0,65)+'\r\n '+subject.slice(65);
+  const raw = Buffer.from(['From: '+msg.to,'Subject: '+folded,'','Reason: Tested'].join('\r\n'));
+  let next=2, unavailable=true, attempts=0;
+  class InboxFixture {
+    async connect() { this.mailbox={uidNext:next,uidValidity:1n}; }
+    async getMailboxLock(){return {release(){}};}
+    on(){} close(){}
+    async search(query){return query.header || query.uid !== '2:2' ? [] : [2];}
+    async fetchOne(uid,fields){
+      if(fields.source){attempts++;return unavailable ? {} : {source:raw};}
+      return {envelope:{subject:folded},size:raw.length};
+    }
+  }
+  const inbox=load('./inbox.cjs').createInbox({mailbox:'INBOX'},async parsed=>{
+    assert.equal(parsed.verb,'APPROVE');
+    await mail.receiveGateway(raw,Buffer.from('Bearer fixture'));
+  },InboxFixture);
+  await inbox.poll();next++;
+  assert((await inbox.poll()).error);
+  unavailable=false;
+  assert.equal((await inbox.poll()).error,null);
+  await inbox.poll();
+  assert.equal(attempts,2);
+  assert.equal(model.getRequest(second).record.approvals[0].reason,'Tested');
+  console.log('PASS folded signed subject and IMAP cursor retry');
   const file=path.join(root,'dummy-tms.json'),state=model.read(file);
   state.attempts.push({requestId:id,code:8,at:now});
   model.write(file,state);
