@@ -219,3 +219,9 @@ details.more > summary::-webkit-details-marker { display: none; }
   border-inline-start-width: 4px;
   box-shadow: 0 4px 18px #0003;
 }
+
+.transport-log { margin-top: .5em; }
+.transport-log table { width: 100%; border-collapse: collapse; margin-top: .5em; white-space: normal; }
+.transport-log th, .transport-log td { text-align: left; padding: .35em; border: 1px solid var(--line); overflow-wrap: anywhere; }
+.transport-log th { background: var(--soft); }
+#request-rows .row:has(.transport-log[open]) { grid-template-columns: minmax(0, 1fr); }

@@ -317,6 +317,58 @@ function paintWork() {
   page.dataset.ready = '1';
 }
 
+// Load SAP import log rows only when someone opens the drill-down.
+function makeTransportLog(ownerRow) {
+  const panel = node('details', '', 'more transport-log');
+  panel.hidden = true;
+  const heading = node('summary', 'SAP transport log (tp)');
+  const status = node('p', '', 'status');
+  status.setAttribute('role', 'status');
+  const entries = node('div');
+  panel.append(heading, status, entries);
+  let loading = false;
+  panel.addEventListener('toggle', async () => {
+    if (!panel.open || loading || panel.hidden) return;
+    loading = true;
+    entries.replaceChildren();
+    say(status, 'Loading the import log from SAP…');
+    try {
+      const {rows} = await api('/api/transport-log?request=' + encodeURIComponent(ownerRow.dataset.key));
+      if (!rows.length) {
+        say(status, 'SAP has no import log entries for this transport and target yet.');
+        return;
+      }
+      const table = node('table');
+      const header = table.createTHead().insertRow();
+      for (const label of ['SAP time', 'Target', 'Step', 'RC']) {
+        const column = node('th', label);
+        column.scope = 'col';
+        header.append(column);
+      }
+      const body = table.createTBody();
+      for (const entry of rows) {
+        const row = body.insertRow();
+        const stamp = String(entry.TRTIME ?? '');
+        const when = /^\d{14}$/.test(stamp)
+          ? stamp.slice(0,4) + '-' + stamp.slice(4,6) + '-' + stamp.slice(6,8) + ' ' +
+            stamp.slice(8,10) + ':' + stamp.slice(10,12) + ':' + stamp.slice(12,14)
+          : stamp;
+        const target = [entry.TARSYSTEM, entry.TRCLI].filter(Boolean).join('/');
+        for (const value of [when, target, entry.TRSTEP, entry.RETCODE]) {
+          put(row.insertCell(), value ?? '—');
+        }
+      }
+      entries.append(table);
+      say(status, '');
+    } catch (error) {
+      say(status, error.message + ' Close and reopen the log to retry.', 'error');
+    } finally {
+      loading = false;
+    }
+  });
+  return panel;
+}
+
 // My Approvals: what, where, who, why and when; overlap warning; Reject needs a reason.
 function paintHistory(key) {
   const panel = $('#'+key), records = work.requests.filter(item => item[key])
@@ -326,14 +378,15 @@ function paintHistory(key) {
   const date = value => value ? new Date(value).toLocaleString() : '';
   syncList(panel.querySelector('.history-list'), records, r => r.id, () => {
     const row = node('details','', 'more');
-    row.append(node('summary'),node('div'));
+    row.append(node('summary'), node('div'), makeTransportLog(row));
     return row;
   }, (row,r) => {
     const attempt = work.attempts.find(a => a.requestId === r.id);
     const operation = work.operations.find(o => o.requestId === r.id);
     put(row.firstChild,[r.transportId,r.routeLabel,r.statusText,date(attempt?.at || r.statusAt)].join(' · '));
     const event = (label,e) => e && [label,e.actorName || e.actorId,date(e.at),e.via,e.reason].filter(Boolean).join(' · ');
-    put(row.lastChild,[r.transportDescription, 'Requester · '+r.requesterName+' ('+r.requesterId+') · '+date(r.createdAt),
+    show(row.lastChild, Boolean(operation && ['imported', 'warnings', 'failed', 'uncertain'].includes(r.status)));
+    put(row.children[1],[r.transportDescription, 'Requester · '+r.requesterName+' ('+r.requesterId+') · '+date(r.createdAt),
       'SAP owner · '+(r.sapOwner || r.sapRequesterId || 'Unknown'), 'Reason · '+r.reason,
       'Scheduled · '+date(r.runAt), ...r.approvals.map(a=>event('Approved',a)), event('Rejected',r.rejection),
       event('Override',r.override),event('Withdrawn',r.cancellation),r.statusDetail,
@@ -431,7 +484,7 @@ function paintRequester() {
       if (withdraw.textContent === 'Withdraw') { put(withdraw, 'Confirm withdraw'); return; }
       busy(withdraw, right.lastChild, 'Withdrawing…', async () => { await api('/api/cancel', {id: row.dataset.key, reason: 'No longer needed'}); say(right.lastChild, ''); await refreshWork(); });
     });
-    text.append(node('span', '', 'tid'), ' ', node('span', '', 'desc'), node('div', '', 'meta'));
+    text.append(node('span', '', 'tid'), ' ', node('span', '', 'desc'), node('div', '', 'meta'), makeTransportLog(row));
     right.append(node('div', '', 'st'), withdraw, node('p', '', 'status'));
     row.append(text, right);
     return row;
@@ -442,6 +495,8 @@ function paintRequester() {
     put(status, record.statusText);
     status.className = 'st ' + ({imported: 'ok', warnings: 'ok', waiting: 'wait', failed: 'no', rejected: 'no', uncertain: 'no', importing: 'run'}[record.status] || '');
     status.title = record.statusDetail || '';
+    show(text.lastElementChild, ['imported', 'warnings', 'failed', 'uncertain'].includes(record.status) &&
+      work.operations.some(operation => operation.requestId === record.id));
     show(right.children[1], ['waiting', 'due', 'scheduled'].includes(record.status));
   }, 'You have not requested any imports yet.');
 }

@@ -281,6 +281,13 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       await maria.locator('#processed > summary').tap();
       await maria.locator('#processed details summary',{hasText:tA}).tap();
       await text(maria,'#processed','RC 0');
+      const historyRow = maria.locator('#processed details[data-key]', {hasText:tA});
+      const log = historyRow.locator('.transport-log');
+      await log.locator('summary').tap();
+      const sapEntry = log.locator('tbody tr').first();
+      await sapEntry.waitFor();
+      assert.match((await sapEntry.locator('td').allTextContents()).at(-1), /^0+$/);
+      await log.locator('summary').tap();
       await text(pat,'#reviewed','RC 0',30000);
       await alice.evaluate(() => window.scrollTo(0, 0));
       for (const more of await alice.locator('.more-rows', {hasText: 'Show fewer'}).all()) await more.tap(); // back to the normal state
