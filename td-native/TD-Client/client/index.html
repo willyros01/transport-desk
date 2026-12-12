@@ -28,7 +28,13 @@
     </div>
   </header>
   <main>
-    <p id="banner" class="banner" role="status" hidden><span></span> <button type="button" class="link" id="banner-action" hidden>Review and confirm</button></p>
+    <aside id="banner" class="banner" aria-labelledby="pause-heading" hidden>
+      <div role="status">
+        <h2 id="pause-heading" hidden>Operations paused</h2>
+        <p id="pause-reason"></p>
+      </div>
+      <button type="button" id="banner-action" hidden>Review and resume</button>
+    </aside>
     <p id="message" class="status" role="status" hidden></p>
 
     <section id="first-start" class="page" hidden>

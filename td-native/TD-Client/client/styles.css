@@ -202,3 +202,20 @@ details.more > summary::-webkit-details-marker { display: none; }
   #people-panel .row.people .line { gap:2px 10px; }
   #people-panel .row.people .actions { gap:6px; }
 }
+
+#pause-reason { margin: 0; overflow-wrap: anywhere; }
+#pause-heading { margin: 0 0 .25em; font-size: 1.15em; }
+#banner-action { margin-top: .65em; }
+.banner.pause-recovery {
+  position: fixed;
+  z-index: 7;
+  inset-inline-end: max(1rem, env(safe-area-inset-right));
+  inset-block-end: calc(4.5rem + env(safe-area-inset-bottom));
+  width: min(29rem, calc(100% - 2rem));
+  max-height: 45vh;
+  overflow: auto;
+  margin: 0;
+  border: 1px solid var(--orange);
+  border-inline-start-width: 4px;
+  box-shadow: 0 4px 18px #0003;
+}

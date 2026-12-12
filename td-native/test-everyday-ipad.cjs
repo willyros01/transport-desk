@@ -167,9 +167,15 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       await fitsEverySize(admin, 'People', ipad.viewport);
       await shot(admin, '03-people-switch', 'People: the approver with a TD account has one switch: Email or In TD (never both).');
       assert(!(await ok(admin, '/api/setup')).operational, 'a changed approval channel pauses operations');
-      await confirm();
-      await admin.locator('#menu button[data-view=setup]').tap();
-      await admin.locator('#setup .screen:not([hidden])').waitFor({state:'visible'});
+      const recovery = admin.getByRole('button', {name:'Review and resume'});
+      await recovery.waitFor();
+      await admin.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      const bounds = await recovery.boundingBox();
+      assert(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 1180, 'review button stays on screen while scrolled');
+      await recovery.tap();
+      await admin.getByRole('button', {name:'Confirm changes and resume', exact:true}).waitFor();
+      await admin.locator('#setup-start').tap({timeout:20000});
+      await recovery.waitFor({state:'hidden'});
       await admin.locator('#menu button[data-view=people]').tap();
       await admin.locator('#people-sort').selectOption('Approver');
       assert((await admin.locator('#people-rows > .row').first().innerText()).includes('Approver'));

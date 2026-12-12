@@ -130,14 +130,23 @@ function showPage(name) {
   if (name !== 'transports') { decided.clear(); say($('#decision-feedback'),''); }
   if (name === 'people') $('#people-home').append($('#people-panel'));
   window.scrollTo(0, 0);
+  paintBanner();
 }
-function paintBanner() {
-  const banner = $('#banner'), admin = session?.user?.admin, locked = setup && !setup.operational;
-  const text = !session?.user || !locked ? '' : setup.startupRunning ? 'TD is checking SAP and email after a restart. Imports and approvals wait until it finishes.' :
-    admin ? (setup.commissioned ? setup.lockReason : '') : setup.lockReason || 'Transport Desk is paused until an administrator confirms the setup.';
-  show(banner, Boolean(text));
-  put(banner.firstChild, text);
-  show($('#banner-action'), Boolean(admin && setup?.commissioned && locked && !setup.startupRunning && view !== 'setup'));
+function paintBanner(current = setup) {
+  const banner = $('#banner');
+  const admin = session?.user?.admin;
+  const locked = Boolean(current && !current.operational);
+  const reviewing = view === 'setup' && shown === 3;
+  const recovery = Boolean(admin && current?.commissioned && locked && !current.startupRunning && !reviewing);
+  const text = !session?.user || !locked ? '' : current.startupRunning
+    ? 'TD is checking SAP and email after a restart. Imports and approvals wait until it finishes.'
+    : admin ? (current.commissioned && !reviewing ? current.lockReason : '')
+      : current.lockReason || 'Transport Desk is paused until an administrator confirms the setup.';
+  banner.classList.toggle('pause-recovery', recovery);
+  show($('#pause-heading'), recovery);
+  show(banner, Boolean(text) || recovery);
+  put($('#pause-reason'), text);
+  show($('#banner-action'), recovery);
 }
 async function initialize() {
   session = await api('/api/session');
@@ -829,6 +838,7 @@ async function renderSetup() {
   if (step !== shown) {
     const first = shown === -1;
     shown = step;
+    paintBanner();
     for (const screen of $$('#setup .screen')) show(screen, Number(screen.dataset.step) === step);
     put($('#setup-title'), STEPS[step]);
     say($('#setup-sub'), SUBS[step]);
@@ -1248,6 +1258,14 @@ async function tick() {
   if (session?.user && view === 'transports') {
     if (!quiet() && (document.hidden || live.touching || Date.now()-live.lastUse < 10000)) { schedule(1000); return; }
     await refreshWork().then(() => notice(), notice);
+  } else if (session?.user?.admin && ['people', 'reports', 'setup'].includes(view) && !document.hidden) {
+    const currentView = view;
+    try {
+      const current = await api('/api/setup');
+      if (view === currentView) paintBanner(current);
+    } catch {
+      // Keep the last known pause visible until the server replies.
+    }
   }
   schedule(Date.now() - live.lastUse > 120000 ? live.idle : live.active);
 }
