@@ -1,0 +1,21 @@
+name: TD Owner passphrase regression
+on:
+  push:
+    branches: [td-owner-passphrase-fix]
+permissions:
+  contents: read
+jobs:
+  owner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: td-native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-save playwright
+      - run: npx playwright install --with-deps webkit
+      - run: node test-owner-passphrase.cjs

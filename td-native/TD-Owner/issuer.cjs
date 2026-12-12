@@ -42,7 +42,17 @@ function prepareProduct(store, product) {
 function issueUnlocked(store, passphrase, issuedTo, days=0) {
  if (!Number.isInteger(days)||days<0||days>3650||typeof issuedTo!=='string'||!issuedTo.trim()||issuedTo.length>160)throw Error('Enter organization and validity 0–3650 days.');
  const info=JSON.parse(fs.readFileSync(path.join(store,'owner-public.json')));
- const key=crypto.createPrivateKey({key:fs.readFileSync(path.join(store,'owner-private.pem')),format:'pem',passphrase});
+ const encryptedKey = fs.readFileSync(path.join(store, 'owner-private.pem'));
+ let key;
+ try {
+   key = crypto.createPrivateKey({key: encryptedKey, format: 'pem', passphrase});
+ } catch (error) {
+   if (error.code === 'ERR_OSSL_BAD_DECRYPT' || error.code === 'ERR_OSSL_EVP_BAD_DECRYPT' ||
+       /bad decrypt/i.test(error.message)) {
+     throw new Error('Could not unlock the existing Owner key. Enter the passphrase used when that key was created, including any spaces.');
+   }
+   throw error;
+ }
  const actual=crypto.createPublicKey(key).export({format:'pem',type:'spki'});
  if(actual!==info.publicKey)throw Error('Owner key pair does not match.');
  const base={product:'TD',version:2,keyId:info.keyId,licenseId:crypto.randomUUID(),issuedTo:issuedTo.trim(),notBefore:new Date(Date.now()-60000).toISOString(),issuedAt:new Date().toISOString(),expiresAt:days?new Date(Date.now()+days*86400000).toISOString():null};

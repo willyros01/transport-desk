@@ -37,7 +37,7 @@ const revealPasswords = (() => {
   const scan = root => { if (root.matches?.('input[type=password]')) fit(root); root.querySelectorAll?.('input[type=password]').forEach(fit); };
   scan(document);
   // Sent or cleared: the password is hidden again, so it is never left on screen and password managers see it.
-  for (const type of ['submit', 'reset']) document.addEventListener(type, event => { for (const input of event.target.querySelectorAll?.('input[data-reveal]') || []) input.tdHide?.(); }, true);
+  for (const type of ['submit', 'reset']) document.addEventListener(type, event => { if (type === 'submit' && event.target.closest?.('#owner')) return; for (const input of event.target.querySelectorAll?.('input[data-reveal]') || []) input.tdHide?.(); }, true);
   new MutationObserver(records => { for (const record of records) for (const added of record.addedNodes) if (added.nodeType === 1) scan(added); })
     .observe(document.documentElement, {childList: true, subtree: true});
   return scan;
@@ -88,7 +88,37 @@ let component = '', busy = false, refresh = async () => {};
 
 // ---- TD Owner ------------------------------------------------------------------------------
 async function status(){const s=await invoke('owner-status');$('status').textContent=s.initialized?'Existing owner authority detected.':'No owner authority yet.';$('create').hidden=s.initialized;$('prepare').hidden=!s.initialized;$('issue').hidden=!s.initialized}
-for(const [id,action] of [['create','owner-create'],['prepare','owner-export'],['issue','owner-issue']])$(id).addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget,button=sendButton(form);if(button.disabled)return;button.disabled=true;feedback(button,'Processing…');try{const r=await invoke(action,Object.fromEntries(new FormData(form)));form.reset();if(r.authority)$('authorityOut').value=r.authority;if(r.license){$('result').hidden=false;$('key').value=r.license;$('adminKey').value=r.admin}await status();feedback(button,'');feedback(form.hidden?$('status'):button,'Completed successfully.')}catch(e){feedback(button,String(e),true)}finally{button.disabled=false}});
+for (const [id, action] of [['create', 'owner-create'], ['prepare', 'owner-export'], ['issue', 'owner-issue']]) {
+  $(id).addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = sendButton(form);
+    if (button.disabled) return;
+
+    // Capture the entered passphrase before changing the input type.
+    const input = Object.fromEntries(new FormData(form));
+    for (const field of form.querySelectorAll('input[data-reveal]')) field.tdHide?.();
+    button.disabled = true;
+    feedback(button, 'Processing…');
+    try {
+      const result = await invoke(action, input);
+      form.reset();
+      if (result.authority) $('authorityOut').value = result.authority;
+      if (result.license) {
+        $('result').hidden = false;
+        $('key').value = result.license;
+        $('adminKey').value = result.admin;
+      }
+      await status();
+      feedback(button, '');
+      feedback(form.hidden ? $('status') : button, 'Completed successfully.');
+    } catch (error) {
+      feedback(button, String(error).replace(/^Error: /, ''), true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
 for(const [button,field] of [['copyLicense','key'],['copyAdmin','adminKey']])$(button).onclick=async()=>{const el=$(field);el.focus();el.select();try{await navigator.clipboard.writeText(el.value);feedback($(button),'Key copied successfully.')}catch{feedback($(button),'Key selected. Press Ctrl+C or Command+C to copy.')}};
 
 // ---- TD Simulator ----------------------------------------------------------------------------
