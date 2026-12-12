@@ -83,8 +83,9 @@ function createPeople({commission, mail, publicOrigin}) {
     const user = await access.saveUser({...who, name: existing?.name || who.name, sapUserId: who.sapUserId || existing?.sapUserId || '', enabled: true,
       admin: existing?.admin === true || role === 'admin', permissions: role === 'admin' ? existing?.permissions || {} : grant(existing?.permissions, role),
       approvalChannel: role === 'approver-td' && !(existing && isApprover(existing)) ? 'email' : existing?.approvalChannel, invite: true}, actor);
-    if (user.authType === 'local' && !identities.hasPassword(user.id) && !existing) sendLink(user);
-    return settled({added: user.id, ...list(actor)});
+    const invitationQueued = user.authType === 'local' && !existing?.enabled && !identities.hasPassword(user.id);
+    if (invitationQueued) sendLink(user);
+    return settled({added: user.id, invitationQueued, ...list(actor)});
   }
   async function extend(input, actor) {
     const target = person(input.id);

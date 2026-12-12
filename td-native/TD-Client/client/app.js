@@ -681,7 +681,7 @@ $('#add-person').addEventListener('submit', event => {
     paintPeople();
     const added = people.people.find(person => person.id === people.added);
     say($('#add-person-status'), 'Added ' + (added ? (added.authType === 'local' ? added.id : added.email) : first) + '.' +
-      (added?.authType === 'local' && !added.passwordSet ? ' TD emails a link to set the password.' : ''), 'ok');
+      (people.invitationQueued ? ' TD emails a link to set the password.' : ''), 'ok');
     await refreshSetupStatus();
   });
 });
