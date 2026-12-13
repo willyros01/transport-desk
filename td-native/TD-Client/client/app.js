@@ -849,9 +849,11 @@ $('#add-person').addEventListener('submit', event => {
     untouch(f.login, f.second);
     paintPeople();
     const added = people.people.find(person => person.id === people.added);
-    say($('#add-person-status'), 'Added ' + (added ? (added.authType === 'local' ? added.id : added.email) : first) + '.' +
-      (people.invitationQueued ? ' TD emails a link to set the password.' : ''), 'ok');
-    await refreshSetupStatus();
+    const confirmation = 'Added ' + (added ? (added.authType === 'local' ? added.id : added.email) : first) + '.' +
+      (people.invitationQueued ? ' TD emails a link to set the password.' : '');
+    say($('#add-person-status'), confirmation, 'ok');
+    await refreshSetupStatus().catch(() =>
+      say($('#add-person-status'), confirmation + ' Reload the page to refresh the setup status.', 'ok'));
   });
 });
 $('#link-person').addEventListener('submit', event => {
@@ -882,8 +884,9 @@ $('#sso-form').addEventListener('submit', event => {
   busy($('#sso-save'), $('#sso-status'), 'Saving and testing company sign-in…', async () => {
     await api('/api/admin/sso-setup', Object.fromEntries(new FormData(form)));
     form.elements.clientSecret.value = '';
-    await loadPeople();
-    say($('#sso-status'), 'Company sign-in saved and connection verified.', 'ok');
+    const confirmation = 'Company sign-in saved and connection verified.';
+    say($('#sso-status'), confirmation, 'ok');
+    await loadPeople().catch(() => say($('#sso-status'), confirmation + ' Reload the page to refresh People.', 'ok'));
   });
 });
 
