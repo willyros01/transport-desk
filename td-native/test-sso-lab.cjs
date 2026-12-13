@@ -111,31 +111,27 @@ async function main() {
     TD_TLS_KEY: path.join(configDir,'tls/server.key'), TD_TLS_CERT: path.join(configDir,'tls/server.crt'), TD_SERVER_CA_CERT: definition.ca}});
   await until(async () => {try {return (await req(origin+'/api/session')).ok;} catch {return false;}});
   assert.equal((await req(origin)).headers.get('location'),'/auth/silent');
-  const begin = await req(origin+'/auth/login?verify=1');
-  assert.equal(begin.status,302);
-  let url = begin.headers.get('location');
-  let posted = false;
-  for (let i = 0; i < 16; i++) {
-    const response = await req(url);
-    const next = response.headers.get('location');
-    if (next) { url = new URL(next,url).href; continue; }
-    if (url.startsWith(issuer) && response.status === 200 && !posted) {
-      const html = await response.text();
-      const csrf = html.match(/name="csrf" value="([^"]+)"/)?.[1];
-      assert(csrf, 'login form must provide a CSRF token');
-      const result = await req(url,{method:'POST',headers:{Origin:issuer,'Content-Type':'application/x-www-form-urlencoded'},
-        body:new URLSearchParams({csrf,email,password,otp:code()})});
-      assert.ok(result.headers.get('location'), 'valid lab credentials should continue OIDC login');
-      url = new URL(result.headers.get('location'),url).href;
-      posted = true;
-      continue;
-    }
-    assert.equal(response.status,200,await response.clone().text());
-    assert.equal((await (await req(origin+'/api/session')).json()).user,'TEST');
-    break;
+  const {chromium} = require('playwright');
+  const browser = await chromium.launch({executablePath: process.env.TD_CHROMIUM || undefined,
+    headless:true, args:['--no-sandbox']});
+  try {
+    const page = await browser.newPage({ignoreHTTPSErrors:true});
+    await page.goto(origin+'/auth/login?verify=1');
+    await page.getByLabel('Email').fill(email);
+    await page.getByLabel('Password').fill(password);
+    await page.getByLabel('Authenticator code').fill(code());
+    // Submit the real form so the browser applies the document's referrer policy.
+    const submitted = page.waitForResponse(response => response.url().startsWith(issuer+'/lab-login/') &&
+      response.request().method() === 'POST');
+    await page.getByRole('button', {name:'Sign in', exact:true}).click();
+    const result = await submitted;
+    assert.equal(result.status(),303,'the Simulator must accept a browser form submission');
+    await page.waitForURL(origin+'/');
+    assert.equal((await (await page.request.get(origin+'/api/session')).json()).user,'TEST');
+    assert.equal((await page.request.get(origin+'/api/fresh')).status(),200,'TD accepts the verified fresh MFA claim');
+  } finally {
+    await browser.close();
   }
-  assert(posted && cookies.has('td_session'), 'TD must establish an authenticated company session');
-  assert.equal((await req(origin+'/api/fresh')).status,200,'TD accepts the verified fresh MFA claim');
   await action(configDir,'sso-switch',{enabled:false});
   await until(async () => !(await action(configDir,'sso-status',{})).ready);
   await until(async () => (await req(origin+'/auth/login')).headers.get('location') === '/?local=1');

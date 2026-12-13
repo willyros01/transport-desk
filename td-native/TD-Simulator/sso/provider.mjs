@@ -37,9 +37,10 @@ const provider = new Provider(config.issuer, {
 });
 const handler = provider.callback();
 function content(response, status, body) {
+  // Keep the Origin header on the same-origin form POST without sending a cross-origin referrer.
   response.writeHead(status, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
-    'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"});
+    'Referrer-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${new URL(config.callback).href}; frame-ancestors 'none'`});
   response.end(body);
 }
 function page(response, uid, message = '') {
