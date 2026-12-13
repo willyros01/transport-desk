@@ -9,11 +9,12 @@ const {spawn} = require('node:child_process');
 const {once} = require('node:events');
 const {setTimeout: wait} = require('node:timers/promises');
 const installed = process.env.TD_INSTALLED_ROOT ? path.resolve(process.env.TD_INSTALLED_ROOT) : null;
-const simulatorRoot = installed ? path.join(installed,'simulator','application') : path.join(__dirname,'TD-Simulator');
+const simulatorPayload = process.env.TD_INSTALLED_SIMULATOR || (installed && path.join(installed,'simulator'));
+const simulatorRoot = simulatorPayload ? path.join(simulatorPayload,'application') : path.join(__dirname,'TD-Simulator');
 const clientRoot = installed ? path.join(installed,'client','application','client') : path.join(__dirname,'TD-Client','client');
 const serverRoot = installed ? path.join(installed,'server','application','server') : path.join(__dirname,'TD-Server','server');
 const {action, ACR, base32} = require(path.join(simulatorRoot,'sso/setup.cjs'));
-const nativeRuntime = installed && path.join(installed,'simulator','runtime',process.arch);
+const nativeRuntime = simulatorPayload && path.join(simulatorPayload,'runtime',process.arch);
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'td-oidc-'));
 const configDir = path.join(root, 'sso');
 const issuer = 'https://127.0.0.1:17882';
@@ -111,9 +112,9 @@ async function main() {
     TD_TLS_KEY: path.join(configDir,'tls/server.key'), TD_TLS_CERT: path.join(configDir,'tls/server.crt'), TD_SERVER_CA_CERT: definition.ca}});
   await until(async () => {try {return (await req(origin+'/api/session')).ok;} catch {return false;}});
   assert.equal((await req(origin)).headers.get('location'),'/auth/silent');
-  const {chromium} = require('playwright');
-  const browser = await chromium.launch({executablePath: process.env.TD_CHROMIUM || undefined,
-    headless:true, args:['--no-sandbox']});
+  const {chromium, webkit} = require('playwright');
+  const browser = await (process.env.TD_SSO_BROWSER === 'webkit' ? webkit.launch() : chromium.launch({
+    executablePath: process.env.TD_CHROMIUM || undefined, headless:true, args:['--no-sandbox']}));
   try {
     const page = await browser.newPage({ignoreHTTPSErrors:true});
     await page.goto(origin+'/auth/login?verify=1');
