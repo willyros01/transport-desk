@@ -10,13 +10,32 @@ Use this same order after restarting all three components.
 
 ## First-time setup
 
-Add an optional **Company sign-in** panel to TD Simulator. Leave it off by default. The panel shows provider status, issuer URL, client ID, registered callback, trust status and lab accounts. Provide a persistent **SSO On/Off** switch and controls to rotate the client secret, end a session, disable a user and enroll a second factor. Show the initial secret once. Keep these controls on the simulator host and outside the public sign-in pages.
+Add an optional **Company sign-in** panel to TD Simulator. Leave it off by default. The panel shows provider status, the licensed organization’s display name, provider type, issuer URL, client ID, registered callback, trust status and lab accounts. Provide a persistent **SSO On/Off** switch and controls to rotate the client secret, end a session, disable a user and enroll a second factor. Show the initial secret once. Keep these controls on the simulator host and outside the public sign-in pages.
 
 1. In the simulator, enter the same public client address TD uses. Register exactly its origin plus /auth/callback. For a single Mac the current default is https://localhost:8765/auth/callback. Use a reachable HTTPS hostname on a shared network.
 2. Start a dedicated OpenID Connect provider managed by the simulator. Use a standards-based provider such as Keycloak with a separate lab realm and persistent private data. Bind only to loopback unless an administrator explicitly selects LAN access. Use a dedicated hostname and trusted certificate matching it. Both TD Server and the client browser must trust the issuer. Turn the switch On and wait for SSO ready. Use TD Setup to verify discovery, then verify sign-in from the browser.
 3. In TD Setup select the existing generic OpenID Connect option. Enter issuer, client ID and secret. Leave Entra and Graph directory settings empty. Keep a local administrator for recovery.
 4. Create the lab user with a verified lab email and enroll the same login under TD People. Keep SAP logon mapping and route permissions in TD. A lab user with no matching TD account receives no permissions.
 5. Sign in at the provider once, then open TD in the same browser profile. Test silent login. After TD sign-out, test the separate provider logout control to clear company sign-in as well.
+
+## Provider setup sheet and company identity
+
+TD Simulator behaves as a standalone company identity provider. TD Server uses the same configuration screen, discovery, token validation, account mapping and availability checks for every configured provider. The Simulator's On/Off switch starts or stops its HTTPS identity provider. TD observes ordinary OIDC availability and receives no simulator flag or control API.
+
+Use the organization name from the activated TD Server license (`issuedTo`) as the display name of the simulated company. The server already exposes this verified display field in its license status. For first-time setup, the administrator copies the company name from TD into TD Simulator. This also works when the Simulator must start before the Server. The license name does not determine an email domain, Microsoft tenant, issuer URL or identity proof. The administrator chooses an isolated lab domain and enrolls test users with that domain. Keep the issuer stable if the organization display name changes.
+
+| Setup value | Who supplies it |
+|---|---|
+| Company name | The activated TD Server license supplies the display name. The administrator copies the name into the Simulator. |
+| Provider type | TD Simulator displays OpenID Connect (OIDC). The administrator selects the existing OpenID Connect option in TD. |
+| Issuer URL | TD Simulator displays its exact HTTPS issuer URL, including any realm path. Discovery publishes the provider endpoints and signing keys. |
+| Application client ID and client secret | TD Simulator registers a confidential client and supplies its ID and secret. The administrator enters them in the standard TD SSO form. |
+| Redirect URI | TD displays the exact callback from the TD Client public address. The administrator registers it in TD Simulator. |
+| Email domain and test users | The administrator configures an isolated lab domain and test identities at the provider. Users are enrolled under TD People using their verified login email. |
+| MFA assurance value | The Simulator displays the OIDC assurance value it can assert after MFA. The administrator enters it only when testing TD's production-route MFA policy. |
+| Certificate trust | The Simulator displays the issuer hostname and trust setup for TD Server and the browser. |
+
+Provide individual copy controls for setup values. Keep the client secret masked and separate from any copy-all settings. Keep the signed license key, owner key and company credentials out of the Simulator. The company name is branding. User trust comes from the configured issuer, its verified token and the TD account mapping.
 
 ## Automatic sign-in and restart behavior
 
