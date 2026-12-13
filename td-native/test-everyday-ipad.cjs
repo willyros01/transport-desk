@@ -139,6 +139,16 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       const mine = (await ok(alice, '/api/dev')).requests;
       for (const [key, id] of [['tA', tA], ['tB', tB], ['tD', tD]]) ids[key] = mine.find(record => record.transportId === id).id;
       await text(alice, '#request-rows', 'Waiting for ');
+      const adminPeople = await ok(admin, '/api/admin/people');
+      const adminAccount = adminPeople.people.find(person => person.id === 'WROSALES');
+      assert.deepEqual(adminAccount.roles, ['Administrator'], 'the administrator has no Approver role');
+      const adminView = (await ok(admin, '/api/dev')).requests.find(record => record.id === ids.tA);
+      assert(adminView, 'the administrator can view the pending request');
+      assert.equal(adminView.canReview, false, 'viewing a request does not grant approval');
+      assert(!adminView.statusText.toLowerCase().includes(adminAccount.name.toLowerCase()), 'the administrator is not named in the approver list');
+      const denied = await api(admin, '/api/approve', {id: ids.tA,
+        role: 'Transport Approver', decision: 'approve'});
+      assert.equal(denied.status, 403, 'the server refuses an approval by an administrator without the role');
       assert(await alice.locator('#request-send').isVisible() && await alice.locator('#request-status').isVisible(), 'the message stays next to its button');
     });
 
