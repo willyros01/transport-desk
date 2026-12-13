@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Transport Desk</title><link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
-<header class="shell"><img src="td-approved-logo.png" alt="Transport Desk"><h1 id="title">Transport Desk</h1><span class="top-right">0.5.6.2 · <button id="textSize" type="button" class="link" aria-label="Text size">A</button></span></header>
+<header class="shell"><img src="td-approved-logo.png" alt="Transport Desk"><h1 id="title">Transport Desk</h1><span class="top-right">0.5.6.3 · <button id="textSize" type="button" class="link" aria-label="Text size">A</button></span></header>
 <main>
 <p id="notice" role="status">Checking application…</p>
 <section id="owner" hidden><h2>Owner licensing</h2><p id="status"></p>
@@ -20,6 +20,43 @@
  <p class="meta">RFC user TDLAB · <span id="simPassword">password set in TD setup</span> · checked every 5 seconds<span id="simResetWrap" hidden> · <button id="simReset" type="button" class="link">Reset TDLAB password</button></span></p>
  <div id="simConfirm" class="confirm" hidden><span>TD’s next logon as TDLAB will set a new password. Reset it?</span><button id="simResetYes" type="button" class="btn2">Reset password</button><button id="simResetNo" type="button" class="link">Cancel</button></div>
  <div id="simActions" class="actions"><button id="simStart" type="button" class="btn" hidden>Start</button><button id="simStop" type="button" class="btn2" hidden>Stop</button><button id="simGenerate" type="button" class="btn2" hidden>Add 20 test transports</button><button id="simOrganizer" type="button" class="btn2" hidden>Open Transport Organizer</button></div>
+ <details><summary>Company sign-in (SSO)</summary>
+  <p id="ssoState" role="status">Checking SSO…</p>
+  <button id="ssoToggle" type="button" class="btn2" disabled>Turn SSO on</button>
+  <p>For lab use. Start Simulator first and wait for SSO ready before starting Server and Client.</p>
+  <form id="ssoSetup" class="card">
+   <label>Company name from the TD license<input name="organization" maxlength="120" required></label>
+   <label>HTTPS issuer address<input name="issuer" type="url" value="https://127.0.0.1:8782" required></label>
+   <label>Listener IP address<input name="bind" value="127.0.0.1" required></label>
+   <label>TD callback URL<input name="callback" type="url" value="https://localhost:8765/auth/callback" required></label>
+   <label>Lab email domain<input name="domain" value="company.test" required></label>
+   <p>Enter an email and password to create or update a lab account.</p>
+   <label>Lab email<input name="email" type="email" autocomplete="off"></label>
+   <label>Lab password<input name="password" type="password" minlength="12" maxlength="200" autocomplete="new-password"></label>
+   <label><input name="mfa" type="checkbox"> Require an authenticator code for this account</label>
+   <button class="btn">Save SSO setup</button>
+  </form>
+  <div id="ssoSheet" hidden>
+   <h3>OpenID Connect setup values</h3>
+   <p>Copy these values into TD Client → People → Sign-in settings. Trust the public CA in the operating system or browser for each TD device and restart Server before testing.</p>
+   <label>Issuer<input id="ssoIssuer" readonly></label>
+   <label>Client ID<input id="ssoClientId" readonly></label>
+   <label>Registered callback<input id="ssoCallback" readonly></label>
+   <label>Production MFA assurance value (optional)<input id="ssoAcr" readonly></label>
+   <label>Public CA certificate file<input id="ssoCa" readonly></label>
+   <label>Lab account<select id="ssoAccount"></select></label>
+   <button id="ssoUserToggle" type="button" class="btn2">Disable account</button>
+   <button id="ssoEndSessions" type="button" class="btn2">End provider sessions</button>
+   <button id="ssoRotate" type="button" class="btn2">Rotate client secret</button>
+   <button id="ssoReveal" type="button" class="btn2">Show setup secrets</button>
+   <div id="ssoSecrets" hidden>
+    <label>Client secret<input id="ssoClientSecret" readonly></label>
+    <label>Authenticator manual setup key<input id="ssoOtp" readonly></label>
+   </div>
+  </div>
+  <p id="ssoFeedback" role="status"></p>
+ </details>
+
 </section>
 
 <section id="service" hidden>

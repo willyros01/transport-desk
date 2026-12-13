@@ -146,7 +146,88 @@ function showSim(s) {
   show($('simOrganizer'), !!s.running);
 }
 async function simStatus() { const s = await invoke('sim-status'); showSim(s); return s.running; }
+async function simulatorSso() {
+  const form = $('ssoSetup'), toggle = $('ssoToggle'), feedback = $('ssoFeedback');
+  let saved;
+  function paint(status, fill = false) {
+    saved = status;
+    toggle.disabled = !status.configured;
+    setText(toggle, status.enabled ? 'Turn SSO off' : 'Turn SSO on');
+    setText($('ssoState'), !status.enabled ? 'SSO off' : status.ready ? 'SSO ready' : 'SSO on · waiting for provider');
+    show($('ssoSheet'), status.configured);
+    if (!status.configured || !fill) return;
+    for (const name of ['organization','issuer','bind','callback','domain']) form.elements[name].value = status[name];
+    for (const [id, name] of [['ssoIssuer','issuer'],['ssoClientId','clientId'],['ssoCallback','callback'],['ssoAcr','acr'],['ssoCa','ca']])
+      $(id).value = status[name];
+    const previous = $('ssoAccount').value;
+    $('ssoAccount').replaceChildren(...status.users.map(user => new Option(user.email + (user.disabled ? ' (disabled)' : ''), user.email)));
+    if (status.users.some(user => user.email === previous)) $('ssoAccount').value = previous;
+    paintAccount();
+  }
+  async function run(operation) {
+    setText(feedback, '');
+    try { await operation(); }
+    catch (error) { setText(feedback, String(error)); }
+  }
+  function hideSecrets() {
+    show($('ssoSecrets'), false);
+    $('ssoClientSecret').value = '';
+    $('ssoOtp').value = '';
+    setText($('ssoReveal'), 'Show setup secrets');
+  }
+  function paintAccount() {
+    const user = saved?.users?.find(item => item.email === $('ssoAccount').value);
+    setText($('ssoUserToggle'), user?.disabled ? 'Enable account' : 'Disable account');
+  }
+  $('ssoUserToggle').onclick = () => run(async () => {
+    const user = saved.users.find(item => item.email === $('ssoAccount').value);
+    if (!user) return;
+    hideSecrets();
+    paint(await invoke('sso-user', {email: user.email, disabled: !user.disabled}), true);
+    setText(feedback, user.disabled ? 'Lab account enabled.' : 'Lab account disabled.');
+  });
+  $('ssoRotate').onclick = () => run(async () => {
+    if (!window.confirm('Replace the provider client secret? Update TD sign-in settings with the new secret.')) return;
+    hideSecrets();
+    paint(await invoke('sso-rotate'), true);
+    setText(feedback, 'Client secret rotated. Show the new secret and update TD sign-in settings.');
+  });
+  $('ssoEndSessions').onclick = () => run(async () => {
+    hideSecrets();
+    paint(await invoke('sso-end-sessions'), true);
+    setText(feedback, 'The provider is restarting to end its sign-in sessions.');
+  });
+  form.onsubmit = event => {
+    event.preventDefault();
+    return run(async () => {
+      hideSecrets();
+      const input = Object.fromEntries(new FormData(form));
+      input.mfa = form.elements.mfa.checked;
+      paint(await invoke('sso-setup', input), true);
+      form.elements.password.value = '';
+      setText(feedback, 'SSO setup saved.');
+    });
+  };
+  toggle.onclick = () => run(async () => {
+    hideSecrets();
+    paint(await invoke('sso-switch', {enabled: !saved.enabled}));
+  });
+  $('ssoAccount').onchange = () => {hideSecrets();paintAccount();};
+  $('ssoReveal').onclick = () => run(async () => {
+    if (!$('ssoSecrets').hidden) return hideSecrets();
+    const secrets = await invoke('sso-secret', {email: $('ssoAccount').value});
+    $('ssoClientSecret').value = secrets.clientSecret;
+    $('ssoOtp').value = secrets.otp;
+    show($('ssoSecrets'), true);
+    setText($('ssoReveal'), 'Hide setup secrets');
+  });
+  await run(async () => paint(await invoke('sso-status'), true));
+  setInterval(() => {
+    if (!document.hidden) invoke('sso-status').then(status => paint(status)).catch(() => {});
+  }, 2500);
+}
 function simulatorWindow() {
+  simulatorSso().catch(() => {});
   const group = $('simActions');
   refresh = () => simStatus().catch(error => { setText($('simMessage'), 'Could not check the simulator: ' + error); show($('simMessage'), true); });
   // The window shows what is really happening, also when nothing is pressed.

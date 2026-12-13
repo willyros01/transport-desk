@@ -31,6 +31,8 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
   fs.mkdirSync(noticeDirectory, {recursive: true, mode: 0o700});
   const adminDirectory = path.join(directory, 'admin-alerts');
   fs.mkdirSync(adminDirectory, {recursive: true, mode: 0o700});
+  const batchDirectory = path.join(directory, 'batches');
+  fs.mkdirSync(batchDirectory, {recursive: true, mode: 0o700});
   let noticeDeliveryRunning = false;
 
   function connectMailbox() {
@@ -236,7 +238,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
         if (!approver || channel(approver) !== 'email') continue;
         const next = decision === 'rejected' ? 'The requester has been told. Nothing will be imported.' :
           approved ? 'It imports automatically ' + importAt + '. You will get the result by email.' : 'It now waits for the next approval step.';
-        queue.push({event: 'decision', sequence: 10, to: approver.email, audience: 'approver',
+        if (!entry.batchReceipt) queue.push({event: 'decision', sequence: 10, to: approver.email, audience: 'approver',
           id: createHash('sha256').update(JSON.stringify([record.id, 'decision', index, approver.email])).digest('hex'),
           subject: 'Transport Desk: you ' + decision + ' ' + record.transportId,
           text: 'You ' + decision + ' ' + label + ' for ' + where + (entry.reason ? '.\nYour reason: ' + entry.reason : '.') + '\n' + next});
@@ -401,15 +403,31 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
   }
   function sendGroup(service,group){
     if(group.length===1)return send(service,group[0],group[0].reminder?.text);
-    const note='Use the buttons for each transport. Include a reason for each rejection. A general reply cannot approve this batch.';
+    const members = group.map(message => {
+      const {record} = getRequest(message.requestId);
+      return {messageId: message.id, transportId: record.transportId};
+    });
+    const counts = new Map();
+    for (const item of members) counts.set(item.transportId, (counts.get(item.transportId) || 0) + 1);
+    for (const item of members) item.label = counts.get(item.transportId) === 1 ? item.transportId :
+      item.transportId + '/' + item.messageId.slice(0, 12).toUpperCase();
+    const recipient = group[0].to;
+    const id = createHash('sha256').update(JSON.stringify([service.key, recipient, members])).digest('hex');
+    const manifest = {id, recipient, mailboxKey: service.key, members};
+    const file = path.join(batchDirectory, id + '.json');
+    if (!fs.existsSync(file)) write(file, manifest);
+    const reference = '[Ref TD-REPLY-BATCH-' + id + '.' + signBatch(manifest) + ']';
+    const note = 'Reply once for the batch. Use one line per transport: transport number, APPROVE or REJECT, and a reason for each rejection. Omit any transport you want to leave pending.';
+    const template = members.map(item => item.label + ' DECISION').join('\n');
+    const headings = 'TD batch reply template (copy the lines below into your reply and replace DECISION)';
     const rows=group.map(m=>{
       const approve=replyLink(m,'APPROVE',service.replyTo), reject=replyLink(m,'REJECT',service.replyTo);
       return {text:m.text+'\nApprove: '+approve+'\nReject: '+reject,
         html:htmlBody(m.text)+button(approve,'Approve','background:#0064d9;color:#fff')+button(reject,'Reject','border:1px solid #aa0808;color:#aa0808')};
     });
     return service.transport.sendMail({from:{name:group[0].senderName,address:service.from},replyTo:service.replyTo,to:group[0].to,
-      subject:'Review '+group.length+' transports'+(group.some(m=>m.subject.includes('(Production)'))?' (includes production)':''),
-      text:[note,...rows.map(r=>r.text)].join('\n\n'),html:wrap('<p>'+note+'</p>'+rows.map(r=>r.html).join('<hr>'))});
+      subject:'Review '+group.length+' transports'+(group.some(m=>m.subject.includes('(Production)'))?' (includes production)':'') + ' ' + reference,
+      text:[headings,note,template,...rows.map(r=>r.text)].join('\n\n'),html:wrap('<p>'+headings+'</p><p>'+note+'</p><pre>'+escapeHtml(template)+'</pre>'+rows.map(r=>r.html).join('<hr>'))});
   }
   async function deliver() {
     const service=mailService;
@@ -435,7 +453,79 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
     }finally{running=false;}
   }
 
+  function signBatch(manifest) {
+    return createHmac('sha256', key).update(JSON.stringify(['batch', version, manifest])).digest('hex');
+  }
+  function batchMessage(item, manifest) {
+    const file = path.join(directory, item.messageId + '.json');
+    if (!fs.existsSync(file)) return null;
+    const message = read(file);
+    if (message.version !== version || message.to !== manifest.recipient || message.mailboxKey !== manifest.mailboxKey ||
+        message.status !== 'Sent' || Date.parse(message.expiresAt) <= Date.now()) return null;
+    try { return {file, message, record: getRequest(message.requestId).record}; }
+    catch (failure) { if (failure.status !== 404) throw failure; return null; }
+  }
+  function processBatchReply(reply) {
+    if (!/^[a-f0-9]{64}$/.test(reply.id) || !/^[a-f0-9]{64}$/.test(reply.signature)) return;
+    const file = path.join(batchDirectory, reply.id + '.json');
+    if (!fs.existsSync(file)) return;
+    const manifest = read(file);
+    if (manifest.recipient.toLowerCase() !== reply.from || manifest.mailboxKey !== mailService?.key ||
+        !timingSafeEqual(Buffer.from(reply.signature, 'hex'), Buffer.from(signBatch(manifest), 'hex'))) return;
+    const selected = manifest.members.filter(item => Object.hasOwn(reply.decisions, item.label))
+      .map(item => ({...item, ...reply.decisions[item.label]}));
+    if (!selected.length) return;
+    const receipt = createHash('sha256').update(JSON.stringify([manifest.id, selected])).digest('hex');
+    const receiptFile = path.join(batchDirectory, 'reply-' + receipt + '.json');
+    if (!fs.existsSync(receiptFile)) {
+      // Persist before acknowledging the inbound message. The receipt can be recovered after a restart.
+      const users = accounts();
+      if (!selected.some(item => {
+        const current = batchMessage(item, manifest);
+        if (!current) return false;
+        const user = users.find(person => person.id === current.message.userId);
+        return user?.enabled && (channel(user) === 'td' || eligible(user, current.record, current.message, users));
+      })) return;
+      write(receiptFile, {receipt, manifestId: manifest.id, selected, done: false});
+    }
+    if (isOperational()) applyBatch(receiptFile);
+    tick();
+  }
+  function applyBatch(file) {
+    const work = read(file);
+    if (work.done || !isOperational()) return;
+    const manifest = read(path.join(batchDirectory, work.manifestId + '.json'));
+    if (manifest.mailboxKey !== mailService?.key) return;
+    const users = accounts(), summary = [];
+    for (const item of work.selected) {
+      const messageFile = path.join(directory, item.messageId + '.json');
+      if (!fs.existsSync(messageFile)) continue;
+      const saved = read(messageFile);
+      let record;
+      try { ({record} = getRequest(saved.requestId)); }
+      catch (failure) { if (failure.status === 404) continue; throw failure; }
+      const decision = item.verb === 'APPROVE' ? 'approve' : 'reject';
+      const wasRecorded = [...record.approvals, record.rejection].some(entry => entry?.batchReceipt === work.receipt);
+      if (!wasRecorded) {
+        const current = batchMessage(item, manifest);
+        const user = users.find(person => person.id === saved.userId);
+        if (current && user?.enabled && channel(user) === 'td') {
+          queueDirect({key: 'in-td-batch:' + manifest.id, to: [saved.to], audience: 'Reply refused', subject: 'You approve in Transport Desk',
+            text: 'Your email reply was not used. You approve transports in Transport Desk, under My Approvals: ' + publicOrigin});
+          continue;
+        }
+        if (!current || !eligible(user, record, saved, users)) continue;
+        decide(record.id, saved.role, user, decision, 'email', item.reason, work.receipt);
+      }
+      if (!saved.answeredAt) write(messageFile, {...saved, answeredAt: new Date().toISOString(), answer: decision});
+      summary.push(item.label + ' — ' + (decision === 'approve' ? 'Approved' : 'Rejected') + (item.reason ? ' · ' + item.reason : ''));
+    }
+    if (summary.length) queueDirect({key: 'batch-result:' + work.receipt, to: [manifest.recipient],
+      subject: 'Transport Desk: batch decisions recorded', text: summary.join('\n')});
+    write(file, {...work, done: true});
+  }
   async function processReply(reply) {
+    if (reply.verb === 'BATCH') return processBatchReply(reply);
     if (reply.verb === 'VERIFY') {
       if (!mailService || !fs.existsSync(verificationFile)) return;
       const pending = read(verificationFile);
@@ -501,6 +591,9 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
     if (draining || !mailService || !isOperational()) return;
     draining = true;
     try {
+      for (const name of fs.readdirSync(batchDirectory).filter(name => /^reply-[a-f0-9]{64}\.json$/.test(name))) {
+        applyBatch(path.join(batchDirectory, name));
+      }
       for (const item of records().filter(m => m.pendingReply)) {
         if (!isOperational()) break;
         await processReply(item.pendingReply);

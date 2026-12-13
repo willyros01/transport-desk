@@ -33,6 +33,22 @@ with tempfile.TemporaryDirectory() as tmp:
         except ValueError:pass
         else:raise AssertionError("accepted real SAP directory")
         print("PASS release, RFC QAS/PRD import, physical files, queues, logs, restart and real-SAP guard")
+        warning = create(peers[0], "ALICE", "QAS warning", "K", "warning", True)
+        failure = create(peers[0], "ALICE", "QAS XPRA failure", "K", "failure")
+        for request in (warning, failure):
+            release(peers[0], "ALICE", request)
+        qas = peers[1]
+        conn = saprfclib.connect(ashost="127.0.0.1", sysnr=qas.sysnr, client=qas.client,
+                                 user="TDLAB", passwd="test-only-pass", lang="EN", port=qas.server_address[1])
+        try:
+            from sys import path as module_path
+            module_path.insert(0, str(Path(__file__).resolve().parent.parent / "TD-Server/server"))
+            from rfc_import import import_requests
+            evidence = import_requests(conn, [warning, failure], "QAS", "200", qas.read_state()["queues"]["QAS"])
+            assert {item["transportId"]: item["code"] for item in evidence["requests"]} == {warning:4, failure:8}
+        finally:
+            conn.close()
+        print("PASS mixed RC 4 and RC 8 through RFC and the TD Server import evidence parser")
         # TDLAB's password works like SU01: the first logon above set it; only a salted hash is kept.
         logon=lambda secret,peer=peers[0]:saprfclib.connect(ashost="127.0.0.1",sysnr=peer.sysnr,client=peer.client,user="TDLAB",passwd=secret,lang="EN",port=peer.server_address[1],max_retries=0,read_timeout=5)
         text=password.file.read_text();record=json.loads(text)

@@ -1,55 +1,21 @@
-# Transport Desk SSO simulator design
+# Transport Desk lab sign-in
 
-## Startup and restart order
+Use a dedicated test email and password. The Simulator runs its own HTTPS OpenID Connect provider and stores its configuration and users on the Simulator host.
 
-1. Manually start **TD Simulator** first. Set its **SSO On/Off** switch. The Simulator saves the setting across restarts.
-2. Wait for the Simulator to show **SSO ready** when On or **SSO off** when Off.
-3. Manually start **TD Server**, then manually open **TD Client**. TD checks the configured issuer through standard OpenID Connect discovery. When the issuer is available, the login screen offers **Company sign-in**. When the switch is Off, the provider stays stopped and the login screen defaults to **Local sign-in**.
+## Set up the Simulator
 
-Use this same order after restarting all three components.
+1. Open TD Simulator and expand **Company sign-in (SSO)**. Copy the company name from the registered TD license. Enter a lab domain ending in `.test`, such as `company.test`.
+2. Copy the callback shown in **TD Client → People → Sign-in settings**. For a single Mac, use the public TD Client address you actually open, followed by `/auth/callback`. Use the HTTPS issuer address shown in the Simulator. On one computer, the default issuer is `https://127.0.0.1:8782`. On a shared lab network, use a reachable IP or hostname and set the listener IP to the Simulator’s LAN address.
+3. Enter a lab account and password of at least 12 characters. For production-route MFA testing, enable the authenticator option. The setup sheet shows the chosen account’s manual setup key for a six-digit TOTP authenticator.
+4. Save the setup and register the public CA file shown in the sheet with the OS trust store on the TD Server and with the browser or device trust store where you sign in. Use the public `root.crt` only. Trust it only on lab devices.
+5. Select **Turn SSO on**. Start the Simulator manually and wait for **SSO ready**. Start TD Server manually and open TD Client.
+6. As a local TD administrator, select **OpenID Connect** under **People → Sign-in settings → Company sign-in**. Enter the issuer, client ID and client secret from the setup sheet. Register the optional production MFA value if needed. Press **Save and test**. Add the matching lab email in TD People and assign its normal TD roles.
+7. Open the TD login screen and choose **Company sign-in**. To use a local account during testing, select **Sign in with SAP user and password instead**.
 
-## First-time setup
+## Restart and fallback
 
-Add an optional **Company sign-in** panel to TD Simulator. Leave it off by default. The panel shows provider status, issuer URL, client ID, registered callback, trust status and lab accounts. Provide a persistent **SSO On/Off** switch and controls to rotate the client secret, end a session, disable a user and enroll a second factor. Show the initial secret once. Keep these controls on the simulator host and outside the public sign-in pages.
+TD Simulator remembers On or Off, accounts, keys, and registration. Start Simulator first, followed by Server, then Client. With the provider off or unavailable, the next TD login opens the local form. Local login requires a separate TD account and password. Company account enrollment and production MFA checks still apply. When the provider restarts, sign in again if the provider session has expired. Ending provider sessions does not also sign out active TD sessions.
 
-1. In the simulator, enter the same public client address TD uses. Register exactly its origin plus /auth/callback. For a single Mac the current default is https://localhost:8765/auth/callback. Use a reachable HTTPS hostname on a shared network.
-2. Start a dedicated OpenID Connect provider managed by the simulator. Use a standards-based provider such as Keycloak with a separate lab realm and persistent private data. Bind only to loopback unless an administrator explicitly selects LAN access. Use a dedicated hostname and trusted certificate matching it. Both TD Server and the client browser must trust the issuer. Turn the switch On and wait for SSO ready. Use TD Setup to verify discovery, then verify sign-in from the browser.
-3. In TD Setup select the existing generic OpenID Connect option. Enter issuer, client ID and secret. Leave Entra and Graph directory settings empty. Keep a local administrator for recovery.
-4. Create the lab user with a verified lab email and enroll the same login under TD People. Keep SAP logon mapping and route permissions in TD. A lab user with no matching TD account receives no permissions.
-5. Sign in at the provider once, then open TD in the same browser profile. Test silent login. After TD sign-out, test the separate provider logout control to clear company sign-in as well.
+## Transport tests
 
-## Automatic sign-in and restart behavior
-
-| Provider state | TD sign-in screen |
-|---|---|
-| On, ready, and the browser has an active provider session | TD offers company sign-in. The existing company session can complete sign-in without another password prompt. |
-| On and ready, with no active provider session | TD offers company sign-in and a local sign-in option if an enabled local account exists. |
-| Off, still starting, stopped, or unreachable | TD opens the local sign-in form automatically. If no enabled local account exists, display instructions to contact the administrator. |
-| Reachable provider rejects a sign-in or TD denies the account | Show the relevant error. Local sign-in still requires a separate enabled TD account and valid password. |
-
-Persist the switch and provider configuration in the simulator's application data. When TD Simulator starts, automatically start and supervise the provider if the saved setting is On. When it is Off, keep the provider stopped while the SAP simulator runs. An unexpected provider exit should follow bounded retry and keep the saved setting. Preserve the issuer URL, client registration, users, subjects, signing keys and TLS configuration across restarts. An active browser session may still require a fresh sign-in if it expired or the provider restarted.
-
-Today TD uses the presence of saved SSO configuration to decide which sign-in screen to show. Add standard OIDC availability reporting in TD Server for the configured issuer. Use a short, bounded, TLS-validated discovery probe with a short-lived shared result and periodic retries, including after startup. Keep configured and available as distinct states. Let TD Client use the server's availability result on entry to the sign-in screen and refresh it while signed out. If the provider becomes unavailable during an SSO attempt, return to local login when TD detects the failure and retain a visible local sign-in route in case the browser itself cannot reach the issuer. Preserve the intended destination. Determine the default when TD Client opens the sign-in screen, after TD Simulator has started and reached the state selected by the switch.
-
-Local login uses existing TD credentials and permissions. A provider outage alone never creates a local account, grants a role or satisfies a step that requires fresh SSO and MFA. Keep the configured issuer across outages and preserve existing TD sessions according to their normal expiry rules.
-
-## Contract with the current implementation
-
-TD Client already proxies /auth and /api. TD Server owns the confidential client and callback. No simulator flag, custom header, synthetic login, alternate trust check or token parser belongs in either product.
-
-| TD behavior | Provider requirement |
-|---|---|
-| sso-config.cjs and auth.cjs discovery | HTTPS issuer with matching discovery metadata, authorization and token endpoints, signed ID tokens and published rotating public keys. Configure client authentication compatible with openid-client, including client_secret_post. |
-| /auth/silent | Handle prompt=none with an existing provider session or return login_required and unchanged state. Never present an interactive form on this request. |
-| /auth/login | Authorization code flow with S256 PKCE, openid profile email, state, nonce and an exact registered callback. Single-use short-lived codes bound to client, callback and challenge. |
-| /auth/callback | Return code and state to TD. Provide iss, aud, sub, iat, exp, nonce, name, email, email_verified and auth_time. TD retains its existing five-minute pending flow. |
-| access.cjs | The first pending enrollment requires the same issuer and a verified matching email. Subsequent logins use the same issuer and stable, unique subject. Never recycle a deleted subject. |
-| Production reauthentication | Honor max_age=0 and the configured acr_values. Require fresh password plus enrolled authenticator before returning the required acr and fresh auth_time. TD checks freshness within 300 seconds. Fail closed when assurance cannot be met. |
-
-## Lab boundaries and acceptance
-
-Use isolated lab identities and a separate certificate and signing key store. Do not import company credentials or reuse SAP passwords. No production issuer impersonation. Use the provider's maintained OIDC implementation and secure cookies. Never log codes, passwords, secrets or tokens. Stopping the provider must leave the SAP simulation running. End provider sessions separately from existing TD sessions. A new issuer requires fresh TD enrollment.
-
-Before shipping, test the same client and server configuration flow against this provider and a second standard issuer. Cover silent success and fallback, explicit login, MFA and cancellation, unverified and mismatched email, unknown and disabled users, deleted and recreated identities, stale assurance, wrong issuer or audience, bad certificate, expired code, replay, server restart and signing-key rotation. Verify that stopping the provider does not grant access or disable local administrator recovery. Restart all components in both On and Off states. Each time, start TD Simulator first, wait for its status, then start TD Server and open TD Client. Confirm that the switch retains its value, that On offers company sign-in, and that Off opens local sign-in by default. Test a single Mac and a second device using the public client address. This design covers generic OIDC. Entra directory lookup is outside the simulator.
-
-References: [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html) and [Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html).
+In the Simulator Transport Organizer, choose **Normal**, **Warning (RC 4)**, or **XPRA failure (RC 8)** as the simulated QAS outcome. RC 4 continues to PRD, while RC 8 stops at XPRA and leaves the request in QAS. The Simulator writes a combined plain-text history and phase-specific files into the transport `log` directory. On a default Mac setup the directory is `/usr/local/sap/trans/log`.

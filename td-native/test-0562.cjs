@@ -26,7 +26,7 @@ const users=['bob','joe','amy'].map(id=>({id,email:id+'@test.invalid',enabled:tr
 const rows=[1,2].map(id=>({id:String(id),requestBatch:'batch',transportId:'DEVK90000'+id,requesterId:'bob',requesterName:'Bob',reason:'test',approvals:[],route:{from:'DEV/100',to:'QAS/200',id:'route',approvers:['review']},runAt:new Date().toISOString()}));
 const sent=[];
 function mock(name,exports){const filename=require.resolve('./TD-Server/server/'+name+'.cjs');require.cache[filename]={exports,loaded:true,filename};}
-mock('model',{...model,requests:()=>rows,snapshot:()=>({requests:rows,attempts:[]})});
+mock('model',{...model,requests:()=>rows,getRequest:id=>({record:rows.find(row=>row.id===id)}),snapshot:()=>({requests:rows,attempts:[]})});
 mock('policy',{isProductionRoute:()=>false});
 mock('access',{accounts:()=>users,mayApprove:(u,r)=>u.id==='joe'||(u.id==='amy'&&r.id==='1'),channel:()=>'email',emailSettings:()=>({senderName:'TD'})});
 mock('graph-mail',{createGraphMail:()=>({sendMail:async m=>sent.push(m),poll(){}})});
@@ -40,7 +40,7 @@ const wait=()=>new Promise(r=>setImmediate(r));
   assert.equal(sent.length,3);
   const find=id=>sent.find(m=>m.to===id+'@test.invalid');
   assert.equal(new Set(find('joe').html.match(/mailto:[^"]+/g)).size,4);
-  assert(!find('joe').subject.includes('TD-REPLY'));
+  assert(find('joe').subject.includes('TD-REPLY-BATCH-'));
   assert(!find('amy').text.includes('DEVK900002'));assert(find('amy').subject.includes('TD-REPLY'));
   assert(rows.every(r=>find('bob').text.includes(r.transportId)));
   console.log('PASS one receipt, separate recipients, four distinct actions, single-item fallback, duplicate tick');

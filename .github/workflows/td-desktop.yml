@@ -1,7 +1,7 @@
-name: TD 0.5.6.2 Mac and Windows build
+name: TD 0.5.6.3 Mac and Windows build
 on:
   push:
-    branches: [td-0562-build]
+    branches: [td-0563-build]
   workflow_dispatch:
 concurrency:
   group: td-desktop-${{ github.ref }}
@@ -29,6 +29,7 @@ jobs:
       - name: Regression tests
         working-directory: td-native
         run: |
+          npm ci --prefix TD-Simulator/sso
           npm ci --prefix TD-Server/server
           npm ci --prefix TD-Server/shared
           npm ci --prefix TD-Client/shared
@@ -37,6 +38,7 @@ jobs:
           TD-Simulator/.venv/bin/python -m pip install --no-index --find-links TD-Simulator/rfc-wheels --require-hashes -r TD-Simulator/rfc-wheels/requirements.txt
           npm install --no-save playwright
           npx playwright install --with-deps chromium webkit
+          node test-sso-lab.cjs
           node test-0562.cjs
           node test-batch-replies.cjs
           TD-Simulator/.venv/bin/python TD-Simulator/test_phase_history.py
@@ -77,6 +79,7 @@ jobs:
           uv run --no-project --python 3.12 python scripts/stage-runtime.py "runtime-stage/$arch" "$(node -p process.execPath)" "$(uv python find --managed-python 3.12)"
       - name: Install build dependencies once
         run: |
+          npm ci --prefix ../TD-Simulator/sso
           npm ci --prefix ../TD-Server/server
           npm ci --prefix ../TD-Server/shared
           npm ci --prefix ../TD-Client/shared
@@ -161,6 +164,7 @@ jobs:
           npm install --no-save playwright
           npx playwright install chromium
           mkdir -p test-results
+          TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" node test-sso-lab.cjs
           TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" node test-e2e-live.cjs
       - uses: actions/download-artifact@v4
         with:
@@ -219,6 +223,7 @@ jobs:
           architecture: arm64
       - name: Install build dependencies once
         run: |
+          npm ci --prefix ../TD-Simulator/sso
           npm ci --prefix ../TD-Server/server
           npm ci --prefix ../TD-Server/shared
           npm ci --prefix ../TD-Client/shared
@@ -749,4 +754,5 @@ jobs:
           security default-keychain -d user -s "$keychain"
           npm install --no-save playwright
           npx playwright install chromium
+          TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" node test-sso-lab.cjs
           TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" TD_NATIVE_MAC_CI=1 node test-e2e-live.cjs

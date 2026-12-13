@@ -11,8 +11,7 @@ async function createAuth(origin, accounts) {
   const hasSso = () => provider.settings().configured;
   const sessions = new Map(), pending = new Map();
   const callback = origin + '/auth/callback';
-  let oidc, configuration;
-  let configurationRevision;
+  let oidc, discovery;
   const interactiveErrors = new Set(['login_required', 'interaction_required', 'account_selection_required', 'consent_required']);
   function cookie(request, key) { return String(request.headers.cookie || '').split(';').map(p => p.trim()).find(p => p.startsWith(key + '='))?.slice(key.length + 1); }
   function setCookie(response, key, value, seconds) { response.appendHeader('Set-Cookie', key + '=' + value + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=' + seconds); }
@@ -83,28 +82,30 @@ async function createAuth(origin, accounts) {
     if (!input.password || input.password !== input.confirmPassword) throw error(400, 'Enter and confirm the same new password.');
     identities.setPassword(identity.user.id, input.password); logout(request, response); return {changed: true, signInRequired: true};
   }
-  async function getConfiguration() {
-    if (!hasSso()) throw error(409, 'Company SSO has not been configured. Use your local account.');
+  async function getConfiguration({fresh = false} = {}) {
     const settings = provider.settings();
-    if (!settings.issuer.startsWith('https://')) throw error(409, 'The company issuer must use HTTPS.');
-    if (!configuration || configurationRevision !== settings.revision) {
-      try {
-        oidc ??= await import('openid-client');
-        configuration = await oidc.discovery(new URL(settings.issuer), settings.clientId, settings.clientSecret);
-        oidc.enableNonRepudiationChecks(configuration);
-        configurationRevision = settings.revision;
-      } catch { throw error(502, 'Company sign-in is unavailable. Local accounts remain separate and can use local sign-in.'); }
+    if (!settings.configured) return null;
+    if (!discovery || discovery.revision !== settings.revision || (!discovery.pending && (fresh || discovery.expires <= Date.now()))) {
+      const attempt = {revision: settings.revision, expires: 0, pending: true};
+      discovery = attempt;
+      attempt.result = (async () => {
+        try {
+          oidc ??= await import('openid-client');
+          const config = await oidc.discovery(new URL(settings.issuer), settings.clientId, settings.clientSecret, undefined, {timeout: 2});
+          oidc.enableNonRepudiationChecks(config);
+          return config;
+        } catch { return null; }
+        finally { attempt.expires = Date.now() + 5000; attempt.pending = false; }
+      })();
     }
-    return configuration;
+    const revision = discovery.revision;
+    const result = await discovery.result;
+    return provider.settings().revision === revision ? result : null;
   }
   async function begin(response, returnTo, {reauthenticate = false, silent = false} = {}) {
-    if (silent && hasSso()) {
-      try {
-        const metadata = await fetch(provider.settings().issuer.replace(/\/$/, '') + '/.well-known/openid-configuration', {redirect: 'error', signal: AbortSignal.timeout(2000)});
-        if (!metadata.ok) throw new Error();
-      } catch { throw error(503, 'Company sign-in is unavailable. A separate local account may use local sign-in.'); }
-    }
-    const config = await getConfiguration(); prune(pending);
+    const config = await getConfiguration({fresh: true});
+    if (!config) return false;
+    prune(pending);
     if (pending.size >= 1000) throw error(429, 'Too many sign-in attempts.');
     const state = oidc.randomState(), nonce = oidc.randomNonce(), verifier = oidc.randomPKCECodeVerifier();
     const parameters = {redirect_uri: callback, scope: 'openid profile email', state, nonce,
@@ -139,7 +140,7 @@ async function createAuth(origin, accounts) {
     const required = provider.settings().prdAcr, age = Math.floor(Date.now() / 1000) - identity.authTime;
     if (identity.source !== 'sso' || !required || identity.acr !== required || !Number.isFinite(age) || age < 0 || age > 300) throw error(403, 'This PRD policy requires a verified company session with fresh MFA.');
   }
-  return {followRoleChange, get mode() { return hasSso() ? 'mixed' : 'local'; }, get hasSso() { return hasSso(); }, session, localLoginAvailable: async () => accounts().some(u => u.authType === 'local' && u.enabled),
+  return {followRoleChange, get mode() { return hasSso() ? 'mixed' : 'local'; }, get hasSso() { return hasSso(); }, session, ssoAvailable: async () => Boolean(await getConfiguration()), localLoginAvailable: async () => accounts().some(u => u.authType === 'local' && u.enabled),
     loginLocal, firstStart, setPasswordFromLink, changePassword, logout, begin, finish, requireFreshPrd};
 }
 module.exports = {createAuth, token};

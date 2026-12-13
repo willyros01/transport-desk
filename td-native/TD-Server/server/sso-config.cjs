@@ -26,7 +26,7 @@ async function save(input){
  const directoryClientId=clean('directoryClientId');
  const directoryClientSecret=clean('directoryClientSecret')||(current.tenant===tenant&&current.directoryClientId===directoryClientId?current.directoryClientSecret:'');
  if(Boolean(directoryClientId)!==Boolean(directoryClientSecret))throw error(400,'Enter both directory application values, or leave both blank and verify pending users through SSO.');
- try{const oidc=await import('openid-client');await oidc.discovery(new URL(issuer),clientId,clientSecret);}
+ try{const oidc=await import('openid-client');await oidc.discovery(new URL(issuer),clientId,clientSecret,undefined,{timeout:4});}
  catch{throw error(502,'The issuer discovery document could not be verified over HTTPS. Check the issuer, network and certificate trust. No SSO changes were saved.');}
  const prdAcr=clean('prdAcr');if(prdAcr.length>250||/[\x00-\x1f]/.test(prdAcr))throw error(400,'Enter the provider-approved MFA assurance value.');
  const value=vault.open();value.identityProvider={type:input.type,issuer,clientId,clientSecret,tenant,directoryClientId,directoryClientSecret,prdAcr};vault.save(value);return publicSettings();

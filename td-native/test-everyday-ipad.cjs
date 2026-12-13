@@ -153,7 +153,7 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
     });
 
     let approvalMail, patMail;
-    const batch = recipient => lab.waitForMail(recipient, message => message.subject === 'Review 3 transports', 30000);
+    const batch = recipient => lab.waitForMail(recipient, message => message.subject?.startsWith('Review 3 transports [Ref TD-REPLY-BATCH-'), 30000);
     function batchSubject(mail, transportId, verb) {
       const block = String(mail.text).split('Transport: ' + transportId)[1]?.split('\nTransport: ')[0];
       assert(block, 'the consolidated email includes ' + transportId);
@@ -169,7 +169,7 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
         assert.equal(new Set([tA,tB,tD].flatMap(id => ['Approve','Reject'].map(verb => batchSubject(mail,id,verb)))).size, 6);
       }
       const body = String(approvalMail.text);
-      for (const line of ['asks to import a transport into QAS/200', 'Route: ' + devRoute.from + ' → ' + devRoute.to, 'Owner: ALICE', 'Reason: Fix for incident INC-4471', 'Contents: ', 'Imports: ', 'A general reply cannot approve this batch.'])
+      for (const line of ['asks to import a transport into QAS/200', 'Route: ' + devRoute.from + ' → ' + devRoute.to, 'Owner: ALICE', 'Reason: Fix for incident INC-4471', 'Contents: ', 'Imports: ', 'Reply once for the batch.'])
         assert(body.includes(line), 'the approval email says: ' + line + '\n' + body);
       const email = await open(phone);
       await email.setContent(approvalMail.html);
@@ -243,13 +243,25 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       assert.deepEqual(await layoutProblems(alicePhone, false), [], 'requester screen on a phone');
     });
 
-    await flow('Email-only approver approves one and rejects one using the batch email actions', async () => {
-      assert.equal(await lab.incoming(batchSubject(approvalMail, tB, 'Approve'), 'Bruno <' + approverEmail + '>', 'Approve\r\n\r\nSent from my iPhone'), 202);
-      await sleep(1100); // tB is approved before tA (approval order differs from the queue order)
-      assert.equal(await lab.incoming(batchSubject(approvalMail, tD, 'Reject'), approverEmail, 'Reason: not ready before the month end\r\n\r\n> Original message'), 202);
+    await flow('One batch reply approves one transport and rejects another', async () => {
+      const subject = 'Re: ' + approvalMail.subject;
+      const decisions = [tB + ' APPROVE', tD + ' REJECT not ready before the month end',
+        tA + ' REJECT', '> ' + tA + ' APPROVE'].join('\r\n');
+      assert.equal(await lab.incoming(subject, 'Bruno <' + approverEmail + '>', decisions), 202);
       await text(alice, '#request-rows', 'Rejected: not ready before the month end', 20000);
       await text(alice, '#request-rows', 'Approved · imports ', 20000);
-      await waitFor('the approver is told the rejection was recorded', async () => lab.mailTo(approverEmail, message => message.subject === 'Transport Desk: you rejected ' + tD)[0], 20000);
+      const receipt = await lab.waitForMail(approverEmail, message => message.subject === 'Transport Desk: batch decisions recorded');
+      assert(receipt.text.includes(tB + ' — Approved') && receipt.text.includes(tD + ' — Rejected'));
+      assert(!receipt.text.includes(tA), 'invalid and quoted decisions stay pending');
+      assert.equal(await lab.incoming(subject, approverEmail, decisions), 202);
+      const state = (await ok(admin, '/api/dev')).requests;
+      assert.equal(state.find(record => record.id === ids.tA).approvals.length, 0);
+      assert.equal(state.find(record => record.id === ids.tB).approvals.length, 1);
+      assert.equal(state.find(record => record.id === ids.tD).rejection.reason, 'not ready before the month end');
+      assert.equal(lab.mailTo(approverEmail, m => m.subject === receipt.subject).length, 1, 'replay sends no second receipt');
+      assert.equal(lab.mailTo(approverEmail, m => m.subject === 'Transport Desk: you rejected ' + tD ||
+        m.subject === 'Transport Desk: you approved ' + tB).length, 0, 'individual receipts are suppressed');
+      await sleep(1100); // tB is approved before tA
     });
 
     await flow('In TD approver approves in My Approvals on a phone; Reject needs a reason', async () => {

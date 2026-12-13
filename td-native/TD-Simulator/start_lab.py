@@ -118,7 +118,7 @@ def main():
         raise SystemExit(1)
     print(f"Lab transport directory: {store.root}",flush=True)
     if sys.stdin.isatty() and not os.environ.get("TD_LAB_RFC_PASSWORD"):
-        print("\nTRANSPORT DESK | SAP SIMULATOR | 0.5.6.2")
+        print("\nTRANSPORT DESK | SAP SIMULATOR | 0.5.6.3")
         for name,value in [("DEV", "127.0.0.1:3300 / client 100"),("QAS", "127.0.0.1:3301 / client 200"),("PRD", "127.0.0.1:3302 / client 300"),("State file",args.state_file),("RFC user",os.environ.get("TD_LAB_RFC_USER","TDLAB"))]:
             if input(f"{name}: {value} [Enter to confirm, Q to cancel] ").strip().lower()=="q": return
     # Like SU01: TD setup's first logon sets the RFC user's password. TD_LAB_RFC_PASSWORD (test harnesses) sets it now.
@@ -127,6 +127,7 @@ def main():
     lifecycle.started(args.state_file)
     lock=threading.RLock(); peers=[];parts=[];organizer=None;control=None
     fresh=not Path(args.state_file).exists()
+    sso_thread = None
     try:
         for sid,sysnr,client,port in SYSTEMS:
             try:peers.append(Peer(port,sid,sysnr,client,user,password,args.state_file,store,lock=lock))
@@ -155,6 +156,10 @@ def main():
                 error.td_port=8781;raise
             part=Part("control service (port 8781)",control);part.start();parts.append(part)
         threading.Thread(target=supervise,args=(parts,done,lifecycle),daemon=True,name="supervisor").start()
+        from sso_service import supervise_sso
+        sso_thread = threading.Thread(target=supervise_sso, args=(Path(args.state_file).resolve().parent, done),
+                                      daemon=True, name="lab-sso")
+        sso_thread.start()
         log("RFC lab listening. Keep this terminal open. Ctrl+C stops all three independent listeners.")
         while not done.wait(1):pass
         lifecycle.finish(lifecycle.reason or "stop requested from TD Simulator",expected=True)
@@ -168,6 +173,8 @@ def main():
             raise SystemExit(1)
     finally:
         done.set()
+        if sso_thread:
+            sso_thread.join(timeout=5)
         servers=[server for server in [control,organizer,*peers] if server is not None]
         # Stop all loops together; a hung loop must not block the exit.
         closers=[threading.Thread(target=part.server.shutdown,daemon=True) for part in parts if part.thread.is_alive()]

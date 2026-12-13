@@ -82,13 +82,24 @@ const get = id => access.accounts().find(u=>u.id===id);
   assert.equal(grouped.length,1);
   const links=grouped[0].text.match(/mailto:\S+/g);
   assert.equal(links.length,4);
-  const act=async(index,reason)=>{
-    const subject=new URL(links[index]).searchParams.get('subject');
-    await mail.receiveGateway(Buffer.from(['From: '+invitation.to,'Subject: '+subject,'Content-Type: text/plain; charset=utf-8','','Reason: '+reason].join('\r\n')),Buffer.from('Bearer fixture'));
+  const decisionText = 'DEVK900101 APPROVE\r\nDEVK900102 REJECT wrong release\r\n> DEVK900102 APPROVE';
+  const act = async (sender, body) => {
+    await mail.receiveGateway(Buffer.from(['From: '+sender,'Subject: Re: '+grouped[0].subject,
+      'Content-Type: text/plain; charset=utf-8','',body].join('\r\n')),Buffer.from('Bearer fixture'));
   };
-  await act(0,'ok');await act(0,'replay');await act(3,'wrong release');
+  await act('intruder@example.test',decisionText);
+  await act(invitation.to,'TD batch reply template\r\n'+decisionText);
+  assert(ids.every(id=>!model.getRequest(id).record.approvals.length && !model.getRequest(id).record.rejection));
+  active=false;
+  await act(invitation.to,decisionText);
+  assert(ids.every(id=>!model.getRequest(id).record.approvals.length && !model.getRequest(id).record.rejection));
+  active=true; mail.tick(); await flush(); await flush();
+  await act(invitation.to,decisionText); await flush(); await flush();
+  const receipts = out.filter(m=>m.to===invitation.to && m.subject==='Transport Desk: batch decisions recorded');
+  assert.equal(receipts.length,1);
+  assert(receipts[0].text.includes('DEVK900101') && receipts[0].text.includes('DEVK900102'));
   const decisionsMade=ids.map(id=>model.getRequest(id).record);
   assert.equal(decisionsMade.filter(r=>r.approvals.length===1).length,1);
   assert.equal(decisionsMade.filter(r=>r.rejection?.reason==='wrong release').length,1);
-  console.log('PASS signed batch approval, replay and separate rejection through MIME parser');
+  console.log('PASS one signed mixed batch reply, wrong sender, quoted template, pause/resume, and replay');
 })().catch(err=>{console.error(err);process.exitCode=1});

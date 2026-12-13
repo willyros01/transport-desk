@@ -12,6 +12,15 @@ if(component==='simulator')fs.copyFileSync(path.join(desktop,'simulator.cjs'),pa
 fs.cpSync(path.resolve(runtime),path.join(payload,'runtime'),{recursive:true});
 const node=path.join(payload,'runtime',process.arch,process.platform==='win32'?'node.exe':'node');if(!fs.existsSync(node))throw Error('Bundled node runtime missing.');
 fs.cpSync(path.join(root,names[component]),path.join(payload,'application'),{recursive:true,filter:p=>!/(?:^|[\\/])(?:\.venv|__pycache__|data|owner-private\.pem|issued-keys\.json)(?:[\\/]|$)/.test(p)});
+if (component === 'simulator') {
+  const source = path.join(root, 'TD-Server', 'shared');
+  const target = path.join(payload, 'application', 'sso', 'shared');
+  fs.mkdirSync(target, {recursive: true});
+  fs.copyFileSync(path.join(source, 'certificates.cjs'), path.join(target, 'certificates.cjs'));
+  fs.cpSync(path.join(source, 'node_modules'), path.join(target, 'node_modules'), {recursive: true});
+  if (!fs.existsSync(path.join(payload, 'application', 'sso', 'node_modules', 'oidc-provider')))
+    throw Error('Install the Simulator SSO dependencies before packaging.');
+}
 if(component==='server'){
  const crypto=require('node:crypto');
  const target=path.join(payload,'application/server/license-public.json');

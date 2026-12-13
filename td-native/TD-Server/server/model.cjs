@@ -90,7 +90,7 @@ function submit(input, requester, scopes, requestBatch) {
   return record;
 }
 
-function decide(id, expectedRole, user, decision, via = 'app', reason = '') {
+function decide(id, expectedRole, user, decision, via = 'app', reason = '', batchReceipt = '') {
   const {file, record} = getRequest(id);
   const role = record.route.approvers[record.approvals.length];
   if (record.cancellation || record.override || record.rejection || !role || role !== expectedRole) throw error(409, 'The current approval step changed. Refresh and try again.');
@@ -99,6 +99,7 @@ function decide(id, expectedRole, user, decision, via = 'app', reason = '') {
   }
   const entry = {role, actorId: user.id, actorName: user.name, at: new Date().toISOString(), via};
   if (reason.trim()) entry.reason = reason.trim();
+  if (batchReceipt) entry.batchReceipt = batchReceipt;
   if (decision === 'reject') record.rejection = entry;
   else record.approvals.push(entry);
   write(file, record);

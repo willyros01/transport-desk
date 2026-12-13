@@ -171,16 +171,17 @@ async function initialize() {
   await openTransports();
 }
 function showSignIn(params) {
-  const sso = session.ssoConfigured;
+  const sso = session.ssoAvailable;
   show($('#sso-sign-in'), sso);
   show($('#local-sign-in'), !sso || params.has('local'));
   put($('#sso-button'), session.ssoButton || 'Sign in with your company account');
   const notEnrolled = params.get('reason') === 'not-enrolled';
   show($('#sso-note'), params.has('sso'));
+  show($('#show-local'), session.localLoginAvailable);
   put($('#sso-note'), notEnrolled ? 'Your company account is not set up in Transport Desk yet. Ask your administrator.' : 'Your company sign-in needs your attention. Try again.');
   let result = '';
   try { result = sessionStorage.getItem('td-sign-out-result') || ''; sessionStorage.removeItem('td-sign-out-result'); } catch {}
-  say($('#sign-in-status'), result === 'password' ? 'Password changed. Sign in with your new password.' : result ? 'Signed out.' : '', 'ok');
+  say($('#sign-in-status'), result === 'password' ? 'Password changed. Sign in with your new password.' : result ? 'Signed out.' : session.ssoConfigured && !sso ? 'Company sign-in is unavailable. Use your local TD account.' : '', 'ok');
   showPage('sign-in');
 }
 for (const button of $$('#menu button')) button.addEventListener('click', () => {

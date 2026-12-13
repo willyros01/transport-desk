@@ -10,9 +10,13 @@ function openOnDesktop(target,reveal=false){
 }
 async function main(){
  const action=process.argv[2],body=JSON.parse(fs.readFileSync(0,'utf8')||'{}');
- if(action==='inspect')return {component,home:os.homedir(),version:'0.5.6.2'};
+ if(action==='inspect')return {component,home:os.homedir(),version:'0.5.6.3'};
  if(component==='simulator'){
    const sim=require('./simulator.cjs');
+   if (['sso-status','sso-setup','sso-switch','sso-secret','sso-rotate','sso-end-sessions','sso-user'].includes(action)) {
+     const root = path.join(os.homedir(), '.td-rfc-lab', 'sso');
+     return require('./application/sso/setup.cjs').action(root, action, body);
+   }
    if(action==='sim-status')return sim.status();
    if(action==='sim-start')return sim.start();
    if(action==='sim-reset-password')return sim.resetPassword();

@@ -13,15 +13,17 @@ const maxReplyBytes = 1024 * 1024;
 // Mail apps add reply prefixes in many languages (Re:, RE:, AW:, SV:, Antw:, R:) and sometimes repeat them.
 const replyPrefix = String.raw`^(?:(?:re|aw|sv|antw|vs|r|odp|tr|wg)\s*(?:\[\d+\])?\s*:\s*)*`;
 const signedSubject = new RegExp(replyPrefix + String.raw`TD-REPLY (APPROVE|REJECT|DENY|VERIFY) ([a-f0-9]{64})\.([a-f0-9]{64})\s*$`, 'i');
+const batchSubject = /\[Ref\s+TD-REPLY-BATCH-([a-f0-9]{64})\.([a-f0-9]{64})\](?:\s*\[(?:external|extern)\])?\s*$/i;
 const referenceSubject = /\[Ref\s+TD-REPLY-([a-f0-9]{32})\](?:\s*\[(?:external|extern)\])?\s*$/i;
 // Mobile clients may fold long signed values across MIME header lines.
 function normalizeSubject(subject) {
   return String(subject || '').trim().replace(/^\[(?:external|extern)\]\s*/i, '')
     .replace(/(TD-REPLY\s+(?:APPROVE|REJECT|DENY|VERIFY)\s+)([a-f0-9.\s]+)$/i,
       (_,prefix,token) => prefix.replace(/\s+/g,' ') + token.replace(/\s/g,''))
+    .replace(/(TD-REPLY-BATCH-)([a-f0-9.\s]+)\]/i, (_,prefix,token) => prefix + token.replace(/\s/g,'') + ']')
     .replace(/(TD-REPLY-)([a-f0-9\s]+)\]/i, (_,prefix,token) => prefix + token.replace(/\s/g,'') + ']');
 }
-const replySubject = {test: subject => signedSubject.test(normalizeSubject(subject)) || referenceSubject.test(normalizeSubject(subject))};
+const replySubject = {test: subject => batchSubject.test(normalizeSubject(subject)) || signedSubject.test(normalizeSubject(subject)) || referenceSubject.test(normalizeSubject(subject))};
 
 // Where the person's own words end: a quoted original, a reply header, a separator or a phone signature.
 const endOfReply = /^(?:\s*>|\s*--\s*$|\s*On\s.+wrote:\s*$|\s*On\s.+\d.+(?:wrote:?|<[^>]*)\s*$|\s*Le .+a écrit\s*:|\s*Am .+schrieb.*:|\s*-{2,}\s*Original Message\s*-{2,}|\s*-{5,}|\s*_{5,}\s*$|\s*\*?From:\*?\s|\s*Sent:\s|\s*Sent from (?:my )?|\s*Sent with |\s*Get Outlook for |\s*Download Outlook |\s*Yahoo Mail:)/i;
@@ -59,11 +61,27 @@ async function parseReply(source) {
   catch { return null; }
   const subjectText = normalizeSubject(mail.subject);
   const signed = subjectText.match(signedSubject), referenced = !signed && subjectText.match(referenceSubject);
+  const batch = subjectText.match(batchSubject);
   const from = mail.from?.value;
-  if ((!signed && !referenced) || mail.headers.has('list-id') ||
+  if ((!signed && !referenced && !batch) || mail.headers.has('list-id') ||
       (mail.headers.has('auto-submitted') && String(mail.headers.get('auto-submitted')).trim().toLowerCase() !== 'no') ||
       from?.length !== 1 || !from[0].address) return null;
   // mailparser also turns HTML-only replies into text (quoted parts become "> " lines).
+  if (batch) {
+    const decisions = Object.create(null);
+    const seen = new Set();
+    for (const line of ownWords(mail.text)) {
+      if (/^\s*TD batch reply template\b/i.test(line)) break;
+      const match = line.trim().match(/^([A-Z0-9]{3}K\d{6}(?:\/[a-f0-9]{12})?)\s+(APPROVE|REJECT)(?:\s+(.+))?$/i);
+      if (!match) continue;
+      const id = match[1].toUpperCase(), verb = match[2].toUpperCase(), reason = (match[3] || '').trim();
+      if (seen.has(id)) { delete decisions[id]; continue; }
+      seen.add(id);
+      if (reason.length <= 500 && (verb === 'APPROVE' || reason)) decisions[id] = {verb, reason};
+    }
+    return {verb: 'BATCH', id: batch[1].toLowerCase(), signature: batch[2].toLowerCase(),
+      from: from[0].address.toLowerCase(), decisions};
+  }
   if (referenced) {
     const decision = plainDecision(mail.text);
     return {verb: decision?.verb || 'UNCLEAR', reference: referenced[1].toLowerCase(), from: from[0].address.toLowerCase(), reason: decision?.reason || ''};

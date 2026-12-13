@@ -189,7 +189,7 @@ async function startUnlocked(){
  let offset=0;try{offset=fs.statSync(logFile).size}catch{}
  const log=fs.openSync(logFile,'a',0o600);let child,exited=null;
  try{
-  child=spawn(python,[script,'--state-file',path.join(root,'state.json')],{detached:true,windowsHide:true,stdio:['ignore',log,log],env:{...process.env,TD_LAB_TRANS_DIR:transportDir,TD_LAB_CONTROL_TOKEN:controlToken,TD_LAB_RECORD_DIR:root}});
+  child=spawn(python,[script,'--state-file',path.join(root,'state.json')],{detached:true,windowsHide:true,stdio:['ignore',log,log],env:{...process.env,TD_LAB_TRANS_DIR:transportDir,TD_LAB_CONTROL_TOKEN:controlToken,TD_LAB_RECORD_DIR:root,TD_LAB_NODE:process.execPath}});
   child.on('error',e=>{exited=e.message});child.on('exit',code=>{exited=code});child.unref();
  }finally{fs.closeSync(log)}
  const deadline=Date.now()+30000;   // a first start also creates the sample transports

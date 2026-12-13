@@ -1,0 +1,149 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const tls = require('node:tls');
+const https = require('node:https');
+const {spawn} = require('node:child_process');
+const {once} = require('node:events');
+const {setTimeout: wait} = require('node:timers/promises');
+const installed = process.env.TD_INSTALLED_ROOT ? path.resolve(process.env.TD_INSTALLED_ROOT) : null;
+const simulatorRoot = installed ? path.join(installed,'simulator','application') : path.join(__dirname,'TD-Simulator');
+const serverRoot = installed ? path.join(installed,'server','application','server') : path.join(__dirname,'TD-Server','server');
+const {action, ACR, base32} = require(path.join(simulatorRoot,'sso/setup.cjs'));
+const nativeRuntime = installed && path.join(installed,'simulator','runtime',process.arch);
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'td-oidc-'));
+const configDir = path.join(root, 'sso');
+const issuer = 'https://127.0.0.1:17882';
+const origin = 'https://127.0.0.1:17883';
+const email = 'operator@company.test', password = 'Test account only 45!';
+process.env.TRANSPORT_DESK_REQUEST_DIR = root;
+process.env.TD_VAULT_KEY = Buffer.alloc(32, 24).toString('base64');
+const access = require(path.join(serverRoot,'access.cjs'));
+const settings = require(path.join(serverRoot,'sso-config.cjs'));
+const {createAuth} = require(path.join(serverRoot,'auth.cjs'));
+const python = process.env.TD_TEST_PYTHON || (nativeRuntime ? path.join(nativeRuntime, 'python', process.platform==='win32'?'python.exe':'bin/python3') : path.join(simulatorRoot,'.venv/bin/python'));
+const cookies = new Map();
+let simulator, web;
+
+async function req(url, options = {}) {
+  const response = await fetch(url, {...options, redirect: 'manual',
+    headers: {...options.headers, Cookie: [...cookies].map(([k,v]) => k+'='+v).join('; ')}});
+  for (const value of response.headers.getSetCookie()) {
+    const [part] = value.split(';'), equal = part.indexOf('=');
+    if (part.slice(equal+1)) cookies.set(part.slice(0,equal), part.slice(equal+1));
+    else cookies.delete(part.slice(0,equal));
+  }
+  return response;
+}
+async function until(check) {
+  for (let i = 0; i < 30; i++) {
+    if (await check()) return;
+    await wait(250);
+  }
+  throw Error('OIDC status did not reach the expected state');
+}
+function startSimulatorSso() {
+  const process = spawn(python, ['-c', 'import sys, threading; from pathlib import Path; from sso_service import supervise_sso; done=threading.Event(); threading.Thread(target=lambda: (sys.stdin.read(), done.set()), daemon=True).start(); supervise_sso(Path(sys.argv[1]), done)', root],
+    {cwd: simulatorRoot, stdio: ['pipe','inherit','inherit'], env: {...global.process.env, TD_LAB_NODE: nativeRuntime ? path.join(nativeRuntime, global.process.platform==='win32'?'node.exe':'node') : global.process.execPath}});
+  return process;
+}
+async function stopSimulatorSso() {
+  if (!simulator || simulator.exitCode !== null || simulator.signalCode) return;
+  const exit = once(simulator, 'exit');
+  simulator.stdin.end();
+  await exit;
+}
+async function main() {
+  const definition = await action(configDir, 'sso-setup', {issuer, callback: origin+'/auth/callback',
+    organization:'TD Test Company', domain:'company.test', email, password, mfa:true});
+  assert.equal(definition.enabled, false);
+  tls.setDefaultCACertificates([...tls.getCACertificates('default'), fs.readFileSync(definition.ca, 'utf8')]);
+  simulator = startSimulatorSso();
+  assert.equal((await action(configDir,'sso-status',{})).ready, false);
+  await action(configDir, 'sso-switch', {enabled:true});
+  await until(async () => (await action(configDir,'sso-status',{})).ready);
+  const {clientSecret, otp} = await action(configDir, 'sso-secret', {email});
+  const code = () => {
+    const bits = [...otp].map(char => base32.indexOf(char).toString(2).padStart(5,'0')).join('');
+    const bytes = Buffer.from(bits.match(/.{8}/g).map(value => parseInt(value,2)));
+    const counter = Buffer.alloc(8);
+    counter.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));
+    const digest = require('node:crypto').createHmac('sha1',bytes).update(counter).digest();
+    return String((digest.readUInt32BE(digest.at(-1)&15)&0x7fffffff)%1000000).padStart(6,'0');
+  };
+  await settings.save({type:'oidc', issuer, clientId:definition.clientId, clientSecret, prdAcr:ACR});
+  fs.writeFileSync(path.join(root,'access.json'), JSON.stringify({schema:2, users:[
+    {id:'TEST', email, login:email, authType:'sso', requestedEnabled:true, ssoIssuer:issuer, ssoType:'oidc',
+      verification:'pending-sso', permissions:{qa:['request']}, enabled:false}
+  ]}));
+  let auth = await createAuth(origin, access.accounts);
+  web = https.createServer({key:fs.readFileSync(path.join(configDir,'tls/server.key')), cert:fs.readFileSync(path.join(configDir,'tls/server.crt'))},
+    async (request, response) => {
+      try {
+        const parsed = new URL(request.url, origin);
+        if (parsed.pathname === '/auth/login') {
+          if (!await auth.begin(response,'/',{reauthenticate:parsed.searchParams.has('verify')})) response.writeHead(303,{Location:'/?local=1'}).end();
+        } else if (parsed.pathname === '/auth/callback') await auth.finish(request,response,parsed.search);
+        else {
+          const identity = auth.session(request);
+          if (parsed.pathname === '/fresh') auth.requireFreshPrd(identity || {});
+          response.end(JSON.stringify({available:await auth.ssoAvailable(), user:identity?.user.id || null}));
+        }
+      } catch (error) { response.writeHead(error.status || 500).end(error.message); }
+    });
+  web.listen(17883, '127.0.0.1'); await once(web, 'listening');
+  assert.equal((await (await req(origin)).json()).available,true);
+  const begin = await req(origin+'/auth/login?verify=1');
+  assert.equal(begin.status,302);
+  let url = begin.headers.get('location');
+  let posted = false;
+  for (let i = 0; i < 16; i++) {
+    const response = await req(url);
+    const next = response.headers.get('location');
+    if (next) { url = new URL(next,url).href; continue; }
+    if (url.startsWith(issuer) && response.status === 200 && !posted) {
+      const html = await response.text();
+      const csrf = html.match(/name="csrf" value="([^"]+)"/)?.[1];
+      assert(csrf, 'login form must provide a CSRF token');
+      const result = await req(url,{method:'POST',headers:{Origin:issuer,'Content-Type':'application/x-www-form-urlencoded'},
+        body:new URLSearchParams({csrf,email,password,otp:code()})});
+      assert.ok(result.headers.get('location'), 'valid lab credentials should continue OIDC login');
+      url = new URL(result.headers.get('location'),url).href;
+      posted = true;
+      continue;
+    }
+    assert.equal(response.status,200,await response.clone().text());
+    assert.equal((await response.json()).user,'TEST');
+    break;
+  }
+  assert(posted && cookies.has('td_session'), 'TD must establish an authenticated company session');
+  assert.equal((await req(origin+'/fresh')).status,200,'TD accepts the verified fresh MFA claim');
+  await action(configDir,'sso-switch',{enabled:false});
+  await until(async () => !(await action(configDir,'sso-status',{})).ready);
+  await until(async () => (await req(origin+'/auth/login')).headers.get('location') === '/?local=1');
+  await stopSimulatorSso();
+  simulator = startSimulatorSso();
+  auth = await createAuth(origin, access.accounts);
+  assert.equal((await action(configDir,'sso-status',{})).enabled,false);
+  assert.equal((await (await req(origin)).json()).available,false);
+  await action(configDir,'sso-switch',{enabled:true});
+  await until(async () => (await action(configDir,'sso-status',{})).ready);
+  await stopSimulatorSso();
+  simulator = startSimulatorSso();
+  await until(async () => (await action(configDir,'sso-status',{})).ready);
+  auth = await createAuth(origin, access.accounts);
+  assert.equal((await (await req(origin)).json()).available,true);
+  assert.equal((await action(configDir,'sso-status',{})).clientId, definition.clientId);
+  console.log('PASS trusted discovery, live OIDC login and TD enrollment, local fallback, Off and On across restart');
+}
+main().catch(error => {console.error(error); process.exitCode = 1;}).finally(async () => {
+  if (simulator && simulator.exitCode === null && !simulator.signalCode) {
+    await action(configDir,'sso-switch',{enabled:false});
+    await wait(2200);
+    await stopSimulatorSso();
+  }
+  web?.close();
+  fs.rmSync(root,{force:true,recursive:true});
+});

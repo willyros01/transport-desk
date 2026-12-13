@@ -423,10 +423,13 @@ async function start() {
         return;
       }
       if (method === 'GET' && route === '/api/health') {
-        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.5.6.2', operational: commission.operational()});
+        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.5.6.3', operational: commission.operational()});
       }
       if (method === 'GET' && route === '/auth/silent') {
-        try { await auth.begin(response, returnTo, {silent: true}); }
+        try {
+          if (!await auth.begin(response, returnTo, {silent: true}))
+            response.writeHead(303, {Location: returnTo + (returnTo.includes('?') ? '&' : '?') + 'local=1&sso=unavailable', 'Cache-Control': 'no-store'}).end();
+        }
         catch {
           response.writeHead(303, {Location: '/?sso=interaction'}).end();
         }
@@ -434,7 +437,7 @@ async function start() {
       }
       if (method === 'GET' && route === '/auth/login') {
         if (!await auth.begin(response, returnTo, {reauthenticate: url.searchParams.has('verify')})) {
-          response.writeHead(303, {Location: returnTo, 'Cache-Control': 'no-store'}).end();
+          response.writeHead(303, {Location: returnTo + (returnTo.includes('?') ? '&' : '?') + 'local=1&sso=unavailable', 'Cache-Control': 'no-store'}).end();
         }
         return;
       }
@@ -443,7 +446,7 @@ async function start() {
         const user = auth.session(request)?.user;
         return json(response, 200,
           {mode: auth.mode, localLoginAvailable: !user && await auth.localLoginAvailable(),
-            ssoConfigured: auth.hasSso, ssoButton: auth.hasSso ? plain.signInLabel(require('./sso-config.cjs').settings().issuer) : '',
+            ssoAvailable: !user && await auth.ssoAvailable(), ssoConfigured: auth.hasSso, ssoButton: auth.hasSso ? plain.signInLabel(require('./sso-config.cjs').settings().issuer) : '',
             bootstrapRequired: access.bootstrapRequired(), licensing: licensing.status(),
             user: user ? {id: user.id, name: user.name, admin: user.admin, authType: user.authType, sapUserId: user.sapUserId, permissions: user.permissions, approvalChannel: access.channel(user)} : null});
       }
@@ -494,7 +497,7 @@ async function start() {
       }
       if (route.startsWith('/api/setup/')) {
         if (!user.admin) throw model.error(403, 'Administrator access required.');
-        // Setup screens (0.5.6.2): every Save tests at once; the gates are kept in commission.cjs.
+        // Setup screens (0.5.6.3): every Save tests at once; the gates are kept in commission.cjs.
         if (method === 'GET' && route === '/api/setup/details') return json(response, 200, await setupSteps.details(user));
         if (method === 'POST' && route === '/api/setup/wizard') return json(response, 200, commission.navigate(data.to, user));
         if (method === 'POST' && route === '/api/setup/connect') return json(response, 200, await setupSteps.connect(data, user));
@@ -692,7 +695,7 @@ async function start() {
   web.requestTimeout = 30_000;
   web.headersTimeout = 15_000;
   web.listen(port, process.env.TD_SERVER_BIND || '127.0.0.1', () => {
-    console.log('TD server 0.5.6.2 listening at ' + serverOrigin);
+    console.log('TD server 0.5.6.3 listening at ' + serverOrigin);
     // A failed SAP refresh must not stop the startup checks: they retry on their own schedule.
     (async()=>{if(require('./sap-connection.cjs').configuration().host)await refreshBackend().catch(e=>console.error('SAP refresh at start:',e.message));await commission.startup();})().catch(e=>console.error('Startup check:',e.message));
     console.log('Next automatic import:',schedule.upcoming||'none');
