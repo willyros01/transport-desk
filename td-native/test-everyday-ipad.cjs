@@ -189,7 +189,7 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       await admin.locator('#menu button[data-view=people]').tap();
       await admin.locator('[data-people-sort="Approver"]').tap();
       assert.equal(await admin.locator('#people-rows > .row').first().locator('td[aria-label="Approver"]').textContent(), '✓');
-      const heading = admin.locator('#people-panel .queue > details > summary');
+      const heading = admin.locator('#people-directory > summary');
       await heading.tap();
       assert(!await admin.locator('#people-rows').isVisible());
       await heading.tap();
