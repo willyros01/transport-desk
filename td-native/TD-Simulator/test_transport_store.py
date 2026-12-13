@@ -5,7 +5,7 @@ from transport_store import TransportStore
 from organizer import create,release
 import saprfclib
 with tempfile.TemporaryDirectory() as tmp:
-    root=Path(tmp)/"trans"; state=Path(tmp)/"state.json"
+    root=Path(tmp).resolve()/"trans"; state=Path(tmp)/"state.json"
     store=TransportStore(root)
     password=LabPassword(Path(tmp)/"tdlab-password.json")
     peers=[Peer(0,s,n,c,"TDLAB",password,state,store) for s,n,c in [("DEV","00","100"),("QAS","01","200"),("PRD","02","300")]]
@@ -21,7 +21,10 @@ with tempfile.TemporaryDirectory() as tmp:
             result=conn.call("CTS_API_IMPORT_CHANGE_REQUEST",SYSTEM=peer.sid,CLIENT=peer.client,REQUESTS=[{"REQUEST":rid,"RETCODE":""}])
             assert result["RETCODE"]=="000",result
             conn.close()
-        assert len(json.loads((root/"log"/co.name).read_text()))==2
+        rows=json.loads((root/"log"/co.name).read_text())
+        assert [(r["TARSYSTEM"],r["TRSTEP"]) for r in rows]==[(sid,step) for sid in ("QAS","PRD") for step in "LIG"]
+        text=(root/"log"/(rid+".txt")).read_text()
+        assert "R3TR PROG" in text and "QAS/200" in text and "PRD/300" in text and "Main import" in text
         assert not any(x["TRKORR"]==rid for x in json.loads((root/"buffer"/"PRD").read_text()))
         TransportStore(root).sync(peers[0].read_state(),__import__("peer").LAB_TABLES)
         assert store.validate(rid)

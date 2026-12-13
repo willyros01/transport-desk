@@ -74,6 +74,7 @@ function requestStatus(record, {attempt, operation, approverNames = [], nextRunA
     statusAt: record.createdAt, statusDetail: approverNames.length ? 'Requested ' + when(record.createdAt) + '.' :
       'No one can approve this yet. An administrator must add an approver for ' + routeLabel(record.route) + '.'};
   const due = Date.parse(record.runAt) <= now;
+  if(nextRunAt===null)return {status:'scheduled',statusText:'Approved · no automatic run scheduled',statusDetail:'Waiting for a schedule or manual import.',statusAt:record.runAt};
   const at = due ? nextRunAt : record.runAt;
   return {status: due ? 'due' : 'scheduled', statusText: 'Approved · imports ' + clock(at || record.runAt, now), statusAt: at || record.runAt,
     statusDetail: (operation?.lastError ? 'The last try did not start: ' + operation.lastError + ' TD tries again automatically.' : 'Into ' + to + '.')};

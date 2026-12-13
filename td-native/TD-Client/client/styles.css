@@ -257,3 +257,10 @@ details.more > summary::-webkit-details-marker { display: none; }
 .request-route > .transport-log { margin: 0; }
 .request-route > .transport-log[open] { flex-basis: 100%; min-width: 0; }
 .request-route > .transport-log > summary { margin: 0; }
+#schedule {max-width: 48rem;margin:auto;font-size:1.18rem}
+#schedule fieldset {background:var(--surface,#fff);border:1px solid var(--line);border-radius:14px;padding:1rem;min-width:0}
+#schedule label,#schedule-times>div,#schedule-days {display:flex;align-items:center;flex-wrap:wrap;gap:.65rem;margin:.7rem 0;font-size:1em}
+#schedule input,#schedule select,#schedule button {font-size:1em;width:auto;max-width:100%}
+#schedule input[type=checkbox] {width:1.45em;height:1.45em;accent-color:var(--blue)}
+#schedule-next,#schedule legend {font-weight:700}
+@media(max-width:1050px){#menu {overflow-x:auto;justify-content:flex-start}#menu button {flex-shrink:0}}

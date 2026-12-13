@@ -116,7 +116,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
     lines.push('Owner: ' + (record.sapOwner || 'not known'));
     lines.push('Reason: ' + record.reason);
     if (Number.isInteger(record.objectCount)) lines.push('Contents: ' + record.objectCount + (record.objectCount === 1 ? ' object' : ' objects'));
-    lines.push('Imports: ' + (Date.parse(record.runAt) <= Date.now() ? 'right after approval, at the next automatic import' : 'at ' + plain.when(record.runAt) + ' once approved'));
+    lines.push('Imports: ' + (Date.parse(record.runAt) <= Date.now() ? 'at the next enabled run after approval' : 'no earlier than ' + plain.when(record.runAt) + ' once approved'));
     if (role && role !== 'Transport Approver') lines.push('Your step: ' + role);
     for (const warning of record.overlap?.warnings || []) lines.push('Warning: ' + warning.text);
     return lines.join('\n');
@@ -177,7 +177,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
           }
           continue;
         }
-        const message = {version, id, requestId: record.id, userId: user.id, role, channel: 'reply', to: user.email,
+        const message = {version, id, batch:record.requestBatch, requestId: record.id, userId: user.id, role, channel: 'reply', to: user.email,
           expiresAt: new Date(Date.now() + lifetime).toISOString(), senderName: settings.senderName,
           createdAt: new Date().toISOString(), status: send ? 'Queued' : 'Preview', mailboxKey: send ? mailService.key : null, attempts: 0};
         message.subject = 'Approve ' + record.transportId + ' into ' + record.route.to.split('/')[0] + '?' + (production(record) ? ' (Production)' : '') +
@@ -209,10 +209,11 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
       invitations.get(m.requestId).push(m);
     }
     for (const record of state.requests) {
+      if(pendingOverlap.has(record.id)) continue;
       const label = record.transportId + (record.transportDescription ? ' (' + record.transportDescription + ')' : '');
       const where = plain.routeLabel(record.route);
       const approved = !record.cancellation && (record.override || record.approvals.length === record.route.approvers.length);
-      const importAt = Date.parse(record.runAt) <= Date.now() ? 'right away' : 'at ' + plain.when(record.runAt);
+      const importAt = Date.parse(record.runAt) <= Date.now() ? 'at the next enabled run' : 'at the first enabled run on or after ' + plain.when(record.runAt);
       const result = state.attempts.find(attempt => attempt.requestId === record.id);
       const resultText = result && plain.resultText({...result, to: record.route.to}) + '.' + (result.code >= 8 ? ' Ask SAP Basis to check the import log. TD does not repeat a failed import by itself.' : '');
       const queue = [];
@@ -274,7 +275,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
       }
       for (const notice of queue) {
         const file = path.join(noticeDirectory, notice.id + '.json'); if (fs.existsSync(file)) continue;
-        write(file, {id: notice.id, requestId: record.id, to: notice.to, audience: notice.audience, subject: notice.subject,
+        write(file, {id: notice.id, batch:notice.event==='received'?record.requestBatch:undefined, requestId: record.id, to: notice.to, audience: notice.audience, subject: notice.subject,
           text: (record.force?.enabled ? 'FORCED TRANSPORT REQUEST\n' : '') + notice.text, sequence: notice.sequence,
           createdAt: new Date().toISOString(), status: 'Queued', attempts: 0});
       }
@@ -285,14 +286,16 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
     const service = mailService; if (!service || !isOperational() || noticeDeliveryRunning) return;
     noticeDeliveryRunning = true;
     try {
-    for (const message of notices().filter(item => ['Queued', 'Retry'].includes(item.status) && !(item.nextAttempt > Date.now()))) {
+    for (const group of groups(notices().filter(item => ['Queued', 'Retry'].includes(item.status) && !(item.nextAttempt > Date.now())))) {
       if (service !== mailService || !isOperational()) return;
-      const file = path.join(noticeDirectory, message.id + '.json');
+      const message=group[0], text=group.map(m=>m.text).join('\n\n');
+      let sent=false;
       try {
-        await service.transport.sendMail({from: {name: 'Transport Desk', address: service.from}, replyTo: service.replyTo, to: message.to,
-          subject: message.subject, text: message.text, html: noticeHtml(message.text)});
-        write(file, {...message, status: 'Sent', sentAt: new Date().toISOString()});
-      } catch { const attempts = message.attempts + 1; write(file, {...message, attempts, status: attempts >= 5 ? 'Failed' : 'Retry', nextAttempt: Date.now() + Math.min(30, 2 ** attempts) * 60000}); }
+        await service.transport.sendMail({from:{name:'Transport Desk',address:service.from},replyTo:service.replyTo,to:message.to,
+          subject:group.length===1?message.subject:'Transport Desk received '+group.length+' requests',text,html:noticeHtml(text)});
+        sent=true;
+      } catch {}
+      complete(group,noticeDirectory,sent);
     }
     } finally {
       noticeDeliveryRunning = false;
@@ -339,11 +342,11 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
     const activity = [...records(), ...notices(), ...adminAlerts()].filter(m => m.audience !== 'Daily summary');
     const recipients = accounts().filter(u => u.enabled && u.email && !invalidDemoAddress(u.email) &&
       (u.admin ? options(u).summary : Object.values(u.permissions || {}).some(p => p.includes('import'))));
-    const count = fn => activity.filter(fn).length;
+    const count = fn => new Set(activity.filter(fn).map(m=>m.deliveryId||m.id)).size;
     queueDirect({key:'daily:'+day, to:recipients.map(u => u.email), audience:'Daily summary',
       subject:'Transport Desk email activity — '+day,
       text:[day, 'Queued: '+count(m => same(m.createdAt)), 'Sent: '+count(m => same(m.sentAt)),
-        'Approval replies applied: '+count(m => same(m.answeredAt)),
+        'Approval replies applied: '+activity.filter(m => same(m.answeredAt)).length,
         'Still pending or failed from that day: '+count(m => same(m.createdAt) && ['Retry','Queued','Failed'].includes(m.status))].join('\n')});
     write(dayFile, {day:today});
   }
@@ -375,40 +378,61 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
   }
 
   let running = false;
+  function groups(items){
+    const batches=new Map();
+    for(const m of items){
+      const key=m.batch&&!m.reminder?JSON.stringify([m.batch,m.to,m.userId,m.audience]):m.id;
+      if(!batches.has(key)) batches.set(key,[]);
+      batches.get(key).push(m);
+    }
+    return batches.values();
+  }
+  function complete(group,folder,sent){
+    const now=Date.now(), deliveryId=group[0].id;
+    for(const m of group){
+      const file=path.join(folder,m.id+'.json');
+      const reminder=m.status==='Sent'&&m.reminder;
+      const attempts=(reminder?reminder.attempts:m.attempts)+1;
+      const nextAttempt=now+Math.min(30,2**attempts)*60000;
+      if(reminder)write(file,{...m,reminder:sent||attempts>=5?null:{...reminder,attempts,nextAttempt}});
+      else write(file,sent?{...m,attempts,deliveryId,status:'Sent',sentAt:new Date(now).toISOString()}:
+        {...m,attempts,status:attempts>=5?'Failed':'Retry',nextAttempt});
+    }
+  }
+  function sendGroup(service,group){
+    if(group.length===1)return send(service,group[0],group[0].reminder?.text);
+    const note='Use the buttons for each transport. Include a reason for each rejection. A general reply cannot approve this batch.';
+    const rows=group.map(m=>{
+      const approve=replyLink(m,'APPROVE',service.replyTo), reject=replyLink(m,'REJECT',service.replyTo);
+      return {text:m.text+'\nApprove: '+approve+'\nReject: '+reject,
+        html:htmlBody(m.text)+button(approve,'Approve','background:#0064d9;color:#fff')+button(reject,'Reject','border:1px solid #aa0808;color:#aa0808')};
+    });
+    return service.transport.sendMail({from:{name:group[0].senderName,address:service.from},replyTo:service.replyTo,to:group[0].to,
+      subject:'Review '+group.length+' transports'+(group.some(m=>m.subject.includes('(Production)'))?' (includes production)':''),
+      text:[note,...rows.map(r=>r.text)].join('\n\n'),html:wrap('<p>'+note+'</p>'+rows.map(r=>r.html).join('<hr>'))});
+  }
   async function deliver() {
-    const service = mailService;
-    if (!service || running || !isOperational()) return;
-    running = true;
-    try {
-      const users = accounts();
-      const pending = requests();
-      for (const message of records()) {
-        if (service !== mailService) break;
-        if (message.version !== version || message.mailboxKey !== service.key) continue;
-        const reminder = message.status === 'Sent' && message.reminder;
-        if (!reminder && !['Queued', 'Retry'].includes(message.status)) continue;
-        if ((reminder ? reminder.nextAttempt : message.nextAttempt) > Date.now()) continue;
-        const file = path.join(directory, message.id + '.json');
-        const record = pending.find(item => item.id === message.requestId);
-        const user = users.find(item => item.id === message.userId);
-        if (Date.parse(message.expiresAt) <= Date.now() || !eligible(user, record, message, users)) {
-          write(file, {...message, status: reminder ? message.status : 'Superseded', reminder: null});
-          continue;
-        }
-        try {
-          await send(service, message, reminder?.text);
-          if (service !== mailService) break;
-          write(file, {...message, attempts: message.attempts + (reminder ? 0 : 1), status: 'Sent', sentAt: new Date().toISOString(), reminder: null});
-        } catch {
-          if (service !== mailService) break;
-          const attempts = (reminder ? reminder.attempts : message.attempts) + 1;
-          const nextAttempt = Date.now() + Math.min(30, 2 ** attempts) * 60_000;
-          write(file, reminder ?
-            {...message, reminder: attempts >= 5 ? null : {...reminder, attempts, nextAttempt}} :
-            {...message, attempts, status: attempts >= 5 ? 'Failed' : 'Retry', nextAttempt});
-        }
+    const service=mailService;
+    if(!service||running||!isOperational())return;
+    running=true;
+    try{
+      const ready=records().filter(m=>m.version===version&&m.mailboxKey===service.key&&
+        (m.status==='Sent'?m.reminder&&!(m.reminder.nextAttempt>Date.now()):['Queued','Retry'].includes(m.status)&&!(m.nextAttempt>Date.now())));
+      for(const candidates of groups(ready)){
+        if(service!==mailService||!isOperational())break;
+        const users=accounts(), pending=requests();
+        const group=candidates.filter(m=>{
+          if(Date.parse(m.expiresAt)>Date.now()&&eligible(users.find(u=>u.id===m.userId),pending.find(r=>r.id===m.requestId),m,users))return true;
+          write(path.join(directory,m.id+'.json'),{...m,status:m.status==='Sent'?'Sent':'Superseded',reminder:null});
+          return false;
+        });
+        if(!group.length)continue;
+        let sent=false;
+        try{await sendGroup(service,group);sent=true;}catch{}
+        if(service!==mailService)break;
+        complete(group,directory,sent);
       }
-    } finally { running = false; }
+    }finally{running=false;}
   }
 
   async function processReply(reply) {

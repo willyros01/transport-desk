@@ -103,7 +103,8 @@ async function start() {
   let importTail = Promise.resolve();
   const interval = Number(process.env.TD_SCHEDULER_MS || 10_000);
   if (!Number.isInteger(interval) || interval < 1000) throw new Error('Use a scheduler interval of at least 1000 milliseconds.');
-  const scheduler = {running: false, lastRun: null, lastError: null, nextRun: null};
+  const schedule = require('./schedule.cjs').create(model,interval);
+  const scheduler = {running: false, lastRun: null, lastError: null};
   if (renewal?.company) companyCertificateWarning(renewal);
 
 
@@ -149,7 +150,7 @@ async function start() {
   function dueRequests(now = Date.now()) {
     const state = model.snapshot(), processed = new Set(state.attempts.map(item => item.requestId));
     const operations = new Map((state.operations || []).map(item => [item.requestId, item]));
-    return state.requests.filter(record => !processed.has(record.id) && approved(record) && Date.parse(record.runAt) <= now &&
+    return state.requests.filter(record => !pendingOverlap.has(record.id) && !processed.has(record.id) && approved(record) && Date.parse(record.runAt) <= now &&
       (!operations.has(record.id) || ['Prepared', 'EvidenceReceived'].includes(operations.get(record.id).status)));
   }
   // When a request was approved (its last approval, an override, or its creation when no approval is needed).
@@ -234,25 +235,29 @@ async function start() {
   async function runWorker() {
     if (!commission.operational()) return {code: 0, output: 'Operations are locked: ' + commission.lockReason().reason, results: []};
     if (scheduler.running) return {code: 0, output: 'An import run is already in progress.', results: []};
+    if (!schedule.due()) return;
+    const revision = schedule.revision;
     scheduler.running = true;
     try {
       return await serialized(async () => {
         await refreshBackend();
         commission.assertOperational();
-        const outcome = await importGroupsNow(importGroups(dueRequests()), 'Scheduled');
+        if (schedule.revision !== revision) return;
+        const outcome = await importGroupsNow(importGroups(dueRequests()), 'Scheduled', undefined, revision);
         scheduler.lastError = outcome.code ? outcome.output : null;
         return outcome;
       });
     } finally {
       scheduler.lastRun = new Date().toISOString();
-      scheduler.nextRun = new Date(Date.now() + interval).toISOString();
+      if(schedule.revision === revision) schedule.advance();
       scheduler.running = false;
     }
   }
-  async function importGroupsNow(groups, trigger, actor) {
+  async function importGroupsNow(groups, trigger, actor, revision) {
     const output = [], all = [];
     let code = 0;
     for (const [target, list] of groups) {
+      if (revision !== undefined && revision !== schedule.revision) break;
       for (const result of await importBatch(target, list, trigger, actor)) {
         all.push(result);
         if (result.error) { if (!result.retry) code = 1; output.push(result.error); }
@@ -287,10 +292,11 @@ async function start() {
 
   // What the next import run will do, in plain words, grouped by target in queue order.
   function importPlan(user) {
-    const state = model.snapshot(), next = scheduler.nextRun || new Date(Date.now() + interval).toISOString();
+    const state = model.snapshot(), next = schedule.upcoming;
     const pending = state.requests.filter(record => approved(record) && !state.attempts.some(item => item.requestId === record.id) &&
       !(state.operations || []).some(item => item.requestId === record.id && !['Prepared', 'EvidenceReceived'].includes(item.status)) &&
       (user.admin || access.canSee(user, record)));
+    if(!next) return {nextRunAt:null,nextRun:[],later:pending.map(r=>({requestId:r.id,transportId:r.transportId,target:r.route.to,runAt:r.runAt})),running:scheduler.running,text:schedule.status().enabled?'No future automatic imports scheduled.':'Automatic imports suspended.'};
     const groups = importGroups(pending.filter(record => Date.parse(record.runAt) <= Date.parse(next)));
     const later = pending.filter(record => Date.parse(record.runAt) > Date.parse(next)).sort((a, b) => a.runAt.localeCompare(b.runAt));
     return {
@@ -309,6 +315,7 @@ async function start() {
       const {record} = model.getRequest(id);
       const existing = model.snapshot().attempts.find(item => item.requestId === id);
       if (existing) return existing;
+      if(trigger==='Scheduled' && (schedule.custom || !schedule.due())) throw model.error(409,'Schedule changed.');
       const [result] = await importBatch(record.route.to, [record], trigger, actor);
       mail.tick();
       if (result.error) throw model.error(409, result.error);
@@ -361,7 +368,7 @@ async function start() {
   // Plain status for each request and a few useful numbers for the dashboard.
   function describe(records, state, users) {
     const attempts = new Map(state.attempts.map(item => [item.requestId, item])), operations = new Map((state.operations || []).map(item => [item.requestId, item]));
-    const nextRunAt = scheduler.nextRun || new Date(Date.now() + interval).toISOString();
+    const nextRunAt = schedule.upcoming;
     return records.map(record => ({...record, routeLabel: plain.routeLabel(record.route), ...plain.requestStatus(record, {attempt: attempts.get(record.id), operation: operations.get(record.id),
       approverNames: users.filter(user => access.mayApprove(user, record)).map(user => user.name), nextRunAt})}));
   }
@@ -470,6 +477,7 @@ async function start() {
           return json(response, 200, {attempts: model.snapshot().attempts});
         }
         if (method === 'POST' && route === '/api/worker/import') {
+          if(schedule.custom || !schedule.due()) throw model.error(409,'Automatic imports are controlled by Schedule.');
           return json(response, 200, await importOne(data.id, 'Scheduled'));
         }
         throw model.error(403, 'The worker account has no user permissions.');
@@ -502,6 +510,10 @@ async function start() {
       }
       if (!route.startsWith('/api/admin')) commission.assertOperational();
 
+      if(route==='/api/schedule' && ['GET','POST'].includes(method)){
+        if(!user.admin && !access.routeIds.some(id=>access.permitted(user,id,'import'))) throw model.error(403,'Only administrators and movers can schedule imports.');
+        return json(response,200,method==='GET'?schedule.status():schedule.save(data,user));
+      }
       if (method === 'GET' && route === '/api/reports') {
         const report=require('./reports.cjs'),query=Object.fromEntries(url.searchParams);
         const rows=report.records(model.snapshot(),user,query);
@@ -540,7 +552,33 @@ async function start() {
         if (!access.canSee(user, record)) throw model.error(403, 'You cannot view this transport request.');
         const operation = model.operationFor(id);
         if (!operation) throw model.error(404, 'This request has no backend import operation yet.');
-        return json(response, 200, await callDev('LOG', {target: operation.target, operationId: operation.operationId,transportId:operation.transportId}));
+        const proof=operation.evidence;
+        const log=proof?.steps?.length?{rows:proof.steps}:await callDev('LOG',{target:operation.target,operationId:operation.operationId,transportId:operation.transportId});
+        return json(response,200,{...log,source:proof?.steps?.length?'This import':'Target history',initiator:operation.initiator,dispatch:operation.dispatchAt,
+          position:proof?.batchOrder!==undefined?proof.batchOrder+1:operation.batchOrder===undefined?null:operation.batchOrder+1,count:proof?.batchSize??operation.batchSize,code:proof?.code,message:proof?.message});
+      }
+      if(method==='POST' && route==='/api/requests/batch'){
+        if(!Array.isArray(data.items)||!data.items.length||data.items.length>100) throw model.error(400,'Select 1–100 transports.');
+        await refreshBackend();
+        commission.assertOperational();
+        const scopes=access.routeIds.filter(id=>access.permitted(user,id,'request'));
+        const batch=randomUUID(), submitted=[], results=[];
+        for(const item of data.items){
+          try{
+            if(!item || !commission.routeEnabled(item.routeId)) throw model.error(403,'Route unavailable.');
+            const record=model.submit({...item,reason:data.reason,runAt:data.runAt},user,scopes,batch);
+            submitted.push(record);
+            pendingOverlap.add(record.id);
+            results.push({id:record.id});
+          }catch(e){results.push({error:e.status?e.message:'Could not save request.'});}
+        }
+        // A long SAP object scan must not exceed the client proxy's 30-second timeout.
+        async function checkBatch(){
+          try{for(const record of submitted) await checkOverlap(record);}
+          finally{for(const record of submitted) pendingOverlap.delete(record.id);mail.tick();}
+        }
+        checkBatch().catch(()=>console.error('Batch overlap check incomplete.'));
+        return json(response,201,{results});
       }
       if (method === 'POST' && route === '/api/requests') {
         await refreshBackend();
@@ -647,7 +685,7 @@ async function start() {
   });
   web.once('error', error => { console.error(error.message); process.exit(1); });
   secureServer = web;
-  scheduler.nextRun = new Date(Date.now() + interval).toISOString();
+
   setInterval(() => runWorker().catch(failure => { scheduler.lastError = 'The import run failed: ' + failure.message; }), interval).unref();
   // Once a day: renew the certificate if due (hot reload) and warn about an expiring company certificate.
   setInterval(() => renewCertificate().then(companyCertificateWarning), Number(process.env.TD_CERT_CHECK_MS || 86_400_000)).unref();
@@ -657,7 +695,7 @@ async function start() {
     console.log('TD server 0.5.6.1 listening at ' + serverOrigin);
     // A failed SAP refresh must not stop the startup checks: they retry on their own schedule.
     (async()=>{if(require('./sap-connection.cjs').configuration().host)await refreshBackend().catch(e=>console.error('SAP refresh at start:',e.message));await commission.startup();})().catch(e=>console.error('Startup check:',e.message));
-    console.log('Automatic scheduler runs every ' + interval / 1000 + ' seconds.');
+    console.log('Next automatic import:',schedule.upcoming||'none');
   });
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
     web.close();

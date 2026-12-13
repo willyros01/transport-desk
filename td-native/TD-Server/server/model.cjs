@@ -62,7 +62,7 @@ function getRequest(id) {
   return {file, record: read(file)};
 }
 
-function submit(input, requester, scopes) {
+function submit(input, requester, scopes, requestBatch) {
   const route = landscape.routes.find(item => item.id === input.routeId);
   if (!route || !read(tmsFile).queues[route.to]?.includes(input.transportId)) {
     throw error(409, 'Choose a released transport that is in the destination queue.');
@@ -83,7 +83,7 @@ function submit(input, requester, scopes) {
     throw error(409, 'A request already exists for this transport and target.');
   }
   const record = {
-    id: randomUUID(), transportId: input.transportId, route, reason, requesterId: requester.id, requesterName: requester.name, transportDescription: transport.description || "", sapOwner: transport.owner, sapRequesterId: requester.sapUserId,
+    ...(requestBatch?{requestBatch}:{}), id: randomUUID(), transportId: input.transportId, route, reason, requesterId: requester.id, requesterName: requester.name, transportDescription: transport.description || "", sapOwner: transport.owner, sapRequesterId: requester.sapUserId,
     createdAt: new Date().toISOString(), runAt: when.toISOString(), approvals: [], ...(forced?{force:{enabled:true,actorId:requester.id,subject:requester.subject||null,reason}}:{})
   };
   write(path.join(requestsDir, record.id + '.json'), record);

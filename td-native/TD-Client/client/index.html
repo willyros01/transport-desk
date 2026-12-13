@@ -13,6 +13,7 @@
     <b class="brand">Transport Desk</b>
     <nav id="menu" aria-label="Transport Desk" hidden>
       <button type="button" data-view="transports">Transports</button>
+      <button type="button" data-view="schedule">Schedule</button>
       <button type="button" data-view="people">People</button>
       <button type="button" data-view="reports">Reports</button>
       <button type="button" data-view="setup">Setup</button>
@@ -93,6 +94,27 @@
       </form>
     </section>
 
+    <section class="page" id="schedule" hidden>
+      <h1>Import schedule</h1>
+      <p id="schedule-next"></p>
+      <form id="schedule-form">
+        <fieldset disabled>
+          <legend>All targets</legend>
+          <label><input id="schedule-enabled" type="checkbox" role="switch"> Automatic imports</label>
+          <p>Switch off and save to suspend every scheduled import. Manual imports and jobs already sent to SAP continue.</p>
+          <label>Frequency<select id="schedule-mode"><option value="legacy">Default server cycle</option><option value="minutes">Every N minutes</option><option value="times">Specific times</option></select></label>
+          <label id="minutes-row">Minutes between runs, starting at midnight<input type="number" min="1" max="1440" id="schedule-min"></label>
+          <div id="times-row"><div id="schedule-times"></div><button type="button" id="add-time">+ Add time</button></div>
+          <div id="calendar-row">
+            <label>Run on<select id="schedule-calendar"><option value="weekly">Days of the week</option><option value="once">Specific date</option></select></label>
+            <div id="schedule-days"></div>
+            <label id="date-row">Date<input type="date" id="schedule-date"></label>
+          </div>
+          <button type="submit" id="schedule-save">Save schedule</button>
+        </fieldset>
+        <p role="status" class="status" id="schedule-status"></p>
+      </form>
+    </section>
     <section id="transports" class="page" hidden>
       <h1 id="work-title" tabindex="-1">Transports</h1>
       <p id="work-sub" class="sub"></p>

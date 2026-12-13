@@ -120,7 +120,7 @@ const sendButton = form => form.querySelector('button:not(.reveal-toggle):not([t
 })();
 
 // ---- Pages, menu and session --------------------------------------------------------------------------------
-const pages = ['first-start', 'sign-in', 'set-password', 'password-view', 'transports', 'people', 'reports', 'setup'];
+const pages = ['first-start', 'sign-in', 'set-password', 'password-view', 'transports', 'schedule', 'people', 'reports', 'setup'];
 function showPage(name) {
   if (view === 'setup' && name !== view) { renderSequence++; shown = -1; }
   view = name;
@@ -164,7 +164,8 @@ async function initialize() {
   show($('#change-password'), user.authType === 'local');
   setup = await api('/api/setup');
   const commissioned = !user.admin || Boolean(setup.commissioned);
-  show($('#menu'), Boolean(user.admin && setup.commissioned));
+  for(const b of $$('#menu button'))show(b,user.admin||['transports','schedule'].includes(b.dataset.view));
+  show($('#menu'),roles(user).mover && commissioned);
   show($('#user-name'), !user.admin);
   if (user.admin && !commissioned) return openSetup();
   await openTransports();
@@ -186,6 +187,7 @@ for (const button of $$('#menu button')) button.addEventListener('click', () => 
   const target = button.dataset.view;
   if (target === 'transports') openTransports();
   if (target === 'people') openPeople().catch(error => say($('#people .sub'),error.message,'error'));
+  if (target === 'schedule') openSchedule();
   if (target === 'reports') openReports();
   if (target === 'setup') openSetup();
 });
@@ -302,10 +304,10 @@ function paintWork() {
   const title = is.requester ? 'Transports' : inTd && !is.mover ? 'My Approvals' : 'Approved transports';
   put($('#work-title'), title);
   const approvals = work.requests.filter(record => record.canReview);
-  const next = whenShort(work.importPlan.nextRunAt);
+  const next = work.importPlan.nextRunAt ? whenShort(work.importPlan.nextRunAt,true) : '';
   put($('#work-sub'), is.requester ? 'Tick your transports, add a reason, request the import.' :
     title === 'My Approvals' ? (approvals.length ? plural(approvals.length, 'transport waits', 'transports wait') + ' for your decision.' : 'Nothing waits for your decision.') :
-    'Only approved transports are listed. Automatic import next runs at ' + next + '.');
+    (next?'Only approved transports are listed. Next automatic import at ' + next + '.':work.importPlan.text));
   show($('#offline'), work.connectionMode === 'offline');
   show($('#attention'), work.attention.length > 0);
   put($('#attention'), work.attention.map(item => item.transportId + ': ' + item.statusText + '. ' + item.statusDetail).join(' '));
@@ -333,14 +335,17 @@ function makeTransportLog(ownerRow) {
     entries.replaceChildren();
     say(status, 'Loading the import log from SAP…');
     try {
-      const {rows} = await api('/api/transport-log?request=' + encodeURIComponent(ownerRow.dataset.key));
+      const log = await api('/api/transport-log?request=' + encodeURIComponent(ownerRow.dataset.key));
+      const {rows}=log;
+      entries.append(node('p',[log.source,log.initiator,log.dispatch&&whenShort(log.dispatch,true),log.position&&('Batch '+log.position+' of '+log.count),
+        log.code!=null?'RC '+log.code:'',log.message].filter(Boolean).join(' · ')));
       if (!rows.length) {
         say(status, 'SAP has no import log entries for this transport and target yet.');
         return;
       }
       const table = node('table');
       const header = table.createTHead().insertRow();
-      for (const label of ['SAP time', 'Target', 'Step', 'RC']) {
+      for (const label of ['SAP time', 'Target', 'Step', 'Activity', 'RC']) {
         const column = node('th', label);
         column.scope = 'col';
         header.append(column);
@@ -354,7 +359,8 @@ function makeTransportLog(ownerRow) {
             stamp.slice(8,10) + ':' + stamp.slice(10,12) + ':' + stamp.slice(12,14)
           : stamp;
         const target = [entry.TARSYSTEM, entry.TRCLI].filter(Boolean).join('/');
-        for (const value of [when, target, entry.TRSTEP, entry.RETCODE]) {
+        const phases={L:'Command file import',P:'Test import',H:'Dictionary import',A:'Dictionary activation',I:'Main import',T:'Table entries',D:'Application objects',G:'Generate reports and screens',M:'Activate enqueue modules',R:'Run XPRA programs',V:'Set version flag'};
+        for (const value of [when, target, entry.TRSTEP, phases[entry.TRSTEP]||'SAP step', entry.RETCODE]) {
           put(row.insertCell(), value ?? '—');
         }
       }
@@ -433,7 +439,7 @@ function updateApproval(card, record) {
   show(head.children[2], record.route.isProduction === true);
   const rows = [['Route', record.routeLabel], ['Requested by', record.requesterName + ', ' + whenShort(record.createdAt, true)], ['Reason', record.reason],
     ['Contents', Number.isInteger(record.objectCount) ? plural(record.objectCount, 'object') : 'not known yet'],
-    ['Imports', done ? record.statusText : Date.parse(record.runAt) > Date.now() ? 'Not before ' + whenShort(record.runAt, true) : 'Next automatic import, ' + whenShort(work.importPlan.nextRunAt)]];
+    ['Imports', done ? record.statusText : !work.importPlan.nextRunAt ? work.importPlan.text : Date.parse(record.runAt) > Date.now() ? 'Not before ' + whenShort(record.runAt, true) : 'Next automatic import, ' + whenShort(work.importPlan.nextRunAt)]];
   if (grid.childElementCount !== rows.length * 2) grid.replaceChildren(...rows.flatMap(() => [node('span'), node('span')]));
   rows.forEach(([label, value], index) => { put(grid.children[index * 2], label); put(grid.children[index * 2 + 1], value); });
   const texts = [...(record.overlap?.warnings || []).map(item => item.text), ...(record.overlap?.error ? [record.overlap.error] : [])];
@@ -516,10 +522,16 @@ $('#request-form').addEventListener('submit', event => {
     const when = form.elements.runAt.value, runAt = when ? new Date(when).toISOString() : undefined;
     if (when && !Number.isFinite(Date.parse(when))) { form.elements.runAt.focus(); throw Error('Enter a valid date and time, or leave it empty to import at the next run.'); }
     const chosen = work.releasedMine.filter(item => ticked.has(item.routeId + ' ' + item.transportId)), done = [], failed = [];
-    for (const [index, item] of chosen.entries()) {
-      say(status, 'Requesting ' + item.transportId + (chosen.length > 1 ? ' (' + (index + 1) + ' of ' + chosen.length + ')' : '') + '…');
-      try { await api('/api/requests', {routeId: item.routeId, transportId: item.transportId, reason, runAt, force: item.forceOnly}); done.push(item.transportId); ticked.delete(item.routeId + ' ' + item.transportId); }
-      catch (failure) { failed.push(item.transportId + ': ' + failure.message); }
+    if(chosen.length===1){
+      const item=chosen[0];
+      await api('/api/requests',{routeId:item.routeId,transportId:item.transportId,reason,runAt,force:item.forceOnly});
+      done.push(item.transportId);ticked.delete(item.routeId+' '+item.transportId);
+    }else{
+      const {results}=await api('/api/requests/batch',{reason,runAt,items:chosen.map(item=>({routeId:item.routeId,transportId:item.transportId,force:item.forceOnly}))});
+      chosen.forEach((item,index)=>{
+        if(results[index].error)failed.push(item.transportId+': '+results[index].error);
+        else {done.push(item.transportId);ticked.delete(item.routeId+' '+item.transportId);}
+      });
     }
     if (!failed.length) { form.elements.reason.value = ''; form.elements.runAt.value = ''; untouch(form.elements.reason); }
     await refreshWork();
@@ -533,7 +545,7 @@ function paintMover(titled, next) {
   const queues = work.importQueues, firstWithWork = queues.find(queue => queue.transports.length)?.target;
   syncList($('#queues'), queues, queue => queue.target, makeQueue, (card, queue) => updateQueue(card, queue, queue.target === firstWithWork), 'No import queues found yet.');
   show($('#mover-title'), titled); show($('#mover-sub'), titled);
-  put($('#mover-sub'), 'Only approved transports are listed. Automatic import next runs at ' + next + '.');
+  put($('#mover-sub'), (next?'Only approved transports are listed. Next automatic import at ' + next + '.':work.importPlan.text));
 }
 function makeQueue(queue) {
   const card = node('div', null, 'queue'), head = node('button', null, 'qhead'), body = node('div', null, 'qbody');
@@ -1351,3 +1363,52 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && se
 
 $('#people-home').append($('#people-panel'));
 initialize().catch(notice);
+
+const sf=$('#schedule-form'), sc=id=>$('#schedule-'+id);
+let scheduleRevision;
+for(const [i,label] of ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].entries()){
+  const day=node('label',label),box=node('input');box.type='checkbox';box.value=i;day.prepend(box);sc('days').append(day);
+}
+function addTime(value=''){
+  const line=node('div'),field=node('input'),remove=node('button','Remove');
+  field.type='time';field.value=value;field.setAttribute('aria-label','Import time');
+  remove.type='button';remove.onclick=()=>line.remove();line.append(field,remove);sc('times').append(line);
+}
+$('#add-time').onclick=()=>addTime();
+function scheduleFields(){
+  const mode=sc('mode').value, weekly=sc('calendar').value==='weekly';
+  show($('#minutes-row'),mode==='minutes');sc('min').disabled=mode!=='minutes';
+  show($('#times-row'),mode==='times');show($('#calendar-row'),mode!=='legacy');
+  show(sc('days'),weekly);show($('#date-row'),!weekly);
+}
+sf.onchange=scheduleFields;
+function displaySchedule(c){
+  scheduleRevision=c.revision;
+  put(sc('next'),(c.next?'Next run '+new Date(c.next).toLocaleString(undefined,{timeZone:c.zone}):c.enabled?'No future runs':'Automatic imports suspended')+' · Server time ('+c.zone+')');
+  sc('enabled').checked=c.enabled;sc('mode').value=c.mode;sc('min').value=c.minutes;
+  sc('mode').options[0].textContent='Default • every '+c.seconds+' seconds, every day';
+  sc('calendar').value=c.date?'once':'weekly';sc('date').value=c.date;
+  for(const b of $$('#schedule-days input'))b.checked=c.days.includes(Number(b.value));
+  sc('times').replaceChildren();(c.times.length?c.times:['09:00']).forEach(addTime);
+  scheduleFields();
+  sf.querySelector('fieldset').disabled=false;
+}
+async function openSchedule(){
+  showPage('schedule');sf.querySelector('fieldset').disabled=true;
+  put(sc('next'),'');say(sc('status'),'Loading…');
+  try{const c=await api('/api/schedule');displaySchedule(c);say(sc('status'),'');}
+  catch(e){say(sc('status'),e.message,'error');}
+}
+sf.onsubmit=e=>{
+  e.preventDefault();
+  busy(sc('save'),sc('status'),'Saving…',async()=>{
+    const mode=sc('mode').value,once=mode!=='legacy'&&sc('calendar').value==='once';
+    if(once&&!sc('date').value)throw Error('Select a date.');
+    const c=await api('/api/schedule',{revision:scheduleRevision,enabled:sc('enabled').checked,mode,
+      minutes:mode==='minutes'?Number(sc('min').value):15,
+      times:mode==='times'?$$('#schedule-times input').map(el=>el.value):[],
+      days:mode==='legacy'||once?[0,1,2,3,4,5,6]:$$('#schedule-days input:checked').map(el=>Number(el.value)),
+      date:once?sc('date').value:''});
+    displaySchedule(c);say(sc('status'),c.enabled?'Schedule saved.':'All automatic imports suspended.','ok');
+  });
+};

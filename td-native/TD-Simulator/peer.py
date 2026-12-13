@@ -189,7 +189,7 @@ def dispatch(tlv, state, cfg):
         return RfcServer({})._build_response(DESCRIPTORS[name],dict(EV_TP_RET_CODE=code))
     if name=="CTS_API_IMPORT_CHANGE_REQUEST":
         req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name]); items=req["REQUESTS"]
-        # Several requests are imported one after another in the order given, each with its own TPALOG row.
+        # Several requests are imported one after another in the order given, each with its own TPALOG steps.
         codes=["008"]*len(items);message="Not eligible for import"
         with cfg.lock:
             state=cfg.read_state();queue=state["queues"].get(cfg.sid,[])
@@ -197,7 +197,18 @@ def dispatch(tlv, state, cfg):
                 for i,item in enumerate(items):
                     rid=item["REQUEST"].strip();matched=[r for r in queue if r["TRKORR"]==rid and r["TARCLI"]==cfg.client]
                     if len(matched)==1 and (not cfg.transport_store or cfg.transport_store.validate(rid)):
-                        queue.remove(matched[0]); state.setdefault("logs",[]).append(dict(TRKORR=rid,TRCLI=cfg.client,TRSTEP="I",RETCODE="0000",TRTIME=datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"),TARSYSTEM=cfg.sid))
+                        queue.remove(matched[0])
+                        objects=[row[1:] for row in LAB_TABLES["E071"][1]+state.get("catalog",{}).get("E071",[]) if row[0]==rid]
+                        kinds={obj[1] for obj in objects}
+                        phases=["L"]
+                        if kinds & {"TABL","DTEL","DOMA","VIEW","TTYP","SHLP","ENQU"}: phases.extend(["H","A"])
+                        phases.append("I")
+                        if "TABU" in kinds: phases.append("T")
+                        if "ENQU" in kinds: phases.append("M")
+                        if "XPRA" in kinds: phases.append("R")
+                        if kinds & {"PROG","CLAS","FUGR","DYNP"}: phases.append("G")
+                        for step in phases:
+                            state.setdefault("logs",[]).append(dict(TRKORR=rid,TRCLI=cfg.client,TRSTEP=step,RETCODE="0000",TRTIME=datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"),TARSYSTEM=cfg.sid))
                         if cfg.sid=="QAS":state["queues"].setdefault("PRD",[]).append(dict(matched[0],TARCLI="300"))
                         codes[i]="000"
                 if "000" in codes:cfg.write_state(state);message="Imported"

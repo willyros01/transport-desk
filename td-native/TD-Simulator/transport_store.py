@@ -6,7 +6,11 @@ def default_root():
     return Path(r"C:\usr\sap\trans" if os.name == "nt" else "/usr/local/sap/trans" if sys.platform == "darwin" else "/usr/sap/trans")
 
 def atomic(path, payload):
-    data=(json.dumps(payload,indent=2,sort_keys=True)+"\n").encode()
+    write_bytes(path,(json.dumps(payload,indent=2,sort_keys=True)+"\n").encode())
+
+def write_bytes(path,data):
+    if path.is_symlink():raise ValueError("Unsafe simulator log path")
+
     if path.exists() and path.read_bytes()==data:return
     fd,tmp=tempfile.mkstemp(dir=path.parent)
     try:
@@ -58,5 +62,13 @@ class TransportStore:
             atomic(self.root/"buffer"/sid,state.get("queues",{}).get(sid,[]))
         for rid in {r["TRKORR"] for r in state.get("logs",[])}:
             co,_=self.files(rid)
-            atomic(self.root/"log"/co.name,[r for r in state["logs"] if r["TRKORR"]==rid])
+            rows=[r for r in state["logs"] if r["TRKORR"]==rid]
+            atomic(self.root/"log"/co.name,rows)
+            labels={"L":"Import command file","H":"Import Dictionary","A":"Activate Dictionary","I":"Main import","T":"Import table entries","M":"Activate enqueue modules","R":"Execute XPRA","G":"Generate reports and screens"}
+            lines=["TD SIMULATOR   Import history   "+rid,"Object list"]
+            lines.extend("  "+" ".join(obj[1:]) for obj in objects if obj[0]==rid)
+            lines.append("UTC time        Target   Step   Return code   Activity")
+            for r in rows:
+                lines.append(f"{r['TRTIME']}  {r['TARSYSTEM']}/{r['TRCLI']}    {r['TRSTEP']}      {r['RETCODE']}          {labels.get(r['TRSTEP'],'Other step')}")
+            write_bytes(self.root/"log"/(rid+".txt"),("\n".join(lines)+"\n").encode())
         atomic(self.root/"bin"/"DOMAIN_TD.json",{"simulator":True,"systems":["DEV","QAS","PRD"],"routes":[["DEV","QAS"],["QAS","PRD"]]})
