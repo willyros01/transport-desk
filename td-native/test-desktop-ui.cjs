@@ -246,7 +246,16 @@ function control(action, input = {}, where = payload) {
       await window.goto(pathToFileURL(path.resolve('desktop/ui/index.html')).href);
       await window.waitForTimeout(500);
       const fields = await window.evaluate(() => [...document.querySelectorAll('input[type=password]')].map(input => [input.name, input.nextElementSibling?.matches('button.reveal-toggle[type=button][aria-label="Show password"]') === true, Boolean(input.getClientRects().length)]));
-      if (component === 'simulator') { assert.equal(fields.filter(([, , visible]) => visible).length, 0, 'no password field in the simulator window ' + JSON.stringify(fields)); await window.close(); console.log('PASS simulator window: no password field'); continue; }
+      if (component === 'simulator') {
+        const password = window.locator('#ssoSetup [name=password]');
+        assert.equal(await password.isVisible(), false, 'SSO password is hidden on SAP startup');
+        await window.getByText('Company sign-in (SSO)', {exact:true}).click();
+        assert(await password.isVisible(), 'lab password is visible only while editing SSO setup');
+        assert(await window.locator('#ssoSetup [name=password] + .reveal-toggle').isVisible());
+        await window.close();
+        console.log('PASS optional Simulator SSO password has a show/hide control');
+        continue;
+      }
       assert(fields.length >= 1 && fields.every(([, has]) => has), component + ' window: every password field has an eye ' + JSON.stringify(fields));
       const shown = fields.find(([, , visible]) => visible);
       if (component === 'owner') {
