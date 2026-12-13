@@ -211,7 +211,7 @@ function control(action, input = {}, where = payload) {
     await simulator.addInitScript(() => {window.__TAURI__ = {core:{invoke:(_,args)=>window.tdSimulator(args.action)}};});
     await simulator.goto(pathToFileURL(path.resolve('desktop/ui/index.html')).href);
     await simulator.locator('#simWord').getByText('Stopped', {exact: true}).waitFor();
-    assert.equal(await simulator.locator('#simulator input').count(), 0, 'no password field in the simulator window');
+    assert.equal(await simulator.locator('#simulator input:visible').count(), 0, 'no fields required to start the simulator');
     assert.equal(await simulator.locator('input[type=password]:visible').count(), 0, 'no password field shown anywhere in the simulator window');
     await simulator.locator('#simStart').click();
     const stop = simulator.locator('#simStop');
@@ -227,7 +227,7 @@ function control(action, input = {}, where = payload) {
     console.log('PASS simulator feedback next to its buttons: a failed Stop keeps Stop usable, the next Stop works');
 
     // Every password field in every desktop window has the eye: TD Server and TD Client administrator recovery,
-    // TD Owner passphrases. The simulator window has no password field at all.
+    // TD Owner passphrases. The simulator startup window keeps optional SSO setup collapsed.
     for (const component of ['server', 'client', 'simulator', 'owner']) {
       const window = await browser.newPage({viewport: {width: 900, height: 800}});
       await window.addInitScript(component => {
