@@ -115,12 +115,16 @@ try{
  }
  async function shot(file,caption){await page.screenshot({path:path.join(shots,file)});captions.push('Window: '+file+' — '+caption)}
  await word.getByText('Stopped',{exact:true}).waitFor();
- assert.equal(await page.locator('#simulator input[type=password]').count(),0,'no password field');
- assert.equal(await page.locator('#simulator input').count(),0,'nothing to type');
+ assert.equal(await page.locator('#simulator input[type=password]:visible').count(),0,'no password required to start SAP');
+ assert.equal(await page.locator('#simulator input:visible').count(),0,'nothing to type to start SAP');
  assert.deepEqual(await rows(),['red port 3300 · stopped','red port 3301 · stopped','red port 3302 · stopped']);
+ await page.getByText('Company sign-in (SSO)',{exact:true}).click();
+ await page.locator('#ssoState').getByText('SSO off',{exact:true}).waitFor();
+ assert(await page.locator('#ssoSetup input[name=organization]').isVisible());
+ await page.getByText('Company sign-in (SSO)',{exact:true}).click();
  await fits('stopped');
  await shot('w3-simulator-stopped.png','TD Simulator stopped: red light, Start');
- console.log('PASS simulator window has no password field: Start needs nothing typed');
+ console.log('PASS the simulator starts SAP without a password, and optional SSO setup is collapsed');
  async function startFromWindow(){
   await page.locator('#simStart').click();
   await feedback.getByText('Landscape started.',{exact:true}).waitFor({timeout:40000});

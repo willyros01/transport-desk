@@ -110,7 +110,7 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
     }
 
     const alice = await open(ipad), alicePhone = await open(phone), pat = await open(phone), maria = await open(ipad);
-    const transports = await ok(admin, '/api/admin/transports'), qas = transports.queues[devRoute.to];
+    const transports = await ok(admin, '/api/admin/transports'), qas = transports.queues[devRoute.to].filter(id => id !== proposal.transportId);
     const aliceOwn = transports.catalog.filter(item => item.owner === 'ALICE' && /^Released/.test(item.status)).map(item => item.id).filter(id => qas.includes(id)).sort((a, b) => qas.indexOf(a) - qas.indexOf(b));
     assert(aliceOwn.length >= 4, 'ALICE has at least four released transports waiting for QAS: ' + aliceOwn.join(', '));
     const [tA, tB, tD, tC] = aliceOwn.slice(-4);
