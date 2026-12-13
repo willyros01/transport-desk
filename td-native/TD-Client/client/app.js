@@ -658,9 +658,10 @@ async function loadPeople() {
   paintPeople();
 }
 function paintPeople() {
-  const sso = people.sso, local = !sso.configured;
-  for (const button of $$('#signin-choice button')) button.setAttribute('aria-checked', String(button.dataset.choice === (local && !ssoEditing ? 'local' : 'sso')));
-  put($('#signin-text'), sso.configured ? sso.provider + ' · ' + sso.host + ' — connected. People see the button "' + sso.button + '".' :
+  const sso = people.sso, local = people.mode === 'local';
+  for (const button of $$('#signin-choice button')) button.setAttribute('aria-checked', String(button.dataset.choice === (!sso.configured && !ssoEditing ? 'local' : 'sso')));
+  put($('#signin-text'), sso.configured && local ? 'Company sign-in is unavailable. People shows local accounts and email-only approvers.' :
+    sso.configured ? sso.provider + ' · ' + sso.host + ' — connected. People see the button "' + sso.button + '".' :
     ssoEditing ? 'Enter the values from your identity provider (Microsoft Entra, Okta, Google, OneLogin, Ping or another OpenID Connect provider).' :
     'No company sign-in. Each person signs in with their SAP login name and their own password.');
   show($('#sso-form'), ssoEditing && !sso.managed);
@@ -672,6 +673,7 @@ function paintPeople() {
     const checks = people.checks;
     say($('#people-status'),[checks.people,checks.policy,checks.admin].filter(x=>!x.passed).map(x=>x.detail).join(' '),'error');
   }
+  put($('#people-mode'), local ? 'Local users' : 'SSO users');
   put($('#people-count'), String(people.people.length));
   const role = peopleSort;
   for (const button of $$('[data-people-sort]')) {
@@ -682,7 +684,9 @@ function paintPeople() {
   const sorted = [...people.people].sort((a,b) => Number(b.roles.includes(role))-Number(a.roles.includes(role)) || a.name.localeCompare(b.name));
   syncList($('#people-rows'), sorted, person => person.id, makePerson, updatePerson);
   paintAddRow();
-  put($('#people-note'), local ? 'The user ID is the SAP login name. Each new person gets an email to set their own password. Approvers need only an email address.' :
+  put($('#people-note'), sso.configured && local ?
+    'The directory shows local users while company sign-in is unavailable. The Add person form still uses your configured company sign-in.' :
+    local ? 'The user ID is the SAP login name. Each new person gets an email to set their own password. Approvers need only an email address.' :
     'People sign in with their company login; no TD passwords. An approver approves either by email or in TD, never both.');
 }
 function makePerson() {

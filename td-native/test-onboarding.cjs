@@ -78,7 +78,7 @@ const plain = require('./TD-Server/server/plain.cjs');
     await admin.route('**/api/setup', route => route.fulfill({json: {operational: true, commissioned: {at: 'x'}}}));
     await admin.route('**/api/dev', route => route.fulfill({json: {connectionMode: 'sap', releasedMine: [], requests: [], importQueues: [], importPlan: {nextRunAt: new Date().toISOString()}, attempts: [], operations: [], attention: [], approvalPolicy: {}}}));
     await admin.route('**/api/admin/mail-options', route => route.fulfill({json:{locks:true, certificates:true, other:true, summary:true}}));
-    await admin.route('**/api/admin/people', route => route.fulfill({json: {sso: {configured: true, provider: 'Microsoft', host: 'login.microsoftonline.com', button: 'Sign in with Microsoft', type: 'entra'},
+    await admin.route('**/api/admin/people', route => route.fulfill({json: {mode: 'sso', sso: {configured: true, provider: 'Microsoft', host: 'login.microsoftonline.com', button: 'Sign in with Microsoft', type: 'entra'},
       people: [person('alice', 'alice@company.com', ['Requester']), person('carla', 'carla@company.com', ['Requester']), {...person('bruno', 'bruno@gmail.com', ['Approver']), authType: 'email', login: '', sapUserId: '', channel: 'email'},
         {...person('elena', 'elena@company.com', ['Approver']), sapUserId: ''}, person('maria', 'maria@company.com', ['Mover'])], checks: {}, policy: {}}}));
     await admin.goto(base);

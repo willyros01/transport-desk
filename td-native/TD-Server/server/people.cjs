@@ -72,7 +72,8 @@ function createPeople({commission, mail, publicOrigin}) {
     if (!access.addressOk(email)) throw error(400, 'Enter the email address of ' + id + ' (for example name@company.com).');
     return {authType: 'local', id, email, sapUserId: id, name: plain.nameFrom(id)};
   }
-  async function add(input, actor) {
+  const configuredMode = () => ssoSettings().configured ? 'sso' : 'local';
+  async function add(input, actor, mode = configuredMode()) {
     const role = input.role;
     if (!ROLES.includes(role)) throw error(400, 'Choose a role.');
     if (!routes().length && role !== 'admin') throw error(409, 'Confirm the transport routes on "Connect to SAP" first.');
@@ -85,53 +86,54 @@ function createPeople({commission, mail, publicOrigin}) {
       approvalChannel: role === 'approver-td' && !(existing && isApprover(existing)) ? 'email' : existing?.approvalChannel, invite: true}, actor);
     const invitationQueued = user.authType === 'local' && !existing?.enabled && !identities.hasPassword(user.id);
     if (invitationQueued) sendLink(user);
-    return settled({added: user.id, invitationQueued, ...list(actor)});
+    return settled({added: user.id, invitationQueued, ...list(actor, mode)});
   }
-  async function extend(input, actor) {
+  async function extend(input, actor, mode = configuredMode()) {
     const target = person(input.id);
-    if (!actor.admin || !list(actor).missingRoutes.includes(target.id)) throw error(409, 'Refresh People and check the assigned roles.');
+    if (!actor.admin || !list(actor, mode).missingRoutes.includes(target.id)) throw error(409, 'Refresh People and check the assigned roles.');
     let permissions = target.permissions;
     if (Object.values(permissions).some(values => values.includes('request'))) permissions = grant(permissions, 'requester');
     if (isApprover(target)) permissions = grant(permissions, 'approver-td');
     await update(target, {permissions}, actor);
-    return settled({...list(actor), added:target.id});
+    return settled({...list(actor, mode), added:target.id});
   }
   function person(id) {
     const user = access.accounts().find(item => item.id === id);
     if (!user) throw error(404, 'That person no longer exists.');
     return user;
   }
-  async function setChannel({id, channel}, actor) {
+  async function setChannel({id, channel}, actor, mode = configuredMode()) {
     const user = person(id);
     if (!['email', 'td'].includes(channel)) throw error(400, 'Choose Email or In TD.');
     if (user.authType === 'email' || !isApprover(user)) throw error(409, user.name + ' has no TD account as approver.');
     await update(user, {approvalChannel: channel}, actor);
-    return settled(list(actor));
+    return settled(list(actor, mode));
   }
-  async function remove({id}, actor) {
+  async function remove({id}, actor, mode = configuredMode()) {
     if (id === actor.id) throw error(409, 'You cannot remove yourself.');
     await update(person(id), {enabled: false}, actor);
-    return settled(list(actor));
+    return settled(list(actor, mode));
   }
-  function resend({id}, actor) {
+  function resend({id}, actor, mode = configuredMode()) {
     const user = person(id);
     if (user.authType !== 'local') throw error(409, user.name + ' signs in with company sign-in or by email; there is no TD password to set.');
     sendLink(user, identities.hasPassword(user.id));
-    return settled(list(actor));
+    return settled(list(actor, mode));
   }
-  function list(actor) {
+  function list(actor, mode = configuredMode()) {
     const settings = ssoSettings();
     let host = '';
     try { host = new URL(settings.issuer).host; } catch {}
     const users = access.accounts();
-    const people = users.filter(user => user.enabled || user.requestedEnabled).map(user => {
+    const people = users.filter(user => (user.enabled || user.requestedEnabled) &&
+      (user.authType === mode || user.authType === 'email')).map(user => {
       const values = Object.values(user.permissions || {}).flat();
       return {id: user.id, name: user.name, email: user.email, login: user.login || '', authType: user.authType, sapUserId: user.sapUserId || '', self: user.id === actor?.id,
         roles: [user.admin && 'Administrator', values.includes('request') && 'Requester', isApprover(user) && 'Approver', values.includes('import') && 'Mover'].filter(Boolean),
         channel: access.channel(user), pendingSignIn: user.authType === 'sso' && !user.enabled,
         passwordSet: user.authType !== 'local' || identities.hasPassword(user.id), linkPending: links.pending(user.id)};
     });
-    return {sso: {configured: settings.configured, managed: settings.managed, type: settings.type, issuer: settings.issuer || '', tenant: settings.tenant || '', clientId: settings.clientId || '',
+    return {mode, sso: {configured: settings.configured, managed: settings.managed, type: settings.type, issuer: settings.issuer || '', tenant: settings.tenant || '', clientId: settings.clientId || '',
       prdAcr: settings.prdAcr || '', provider: plain.signInProvider(settings.issuer) || 'Company sign-in', host, button: plain.signInLabel(settings.issuer)},
     missingRoutes: people.filter(person => {
       const user = users.find(u => u.id === person.id);

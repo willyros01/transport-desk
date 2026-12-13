@@ -616,21 +616,26 @@ async function start() {
         return json(response, 200, approved);
       }
       if (!user.admin) throw model.error(403, 'Administrator access required.');
-      if (method === 'GET' && route === '/api/admin/people') return json(response, 200, people.list(user));
-      if (method === 'POST' && ['/api/admin/people','/api/admin/people/extend'].includes(route)) {
-        const result = await (route.endsWith('/extend') ? people.extend : people.add)(data, user);
-        if (result.added === user.id) auth.followRoleChange(request, user);
-        return json(response, 200, result);
-      }
       if (route === '/api/admin/mail-options' && ['GET','POST'].includes(method))
         return json(response, 200, mail.options(user, data));
-      if (method === 'POST' && route === '/api/admin/people/channel') {
-        const updated = await people.setChannel(data, user);
-        if (data.id === user.id) auth.followRoleChange(request, user);
-        return json(response, 200, {...updated, changed:data.id});
+      if (route === '/api/admin/people' || route.startsWith('/api/admin/people/')) {
+        const mode = await auth.ssoAvailable() ? 'sso' : 'local';
+        if (method === 'GET' && route === '/api/admin/people') return json(response, 200, people.list(user, mode));
+        if (method === 'POST') {
+          if (route === '/api/admin/people' || route === '/api/admin/people/extend') {
+            const result = await (route.endsWith('/extend') ? people.extend : people.add)(data, user, mode);
+            if (result.added === user.id) auth.followRoleChange(request, user);
+            return json(response, 200, result);
+          }
+          if (route === '/api/admin/people/channel') {
+            const updated = await people.setChannel(data, user, mode);
+            if (data.id === user.id) auth.followRoleChange(request, user);
+            return json(response, 200, {...updated, changed:data.id});
+          }
+          if (route === '/api/admin/people/remove') return json(response, 200, await people.remove(data, user, mode));
+          if (route === '/api/admin/people/resend') return json(response, 200, people.resend(data, user, mode));
+        }
       }
-      if (method === 'POST' && route === '/api/admin/people/remove') return json(response, 200, await people.remove(data, user));
-      if (method === 'POST' && route === '/api/admin/people/resend') return json(response, 200, people.resend(data, user));
       if (method === 'GET' && route === '/api/admin/transports') {
         return json(response, 200, {catalog: (await callDev('CATALOG')).requests, queues: model.snapshot().queues,
           users: access.accounts().filter(item => item.enabled && item.authType !== 'email'),

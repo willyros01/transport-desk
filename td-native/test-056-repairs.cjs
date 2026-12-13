@@ -28,6 +28,27 @@ const get = id => access.accounts().find(u=>u.id===id);
   const req = {headers:{},socket:{}};
   await auth.loginLocal(req,{appendHeader:(k,v)=>{if(v.startsWith('td_session='))req.headers.cookie=v.split(';')[0]}},{user:'ADMIN',password});
   await people.add({role:'approver-email',email:'eva@example.test'},admin);
+  const accessFile = path.join(root, 'access.json');
+  const originalPeople = model.read(accessFile);
+  const fixture = {...originalPeople, users: [...originalPeople.users, {
+    id:'company-user', name:'Company user', email:'company@example.test', login:'company@example.test',
+    authType:'sso', enabled:false, requestedEnabled:true, permissions:{}
+  }]};
+  model.write(accessFile, fixture);
+  try {
+    const local = people.list(admin, 'local');
+    const company = people.list(admin, 'sso');
+    assert.equal(local.mode, 'local');
+    assert.deepEqual(local.people.map(person => person.authType).sort(), ['email','local']);
+    assert.equal(company.mode, 'sso');
+    assert.deepEqual(company.people.map(person => person.authType).sort(), ['email','sso']);
+    assert(company.people.find(person => person.id === 'company-user').pendingSignIn);
+    assert.deepEqual(model.read(accessFile), fixture);
+  } finally {
+    model.write(accessFile, originalPeople);
+  }
+  console.log('PASS People shows one sign-in mode plus email-only approvers without changing accounts.');
+
   assert(auth.session(req));
   await people.add({role:'requester',login:'ADMIN',email:admin.email},admin);
   auth.followRoleChange(req,admin);
