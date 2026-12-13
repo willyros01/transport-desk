@@ -1,7 +1,7 @@
-name: TD 0.5.6.1 Mac and Windows build
+name: TD 0.5.6.2 Mac and Windows build
 on:
   push:
-    branches: [td-0561-build]
+    branches: [td-0562-build]
   workflow_dispatch:
 concurrency:
   group: td-desktop-${{ github.ref }}
@@ -37,6 +37,10 @@ jobs:
           TD-Simulator/.venv/bin/python -m pip install --no-index --find-links TD-Simulator/rfc-wheels --require-hashes -r TD-Simulator/rfc-wheels/requirements.txt
           npm install --no-save playwright
           npx playwright install --with-deps chromium webkit
+          node test-0562.cjs
+          node test-batch-replies.cjs
+          TD-Simulator/.venv/bin/python TD-Simulator/test_phase_history.py
+          TD-Simulator/.venv/bin/python TD-Simulator/test_transport_store.py
           node test-056-repairs.cjs
           node test-install.cjs
           node test-tls.cjs
