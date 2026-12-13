@@ -4,7 +4,8 @@ const fs = require('node:fs'), path = require('node:path'), assert = require('no
 const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'td-fix-'));
 process.env.TRANSPORT_DESK_REQUEST_DIR = root;
 process.on('exit',()=>fs.rmSync(root,{recursive:true,force:true}));
-const load = require('node:module').createRequire(path.join(__dirname,'TD-Server/server/server.cjs'));
+const serverRoot = process.env.TD_INSTALLED_SERVER ? path.join(process.env.TD_INSTALLED_SERVER,'application/server') : path.join(__dirname,'TD-Server/server');
+const load = require('node:module').createRequire(path.join(serverRoot,'server.cjs'));
 const model = load('./model.cjs'), access = load('./access.cjs');
 model.initialize(); access.initializeAccess();
 const route = {id:'qa',from:'DEV/100',to:'QAS/200',approvers:['Transport Approver']};
@@ -81,8 +82,9 @@ const get = id => access.accounts().find(u=>u.id===id);
   mail.tick();await flush();await flush();
   const grouped=out.filter(m=>m.to===invitation.to&&m.subject.startsWith('Review 5'));
   assert.equal(grouped.length,1);
-  const links=grouped[0].text.match(/mailto:\S+/g);
-  assert.equal(links.length,10);
+  assert.equal((grouped[0].html.match(/href="mailto:/g) || []).length,1);
+  assert(grouped[0].html.includes('Reply to batch'));
+  assert(!grouped[0].html.includes('TD-REPLY%20APPROVE'));
   const submissions = out.filter(m=>m.to===admin.email && m.subject==='Transport Desk received 5 requests');
   assert.equal(submissions.length,1);
   assert(transports.every(id=>submissions[0].text.includes(id)));
@@ -102,13 +104,26 @@ const get = id => access.accounts().find(u=>u.id===id);
   const receipts = out.filter(m=>m.to===invitation.to && m.subject==='Transport Desk: batch decisions recorded');
   assert.equal(receipts.length,1);
   assert(receipts[0].text.includes('DEVK900101') && receipts[0].text.includes('DEVK900102'));
-  const updates = out.filter(m=>m.to===admin.email && m.subject==='Transport Desk: batch approval update');
-  assert.equal(updates.length,1);
-  assert(transports.every(id=>updates[0].text.includes(id)));
-  assert.match(updates[0].text,/DEVK900102 — rejected[\s\S]*wrong release/);
-  assert.match(updates[0].text,/DEVK900105 — Pending approval/);
+  const decisionNotices = () => out.filter(m=>m.to===admin.email &&
+    (m.subject === 'Transport Desk: batch approval results' || transports.some(id=>m.subject.includes(id))));
+  assert.equal(decisionNotices().length,0,'a partial reply must not send individual or interim requester decision emails');
   const decisionsMade=ids.map(id=>model.getRequest(id).record);
   assert.equal(decisionsMade.filter(r=>r.approvals.length===1).length,1);
   assert.equal(decisionsMade.filter(r=>r.rejection?.reason==='wrong release').length,1);
+  const approver = access.accounts().find(user=>user.email===invitation.to);
+  for (const id of ids.slice(2,4)) {
+    // These records represent legacy individual email links or decisions entered at different times.
+    model.decide(id, route.approvers[0], approver, 'approve', 'email');
+    mail.tick(); await flush(); await flush();
+    assert.equal(decisionNotices().length,0,'an individual decision on a batch member must not send a requester email');
+  }
+  const last = 'DEVK900105 APPROVE';
+  await act(invitation.to,last); await flush(); await flush();
+  await act(invitation.to,last); await flush(); await flush();
+  const updates = decisionNotices();
+  assert.equal(updates.length,1);
+  assert.equal(updates[0].subject,'Transport Desk: batch approval results');
+  assert(transports.every(id=>updates[0].text.includes(id)));
+  assert.match(updates[0].text,/DEVK900102 .* — Rejected\. Reason: wrong release/);
   console.log('PASS one signed mixed batch reply, wrong sender, quoted template, pause/resume, and replay');
 })().catch(err=>{console.error(err);process.exitCode=1});
