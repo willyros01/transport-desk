@@ -484,18 +484,20 @@ function paintRequester() {
       if (withdraw.textContent === 'Withdraw') { put(withdraw, 'Confirm withdraw'); return; }
       busy(withdraw, right.lastChild, 'Withdrawing…', async () => { await api('/api/cancel', {id: row.dataset.key, reason: 'No longer needed'}); say(right.lastChild, ''); await refreshWork(); });
     });
-    text.append(node('span', '', 'tid'), ' ', node('span', '', 'desc'), node('div', '', 'meta'), makeTransportLog(row));
+    const route = node('div', '', 'meta request-route');
+    route.append(node('span'), makeTransportLog(row));
+    text.append(node('span', '', 'tid'), ' ', node('span', '', 'desc'), route);
     right.append(node('div', '', 'st'), withdraw, node('p', '', 'status'));
     row.append(text, right);
     return row;
   }, (row, record) => {
     const [text, right] = row.children;
-    put(text.children[0], record.transportId); put(text.children[1], record.transportDescription || ''); put(text.children[2], record.routeLabel);
+    put(text.children[0], record.transportId); put(text.children[1], record.transportDescription || ''); put(text.children[2].firstChild, record.routeLabel);
     const status = right.children[0];
     put(status, record.statusText);
     status.className = 'st ' + ({imported: 'ok', warnings: 'ok', waiting: 'wait', failed: 'no', rejected: 'no', uncertain: 'no', importing: 'run'}[record.status] || '');
     status.title = record.statusDetail || '';
-    show(text.lastElementChild, ['imported', 'warnings', 'failed', 'uncertain'].includes(record.status) &&
+    show(text.lastElementChild.lastElementChild, ['imported', 'warnings', 'failed', 'uncertain'].includes(record.status) &&
       work.operations.some(operation => operation.requestId === record.id));
     show(right.children[1], ['waiting', 'due', 'scheduled'].includes(record.status));
   }, 'You have not requested any imports yet.');

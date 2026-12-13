@@ -252,3 +252,8 @@ details.more > summary::-webkit-details-marker { display: none; }
   .people-table td.role-cell::before { content: attr(data-role-label); display: block; color: var(--text); font-weight: normal; }
   .people-table tr.row.people { margin-bottom: .45em; }
 }
+
+.request-route { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2em .7em; }
+.request-route > .transport-log { margin: 0; }
+.request-route > .transport-log[open] { flex-basis: 100%; min-width: 0; }
+.request-route > .transport-log > summary { margin: 0; }
