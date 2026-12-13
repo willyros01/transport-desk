@@ -180,7 +180,7 @@ const oldTotals = {screens: 9, fields: OLD.reduce((n, row) => n + row[1], 0), ta
     const seconds = Math.round((Date.now() - started) / 100) / 10;
     assert((await api('/api/setup')).body.operational, 'operations enabled');
     assert(await page.locator('#menu').isVisible(), 'the menu appears for the administrator');
-    assert.deepEqual(await page.locator('#menu button').allTextContents(), ['Transports', 'People', 'Reports', 'Setup']);
+    assert.deepEqual(await page.locator('#menu button').allTextContents(), ['Transports', 'Schedule', 'People', 'Reports', 'Setup']);
     const now = {screens: count.screens.size, fields: count.fields, taps: count.taps};
     console.log('Measured on ' + engine.engineName + ' (iPad gen 7, touch): ' + now.screens + ' screens, ' + now.fields + ' fields typed, ' + now.taps + ' taps, ' + seconds + ' s (automation, no thinking time)');
     console.log('0.5.5 for the same setup: ' + oldTotals.screens + ' screens, ' + oldTotals.fields + ' fields typed, ' + oldTotals.taps + ' taps (counted from its screens and test-e2e-live steps)');
