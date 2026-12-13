@@ -2,9 +2,9 @@
 
 ## Startup and restart order
 
-1. Start **TD Simulator** first. Set its **SSO On/Off** switch. The Simulator saves the setting across restarts.
+1. Manually start **TD Simulator** first. Set its **SSO On/Off** switch. The Simulator saves the setting across restarts.
 2. Wait for the Simulator to show **SSO ready** when On or **SSO off** when Off.
-3. Start **TD Server**, then open **TD Client**. TD checks the configured issuer through standard OpenID Connect discovery. When the issuer is available, the login screen offers **Company sign-in**. When the switch is Off, the provider stays stopped and the login screen defaults to **Local sign-in**.
+3. Manually start **TD Server**, then manually open **TD Client**. TD checks the configured issuer through standard OpenID Connect discovery. When the issuer is available, the login screen offers **Company sign-in**. When the switch is Off, the provider stays stopped and the login screen defaults to **Local sign-in**.
 
 Use this same order after restarting all three components.
 
