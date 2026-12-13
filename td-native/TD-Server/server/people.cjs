@@ -64,7 +64,9 @@ function createPeople({commission, mail, publicOrigin}) {
       const login = text(input.login).toLowerCase();
       if (!access.addressOk(login)) throw error(400, 'Enter the company login (for example name@company.com).');
       const existing = access.accounts().find(user => user.authType === 'sso' && user.login === login);
-      return {authType: 'sso', login, email: login, sapUserId: text(input.sapUser).toUpperCase(), name: plain.nameFrom(login.split('@')[0]),
+      const email = text(input.email) || existing?.email || login;
+      if (!access.addressOk(email)) throw error(400, 'Enter a valid notification email or leave it blank.');
+      return {authType: 'sso', login, email, sapUserId: text(input.sapUser).toUpperCase(), name: plain.nameFrom(login.split('@')[0]),
         id: existing?.id || freeId(idFrom(login.split('@')[0]), () => false)};
     }
     const id = text(input.login).toUpperCase(), email = text(input.email);

@@ -132,6 +132,7 @@ details.more > summary::-webkit-details-marker { display: none; }
 .add label.role { flex: 0 1 auto; }
 .add select { width: auto; }
 .add .actions { flex: 0 0 auto; margin-top: 0; }
+#add-notification { flex: 1 1 100%; }
 .add .status { flex: 1 1 100%; }
 
 /* My Approvals */

@@ -339,6 +339,11 @@
           <label class="f" id="add-second"><span>Email</span><input name="second" spellcheck="false" autocapitalize="off"></label>
           <label class="f role"><span>Role</span><select name="role"><option value="requester">Requester</option><option value="approver-email">Approver · email only</option><option value="approver-td">Approver · email + TD</option><option value="mover">Mover</option><option value="admin">Administrator</option></select></label>
           <div class="actions end"><button id="add-person-button">Add person</button></div>
+          <details id="add-notification" class="more" hidden>
+            <summary>Different notification email</summary>
+            <label class="f">Notification email<input name="notificationEmail" type="email" spellcheck="false" autocapitalize="off"></label>
+            <p class="note">Leave blank to use the company sign-in address for a new account.</p>
+          </details>
           <p id="add-person-status" class="status" role="status"></p>
         </form></details>
       </div>

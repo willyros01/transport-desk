@@ -763,6 +763,7 @@ function paintAddRow() {
   put(first, role === 'approver-email' ? 'Email' : sso ? 'Company login' : 'SAP login name');
   put(second, sso ? (role === 'requester' ? 'SAP user' : 'SAP user (optional)') : 'Email');
   show($('#add-second'), role !== 'approver-email');
+  show($('#add-notification'), sso && role !== 'approver-email');
   form.elements.login.autocapitalize = sso || role === 'approver-email' ? 'off' : 'characters';
 }
 $('#add-person').elements.role.addEventListener('change', paintAddRow);
@@ -771,9 +772,12 @@ $('#add-person').addEventListener('submit', event => {
   const form = event.currentTarget, f = form.elements, role = f.role.value, sso = people.sso.configured;
   busy($('#add-person-button'), $('#add-person-status'), 'Adding…', async () => {
     const first = f.login.value.trim(), second = f.second.value.trim();
-    const data = role === 'approver-email' ? {role, email: first} : sso ? {role, login: first, sapUser: second} : {role, login: first, email: second};
+    const override = $('#add-notification').open ? f.notificationEmail.value.trim() : '';
+    const data = role === 'approver-email' ? {role, email: first} : sso ? {role, login: first, sapUser: second, ...(override ? {email: override} : {})} : {role, login: first, email: second};
     people = await api('/api/admin/people', data);
-    f.login.value = ''; f.second.value = ''; untouch(f.login, f.second);
+    f.login.value = ''; f.second.value = ''; f.notificationEmail.value = '';
+    $('#add-notification').open = false;
+    untouch(f.login, f.second);
     paintPeople();
     const added = people.people.find(person => person.id === people.added);
     say($('#add-person-status'), 'Added ' + (added ? (added.authType === 'local' ? added.id : added.email) : first) + '.' +

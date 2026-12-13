@@ -87,8 +87,8 @@ async function saveUser(input, actor, {bootstrap = false} = {}) {
   if (JSON.stringify(read(accessFile))!==JSON.stringify(state)) throw error(409, "Accounts changed during verification. Retry the edit.");
   const enabled = authType === 'sso' && verified.verification === 'pending-sso' ? false : input.enabled;
   const approvalChannel = authType === 'email' ? 'email' : input.approvalChannel === 'email' ? 'email' : input.approvalChannel === 'td' ? 'td' : existing?.approvalChannel || 'td';
-  const user = {id, sapUserId, name: verified.name || name, email: verified.email || email, authType, emailOnly: authType === 'email', approvalChannel,
-    ...verified, requestedEnabled: input.enabled, enabled, permissions, admin: input.admin,
+  const user = {id, sapUserId, name: verified.name || name, authType, emailOnly: authType === 'email', approvalChannel,
+    ...verified, email, requestedEnabled: input.enabled, enabled, permissions, admin: input.admin,
     revision: require('node:crypto').randomUUID(), updatedBy: actor?.id || 'first-administrator', updatedAt: new Date().toISOString()};
   if (bootstrap && (existing || !input.admin || !input.enabled || authType !== 'local' || !bootstrapRequired())) throw error(409, 'First setup creates one enabled local administrator. Add verified company identities after signing in.');
   if (authType === 'local' && input.password) identities.setPassword(id, input.password);

@@ -49,6 +49,27 @@ const get = id => access.accounts().find(u=>u.id===id);
   }
   console.log('PASS People shows one sign-in mode plus email-only approvers without changing accounts.');
 
+  const ssoEnv = {TD_OIDC_ISSUER:'https://issuer.example.test', TD_OIDC_CLIENT_ID:'td-fixture', TD_OIDC_CLIENT_SECRET:'test-only'};
+  const oldEnv = Object.fromEntries(Object.keys(ssoEnv).map(key => [key, process.env[key]]));
+  Object.assign(process.env, ssoEnv);
+  try {
+    await people.add({role:'requester',login:'default@company.test',sapUser:'DEFAULT'},admin,'sso');
+    assert.equal(get('default').email,'default@company.test');
+    await people.add({role:'requester',login:'lab@company.test',email:'inbox@example.test',sapUser:'LAB'},admin,'sso');
+    assert.equal(get('lab').login,'lab@company.test');
+    assert.equal(get('lab').email,'inbox@example.test');
+    assert.equal(access.resolveSso({sub:'fixture',email_verified:true,email:'inbox@example.test'}),null);
+    assert.equal(access.resolveSso({sub:'fixture',email_verified:true,email:'lab@company.test'}).id,'lab');
+    await people.add({role:'requester',login:'lab@company.test',sapUser:'LAB'},admin,'sso');
+    assert.equal(get('lab').email,'inbox@example.test');
+  } finally {
+    for (const [key,value] of Object.entries(oldEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    model.write(accessFile, originalPeople);
+  }
+  console.log('PASS SSO notification email defaults to login and a delivery override is not an identity.');
   assert(auth.session(req));
   await people.add({role:'requester',login:'ADMIN',email:admin.email},admin);
   auth.followRoleChange(req,admin);
