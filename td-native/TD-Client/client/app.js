@@ -718,6 +718,7 @@ function updatePerson(row, person) {
     const assigned = person.roles.includes(roles[index]);
     put(cell, assigned ? '✓' : '—');
     cell.setAttribute('aria-label', assigned ? roles[index] : 'No ' + roles[index] + ' role');
+    cell.dataset.roleLabel = roles[index];
     cell.classList.toggle('assigned', assigned);
   }
   show(parts.channel, approver && !emailOnly);

@@ -242,5 +242,13 @@ details.more > summary::-webkit-details-marker { display: none; }
 .people-table select { width: 100%; min-width: 0; padding: .25em; }
 .people-table .account-actions { margin: 0; }
 @media(max-width: 640px) {
-  .people-table { min-width: 40rem; }
+  .people-table, .people-table thead, .people-table tbody { display: block; }
+  .people-table thead tr, .people-table tr.row.people { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .people-table thead th { width: auto; }
+  .people-table thead th:nth-child(1), .people-table thead th:nth-child(2),
+  .people-table thead th:nth-child(7), .people-table thead th:nth-child(8) { display: none; }
+  .people-table tr.row.people > th, .people-table tr.row.people > td:nth-child(2),
+  .people-table tr.row.people > td:nth-child(7), .people-table tr.row.people > td:nth-child(8) { grid-column: span 2; }
+  .people-table td.role-cell::before { content: attr(data-role-label); display: block; color: var(--text); font-weight: normal; }
+  .people-table tr.row.people { margin-bottom: .45em; }
 }
