@@ -10,6 +10,7 @@ from pathlib import Path
 import threading
 import tempfile
 from datetime import datetime, timezone
+from transport_store import import_phases
 import os
 import secrets
 import socketserver
@@ -191,27 +192,42 @@ def dispatch(tlv, state, cfg):
         req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name]); items=req["REQUESTS"]
         # Several requests are imported one after another in the order given, each with its own TPALOG steps.
         codes=["008"]*len(items);message="Not eligible for import"
+        completed = False
         with cfg.lock:
             state=cfg.read_state();queue=state["queues"].get(cfg.sid,[])
             if req["SYSTEM"].strip()==cfg.sid and req["CLIENT"].strip()==cfg.client and items:
                 for i,item in enumerate(items):
                     rid=item["REQUEST"].strip();matched=[r for r in queue if r["TRKORR"]==rid and r["TARCLI"]==cfg.client]
                     if len(matched)==1 and (not cfg.transport_store or cfg.transport_store.validate(rid)):
-                        queue.remove(matched[0])
                         objects=[row[1:] for row in LAB_TABLES["E071"][1]+state.get("catalog",{}).get("E071",[]) if row[0]==rid]
-                        kinds={obj[1] for obj in objects}
-                        phases=["L"]
-                        if kinds & {"TABL","DTEL","DOMA","VIEW","TTYP","SHLP","ENQU"}: phases.extend(["H","A"])
-                        phases.append("I")
-                        if "TABU" in kinds: phases.append("T")
-                        if "ENQU" in kinds: phases.append("M")
-                        if "XPRA" in kinds: phases.append("R")
-                        if kinds & {"PROG","CLAS","FUGR","DYNP"}: phases.append("G")
-                        for step in phases:
-                            state.setdefault("logs",[]).append(dict(TRKORR=rid,TRCLI=cfg.client,TRSTEP=step,RETCODE="0000",TRTIME=datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"),TARSYSTEM=cfg.sid))
-                        if cfg.sid=="QAS":state["queues"].setdefault("PRD",[]).append(dict(matched[0],TARCLI="300"))
-                        codes[i]="000"
-                if "000" in codes:cfg.write_state(state);message="Imported"
+                        outcome = state.get("lab_import_outcomes", {}).get(rid) if cfg.sid == "QAS" else None
+                        failed = False
+                        for step in import_phases(objects):
+                            rc, note = "0000", ""
+                            if outcome == "warning" and step == "I":
+                                rc, note = "0004", "Warning: target object already exists. The import continued."
+                            if outcome == "failure" and step == "R":
+                                rc, note = "0008", "Error: simulated XPRA could not update required configuration. Remaining phases were skipped."
+                            row = {
+                                "TRKORR": rid, "TRCLI": cfg.client, "TRSTEP": step,
+                                "RETCODE": rc, "TARSYSTEM": cfg.sid,
+                                "TRTIME": datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"),
+                            }
+                            if note:
+                                row["lab_note"] = note
+                            state.setdefault("logs", []).append(row)
+                            if rc == "0008":
+                                failed = True
+                                break
+                        completed = True
+                        if not failed:
+                            queue.remove(matched[0])
+                            if cfg.sid == "QAS":
+                                state["queues"].setdefault("PRD", []).append(dict(matched[0], TARCLI="300"))
+                            codes[i] = "000"
+                if completed:
+                    cfg.write_state(state)
+                    message = "Imported" if all(c == "000" for c in codes) else "Check the target import logs for failed requests"
         code="000" if codes and all(c=="000" for c in codes) else "008"
         return RfcServer({})._build_response(DESCRIPTORS[name],dict(RETCODE=code,MESSAGE=message,REQUESTS=[dict(REQUEST=x["REQUEST"],RETCODE=c) for x,c in zip(items,codes)]))
     if name=="BAPI_CTREQUEST_RELEASE":

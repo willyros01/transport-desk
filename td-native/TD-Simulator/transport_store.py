@@ -1,6 +1,47 @@
 """Lab-only transport files. Never write to an existing SAP transport directory."""
 import json, os, re, sys, tempfile
+from collections import defaultdict
 from pathlib import Path
+
+# Step labels and request-scoped action letters follow the SAP tp log naming conventions.
+DICTIONARY = frozenset({"TABL", "DTEL", "DOMA", "VIEW", "TTYP", "SHLP", "ENQU"})
+GENERATED = frozenset({"PROG", "CLAS", "FUGR", "DYNP"})
+PHASES = (
+    ("P", "Test import", None, "Validate target queue entry and transport files"),
+    ("L", "Command file import", None, "Read request control information and object list"),
+    ("H", "Dictionary import", DICTIONARY, "Import Dictionary definition"),
+    ("A", "Dictionary activation", DICTIONARY, "Activate Dictionary definition"),
+    ("I", "Main import", None, "Import transport object"),
+    ("T", "Table entries import", frozenset({"TABU"}), "Apply transported table entries"),
+    ("M", "Enqueue activation", frozenset({"ENQU"}), "Activate lock object"),
+    ("R", "XPRA execution", frozenset({"XPRA"}), "Run post-import program"),
+    ("G", "Report and screen generation", GENERATED, "Generate runtime object"),
+)
+PHASE_BY_CODE = {phase[0]: phase for phase in PHASES}
+
+
+def import_phases(objects):
+    kinds = {obj[1] for obj in objects}
+    return [code for code, _, types, _ in PHASES if types is None or kinds & types]
+
+
+def step_lines(row, objects):
+    code, rc = row["TRSTEP"], row["RETCODE"]
+    stamp = row["TRTIME"]
+    timestamp = f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]} {stamp[8:10]}:{stamp[10:12]}:{stamp[12:14]} UTC"
+    lines = [f"{timestamp}  {row['TARSYSTEM']}/{row['TRCLI']}  Step {code}"]
+    phase = PHASE_BY_CODE.get(code)
+    if phase:
+        _, label, types, activity = phase
+        lines[-1] += f"  {label}"
+        lines.append("  " + activity)
+        if types is not None or code == "I":
+            lines.extend("    " + " ".join(obj) for obj in objects if types is None or obj[1] in types)
+    if row.get("lab_note"):
+        lines.append("  " + row["lab_note"])
+    lines.append(f"  Return code {rc}")
+    return lines
+
 
 def default_root():
     return Path(r"C:\usr\sap\trans" if os.name == "nt" else "/usr/local/sap/trans" if sys.platform == "darwin" else "/usr/sap/trans")
@@ -60,15 +101,28 @@ class TransportStore:
             elif not self.validate(rid):raise ValueError("Missing or invalid transport files for "+rid)
         for sid in ("DEV","QAS","PRD"):
             atomic(self.root/"buffer"/sid,state.get("queues",{}).get(sid,[]))
-        for rid in {r["TRKORR"] for r in state.get("logs",[])}:
-            co,_=self.files(rid)
-            rows=[r for r in state["logs"] if r["TRKORR"]==rid]
-            atomic(self.root/"log"/co.name,rows)
-            labels={"L":"Import command file","H":"Import Dictionary","A":"Activate Dictionary","I":"Main import","T":"Import table entries","M":"Activate enqueue modules","R":"Execute XPRA","G":"Generate reports and screens"}
-            lines=["TD SIMULATOR   Import history   "+rid,"Object list"]
-            lines.extend("  "+" ".join(obj[1:]) for obj in objects if obj[0]==rid)
-            lines.append("UTC time        Target   Step   Return code   Activity")
-            for r in rows:
-                lines.append(f"{r['TRTIME']}  {r['TARSYSTEM']}/{r['TRCLI']}    {r['TRSTEP']}      {r['RETCODE']}          {labels.get(r['TRSTEP'],'Other step')}")
-            write_bytes(self.root/"log"/(rid+".txt"),("\n".join(lines)+"\n").encode())
+        objects_by_request = defaultdict(list)
+        for request_id, *obj in objects:
+            objects_by_request[request_id].append(obj)
+        rows_by_request = defaultdict(list)
+        for row in state.get("logs", []):
+            rows_by_request[row["TRKORR"]].append(row)
+        for rid, rows in rows_by_request.items():
+            co, _ = self.files(rid)
+            log_dir = self.root / "log"
+            atomic(log_dir / co.name, rows)
+            request_objects = objects_by_request[rid]
+            heading = ["TD SIMULATOR — tp import history", f"Request {rid}  {titles.get(rid, '')}".rstrip()]
+            combined = [*heading, ""]
+            files = defaultdict(list)
+            for row in rows:
+                target, code = row["TARSYSTEM"], row["TRSTEP"]
+                lines = step_lines(row, request_objects)
+                combined.extend([*lines, ""])
+                if re.fullmatch(r"[A-Z0-9]{3}", target) and code in PHASE_BY_CODE:
+                    filename = f"{rid[:3]}{code}{rid[4:]}.{target}"
+                    files[filename].extend([*lines, ""])
+            for filename, lines in files.items():
+                write_bytes(log_dir / filename, "\n".join([*heading, "", *lines]).encode())
+            write_bytes(log_dir / (rid + ".txt"), "\n".join(combined).encode())
         atomic(self.root/"bin"/"DOMAIN_TD.json",{"simulator":True,"systems":["DEV","QAS","PRD"],"routes":[["DEV","QAS"],["QAS","PRD"]]})

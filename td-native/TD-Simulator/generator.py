@@ -21,6 +21,12 @@ def generate(state, count, seed=None):
         rows["E07T"].append([rid,"E",title])
         for j in range(rng.randint(1,4)):
             rows["E071"].append([rid,"R3TR",obj,f"ZLAB_{rid[-6:]}_{j+1}"])
+        if kind == "T":
+            # This sample includes a Dictionary change and a post-import migration.
+            rows["E071"].extend([
+                [rid, "R3TR", "TABL", f"ZLAB_CFG_{rid[-6:]}"],
+                [rid, "R3TR", "XPRA", f"ZLAB_MIGRATE_{rid[-6:]}"],
+            ])
         for j in range(rng.randint(1,3)):
             task=new_id();rows["E070"].append([task,"S","R","",rng.choice(owners),rid])
         if status=="R":state["queues"].setdefault("QAS",[]).append(dict(TRKORR=rid,TARCLI="200",AS4TEXT=title))

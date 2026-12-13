@@ -20,7 +20,9 @@ def owned(peer,user):
     rows=LAB_TABLES["E070"][1]+state.get("catalog",{}).get("E070",[])
     titles=dict((r[0],r[2]) for r in LAB_TABLES["E07T"][1]+state.get("catalog",{}).get("E07T",[]))
     return [(r[0], "R" if r[0] in state.get("released",[]) else r[2],titles.get(r[0],"")) for r in rows if not r[5] and r[4]==user]
-def create(peer,user,title,kind):
+def create(peer,user,title,kind,outcome="normal",xpra=False):
+    if outcome not in ("normal", "warning", "failure"):
+        raise ValueError("Choose a simulated import outcome.")
     if kind not in ('K','W','T') or not title.strip() or len(title)>60 or any(ord(ch)<32 for ch in title):raise ValueError("Enter a valid description and request type.")
     from peer import LAB_TABLES
     with peer.lock:
@@ -29,7 +31,13 @@ def create(peer,user,title,kind):
             while True:
                 rid=f"DEVK{secrets.randbelow(800000)+100000:06d}"
                 if rid not in used:used.add(rid);return rid
-        rid=new();task=new();catalog["E070"].extend([[rid,kind,"D","QAS",user,""],[task,"S","D","",user,rid]]);catalog["E07T"].append([rid,"E",title.strip()]);catalog["E071"].append([rid,"R3TR",{"K":"PROG","W":"TABU","T":"CLAS"}[kind],f"ZLAB_{rid[-6:]}"]);peer.write_state(state);return rid
+        rid=new();task=new();catalog["E070"].extend([[rid,kind,"D","QAS",user,""],[task,"S","D","",user,rid]]);catalog["E07T"].append([rid,"E",title.strip()]);catalog["E071"].append([rid,"R3TR",{"K":"PROG","W":"TABU","T":"CLAS"}[kind],f"ZLAB_{rid[-6:]}"])
+        if xpra or outcome == "failure":
+            catalog["E071"].append([rid, "R3TR", "XPRA", f"ZLAB_MIGRATE_{rid[-6:]}"])
+        if outcome != "normal":
+            state.setdefault("lab_import_outcomes", {})[rid] = outcome
+        peer.write_state(state)
+        return rid
 def release(peer,user,rid):
     from peer import LAB_TABLES
     with peer.lock:
@@ -62,7 +70,7 @@ def serve(peer,port=8780):
                 form='<form method="post"><input type="hidden" name="action" value="login"><label>SAP user ID<input name="user" required></label><label>Password<input type="password" name="password" required></label><button>Sign in</button>'+status+'</form>'
             else:
                 u,csrf,_=s;token='<input name="csrf" type="hidden" value="'+csrf+'">'
-                form=f'<h2>My DEV transports · {esc(u)}</h2><form method="post">{token}<input type="hidden" name="action" value="logout"><button>Sign out</button></form><h2>Create transport</h2><form method="post">{token}<input name="action" type="hidden" value="create"><label>Description<input name="title" maxlength="60" required></label><label>Type<select name="kind"><option value="K">Workbench</option><option value="W">Customizing</option><option value="T">Transport of copies</option></select></label><button>Create request</button>{status if action=="create" else ''}</form><h2>My requests</h2>'
+                form=f'<h2>My DEV transports · {esc(u)}</h2><form method="post">{token}<input type="hidden" name="action" value="logout"><button>Sign out</button></form><h2>Create transport</h2><form method="post">{token}<input name="action" type="hidden" value="create"><label>Description<input name="title" maxlength="60" required></label><label>Type<select name="kind"><option value="K">Workbench</option><option value="W">Customizing</option><option value="T">Transport of copies</option></select></label><label><input name="xpra" type="checkbox" value="yes"> Include a post-import program (XPRA)</label><label>Simulated QAS outcome<select name="outcome"><option value="normal">Normal</option><option value="warning">Warning (RC 4)</option><option value="failure">XPRA failure (RC 8)</option></select></label><button>Create request</button>{status if action=="create" else ''}</form><h2>My requests</h2>'
                 for rid,status,title in owned(peer,u):
                     form+=f'<article id="request-{esc(rid)}"><b>{esc(rid)}</b> · {("Released" if status=="R" else "Modifiable")}<p>{esc(title)}</p>'
                     if status=="D":form+=f'<form method="post" action="/#request-{esc(rid)}">{token}<input name="action" type="hidden" value="release"><input name="rid" type="hidden" value="{esc(rid)}"><button>Release my tasks and request</button></form>'
@@ -110,7 +118,7 @@ def serve(peer,port=8780):
                 if action=="logout":
                     with lock:sessions.pop(cookie,None)
                     self.render("Signed out.",cookie="");return
-                if action=="create":message="Created "+create(peer,s[0],d.get("title",""),d.get("kind",""))
+                if action=="create":message="Created "+create(peer,s[0],d.get("title",""),d.get("kind",""),d.get("outcome","normal"),d.get("xpra")=="yes")
                 elif action=="release":release(peer,s[0],d.get("rid",""));message="Released "+d["rid"]+" and queued for QAS."
                 else:raise ValueError("Unknown action.")
                 self.render(message,action=action,request=request)

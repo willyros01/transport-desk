@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert result["RETCODE"]=="000",result
             conn.close()
         rows=json.loads((root/"log"/co.name).read_text())
-        assert [(r["TARSYSTEM"],r["TRSTEP"]) for r in rows]==[(sid,step) for sid in ("QAS","PRD") for step in "LIG"]
+        assert [(r["TARSYSTEM"],r["TRSTEP"]) for r in rows]==[(sid,step) for sid in ("QAS","PRD") for step in "PLIG"]
         text=(root/"log"/(rid+".txt")).read_text()
         assert "R3TR PROG" in text and "QAS/200" in text and "PRD/300" in text and "Main import" in text
         assert not any(x["TRKORR"]==rid for x in json.loads((root/"buffer"/"PRD").read_text()))
