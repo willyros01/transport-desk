@@ -265,3 +265,17 @@ details.more > summary::-webkit-details-marker { display: none; }
 #schedule input[type=checkbox] {width:1.45em;height:1.45em;accent-color:var(--blue)}
 #schedule-next,#schedule legend {font-weight:700}
 @media(max-width:1050px){#menu {overflow-x:auto;justify-content:flex-start}#menu button {flex-shrink:0}}
+
+
+#person-editor {
+  width: min(32em, calc(100% - 2em));
+  max-height: calc(100% - 2em);
+  overflow: auto;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: .5em;
+  padding: 1em;
+}
+#person-editor::backdrop { background: rgb(0 0 0 / 45%); }
+#person-editor fieldset label { display: block; padding-block: .2em; }

@@ -197,16 +197,23 @@ async function simulatorSso() {
     paint(await invoke('sso-end-sessions'), true);
     setText(feedback, 'The provider is restarting to end its sign-in sessions.');
   });
-  form.onsubmit = event => {
+  form.onsubmit = async event => {
     event.preventDefault();
-    return run(async () => {
+    const button = form.querySelector('button[type=submit], button:not([type])');
+    button.disabled = true;
+    setText($('ssoSaveFeedback'), 'Saving SSO setup…');
+    try {
       hideSecrets();
       const input = Object.fromEntries(new FormData(form));
       input.mfa = form.elements.mfa.checked;
       paint(await invoke('sso-setup', input), true);
       form.elements.password.value = '';
-      setText(feedback, 'SSO setup saved.');
-    });
+      setText($('ssoSaveFeedback'), 'SSO setup saved.');
+    } catch (error) {
+      setText($('ssoSaveFeedback'), 'Could not save SSO setup. Check the details and try again. ' + String(error));
+    } finally {
+      button.disabled = false;
+    }
   };
   toggle.onclick = () => run(async () => {
     hideSecrets();

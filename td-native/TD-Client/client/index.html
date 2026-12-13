@@ -62,7 +62,6 @@
           <p class="lead">Sign in with your company account.</p>
           <a id="sso-button" class="button wide" href="/auth/login">Sign in with your company account</a>
           <p id="sso-note" class="meta" hidden></p>
-          <button type="button" class="link" id="show-local">Sign in with SAP user and password instead</button>
         </div>
         <form id="local-sign-in" class="left" novalidate>
           <label class="f">SAP login name<input name="user" autocapitalize="characters" spellcheck="false" autocomplete="username"></label>
@@ -344,6 +343,7 @@
             <label class="f">Notification email<input name="notificationEmail" type="email" spellcheck="false" autocapitalize="off"></label>
             <p class="note">Leave blank to use the company sign-in address for a new account.</p>
           </details>
+          <p id="add-role-note" class="note" hidden></p>
           <p id="add-person-status" class="status" role="status"></p>
         </form></details>
         <details class="more" id="link-person-panel" hidden>
@@ -357,6 +357,26 @@
           </form>
         </details>
       </div>
+      <details id="removed-people" class="more" hidden>
+        <summary>Removed people</summary>
+        <div id="removed-list"></div>
+        <p id="restore-person-status" class="status" role="status"></p>
+      </details>
+      <dialog id="person-editor" aria-labelledby="person-editor-title">
+        <form id="edit-person">
+          <h2 id="person-editor-title">Edit profile</h2>
+          <label class="f">Notification or approval email<input name="email" type="email" required></label>
+          <label id="edit-person-sap" class="f">SAP user<input name="sapUserId"></label>
+          <fieldset><legend>TD roles</legend>
+            <label><input type="checkbox" name="roles" value="Administrator"> Administrator</label>
+            <label><input type="checkbox" name="roles" value="Requester"> Requester</label>
+            <label><input type="checkbox" name="roles" value="Approver"> Approver</label>
+            <label><input type="checkbox" name="roles" value="Mover"> Mover</label>
+          </fieldset>
+          <div class="actions"><button id="edit-person-save">Save profile</button><button type="button" id="edit-person-close" class="link">Close</button></div>
+          <p id="edit-person-status" class="status" role="status"></p>
+        </form>
+      </dialog>
       <p id="people-note" class="note"></p>
     </div>
   </main>

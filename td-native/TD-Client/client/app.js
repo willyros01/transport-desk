@@ -170,14 +170,13 @@ async function initialize() {
   if (user.admin && !commissioned) return openSetup();
   await openTransports();
 }
-function paintSignInOptions(params, keepLocal = false) {
+function paintSignInOptions(params) {
   const sso = session.ssoAvailable;
   show($('#sso-sign-in'), sso);
-  show($('#local-sign-in'), !sso || params.has('local') || keepLocal);
+  show($('#local-sign-in'), !sso);
   put($('#sso-button'), session.ssoButton || 'Sign in with your company account');
   const notEnrolled = params.get('reason') === 'not-enrolled';
   show($('#sso-note'), params.has('sso') && params.get('sso') !== 'unavailable');
-  show($('#show-local'), session.localLoginAvailable);
   put($('#sso-note'), notEnrolled ? 'Your company account is not set up in Transport Desk yet. Ask your administrator.' : 'Your company sign-in needs your attention. Try again.');
 }
 function showSignIn(params) {
@@ -203,7 +202,6 @@ $('#sign-out').addEventListener('click', async () => {
   try { sessionStorage.setItem('td-sign-out-result', '1'); } catch {}
   location.replace('/');
 });
-$('#show-local').addEventListener('click', () => { show($('#local-sign-in'), true); $('#local-sign-in [name=user]').focus(); });
 
 // First start: one screen, one call; both keys are checked by TD Server before anything is saved.
 $('#first-start-form').addEventListener('submit', event => {
@@ -684,6 +682,19 @@ function paintPeople() {
   const sorted = [...people.people].sort((a,b) => Number(b.roles.includes(role))-Number(a.roles.includes(role)) || a.name.localeCompare(b.name));
   syncList($('#people-rows'), sorted, person => person.id, makePerson, updatePerson);
   paintAddRow();
+  show($('#removed-people'), Boolean(people.removed?.length) || $('#removed-people').open);
+  $('#removed-list').replaceChildren(...(people.removed || []).map(person => {
+    const restore = node('button', 'Restore', 'link');
+    restore.type = 'button';
+    restore.addEventListener('click', () => busy(restore, $('#restore-person-status'), 'Restoring…', async () => {
+      people = await api('/api/admin/people/restore', {id:person.id});
+      paintPeople();
+      say($('#restore-person-status'), 'Restored ' + person.name + '.', 'ok');
+    }));
+    const row = node('p');
+    row.append(document.createTextNode(person.name + ' · ' + person.email + ' '), restore);
+    return row;
+  }));
   const linkable = people.linkable || [];
   const target = $('#link-person').elements.id, selected = target.value;
   target.replaceChildren(new Option('Choose a user', ''), ...linkable.map(id => new Option(id, id)));
@@ -718,11 +729,25 @@ function makePerson() {
     personAction(row,'/api/admin/people/extend',{},'Updating…','Route permissions updated.');
   });
   const actions = node('details',null,'more account-actions');
-  actions.append(node('summary','Actions'),resend,remove);
+  const edit = node('button', 'Edit profile', 'link'), unlink = node('button', 'Unlink company sign-in', 'link');
+  edit.type = unlink.type = 'button';
+  edit.addEventListener('click', () => openPersonEditor(row.person));
+  unlink.addEventListener('click', () => {
+    if (!unlink.dataset.confirm) {
+      unlink.dataset.confirm = '1'; put(unlink, 'Confirm unlink'); return;
+    }
+    busy(unlink, status, 'Unlinking…', async () => {
+      people = await api('/api/admin/people/unlink-sso', {id:row.person.id});
+      paintPeople();
+      say($('#link-person-status'), 'Company sign-in unlinked. The local user is available to link again.', 'ok');
+      if (!$('#link-person-panel').hidden) $('#link-person-panel').open = true;
+    });
+  });
+  actions.append(node('summary','Actions'),edit,unlink,resend,remove);
   const noActions = node('span', '—');
   actionCell.append(actions, extend, status, noActions);
   row.append(login, email, ...roleCells, method, actionCell);
-  row.parts = {login, email, roleCells, channel, methodText, actions, noActions, extend, resend, remove, status};
+  row.parts = {login, email, roleCells, channel, methodText, actions, noActions, extend, resend, remove, unlink, status};
   return row;
 }
 function personAction(row, path, extra, working, done = '') {
@@ -734,6 +759,7 @@ function personAction(row, path, extra, working, done = '') {
   });
 }
 function updatePerson(row, person) {
+  row.person = person;
   const parts = row.parts;
   const roles = ['Administrator', 'Requester', 'Approver', 'Mover'];
   const approver = person.roles.includes('Approver');
@@ -743,7 +769,7 @@ function updatePerson(row, person) {
   if (person.login && person.login.toLowerCase() !== person.email.toLowerCase()) {
     parts.email.append(node('div', 'Sign-in: ' + person.login));
   }
-  parts.login.title = person.pendingSignIn ? 'Waiting for first company sign-in' : '';
+  if (person.pendingSignIn) parts.email.append(node('div', 'Awaiting company sign-in verification', 'note'));
   for (const [index, cell] of parts.roleCells.entries()) {
     const assigned = person.roles.includes(roles[index]);
     put(cell, assigned ? '✓' : '—');
@@ -758,13 +784,44 @@ function updatePerson(row, person) {
   show(parts.resend, person.authType === 'local' && !person.self);
   put(parts.resend, person.passwordSet ? 'Send password reset link' : 'Send link again');
   show(parts.remove, !person.self);
-  show(parts.actions, !person.self);
+  show(parts.actions, true);
+  show(parts.unlink, person.linkedSso);
+  delete parts.unlink.dataset.confirm;
+  put(parts.unlink, 'Unlink company sign-in');
   const needsRoutes = people.missingRoutes?.includes(person.id) === true;
   show(parts.extend, needsRoutes);
-  show(parts.noActions, person.self && !needsRoutes);
+  show(parts.noActions, false);
   delete parts.extend.dataset.confirm;
   put(parts.extend, 'Apply requester or approver roles to all routes');
 }
+function openPersonEditor(person) {
+  const form = $('#edit-person'), emailOnly = person.authType === 'email';
+  $('#person-editor-title').textContent = 'Edit ' + person.name;
+  form.dataset.id = person.id;
+  form.elements.email.value = person.email;
+  form.elements.email.readOnly = person.self;
+  form.elements.sapUserId.value = person.sapUserId;
+  show($('#edit-person-sap'), !emailOnly);
+  for (const input of form.querySelectorAll('[name=roles]')) {
+    input.checked = person.roles.includes(input.value);
+    input.disabled = emailOnly || person.self && input.value === 'Administrator';
+    show(input.closest('label'), !emailOnly || input.value === 'Approver');
+  }
+  say($('#edit-person-status'), '');
+  $('#person-editor').showModal();
+}
+$('#edit-person-close').addEventListener('click', () => $('#person-editor').close());
+$('#edit-person').addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  busy($('#edit-person-save'), $('#edit-person-status'), 'Saving profile…', async () => {
+    const roles = [...form.querySelectorAll('[name=roles]:checked')].map(input => input.value);
+    people = await api('/api/admin/people/edit', {id:form.dataset.id, email:form.elements.email.value,
+      sapUserId:form.elements.sapUserId.value, roles});
+    paintPeople();
+    say($('#edit-person-status'), 'Profile saved.', 'ok');
+  });
+});
 function paintAddRow() {
   const form = $('#add-person'), role = form.elements.role.value, sso = people.sso.configured;
   const [first, second] = [$('#add-login span'), $('#add-second span')];
@@ -772,6 +829,10 @@ function paintAddRow() {
   put(second, sso ? (role === 'requester' ? 'SAP user' : 'SAP user (optional)') : 'Email');
   show($('#add-second'), role !== 'approver-email');
   show($('#add-notification'), sso && role !== 'approver-email');
+  const note = $('#add-role-note');
+  show(note, role.startsWith('approver'));
+  put(note, role === 'approver-email' ? 'Approval emails go to this address. This person does not need a TD sign-in or SAP user.' :
+    'This person can sign in to TD. Choose how they approve in the People table.');
   form.elements.login.autocapitalize = sso || role === 'approver-email' ? 'off' : 'characters';
 }
 $('#add-person').elements.role.addEventListener('change', paintAddRow);
@@ -800,7 +861,7 @@ $('#link-person').addEventListener('submit', event => {
     people = await api('/api/admin/people/link-sso', {id: fields.id.value, login: fields.login.value.trim()});
     fields.login.value = '';
     paintPeople();
-    say($('#link-person-status'), 'Linked ' + people.linked + '. Company sign-in is ready for verification.', 'ok');
+    say($('#link-person-status'), 'Linked ' + people.linked + (people.awaitingSignIn ? '. Awaiting verification at first company sign-in.' : '. Company identity verified by the directory.'), 'ok');
   });
 });
 for (const button of $$('#signin-choice button')) button.addEventListener('click', () => {
@@ -821,9 +882,8 @@ $('#sso-form').addEventListener('submit', event => {
   busy($('#sso-save'), $('#sso-status'), 'Saving and testing company sign-in…', async () => {
     await api('/api/admin/sso-setup', Object.fromEntries(new FormData(form)));
     form.elements.clientSecret.value = '';
-    ssoEditing = false;
     await loadPeople();
-    say($('#sso-status'), '');
+    say($('#sso-status'), 'Company sign-in saved and connection verified.', 'ok');
   });
 });
 
@@ -1381,10 +1441,8 @@ async function tick() {
     try {
       const current = await api('/api/session');
       if (view === 'sign-in' && current.ssoAvailable !== session.ssoAvailable) {
-        const local = $('#local-sign-in');
-        const keepLocal = local.contains(document.activeElement) || [...local.querySelectorAll('input')].some(field => field.value);
         session = current;
-        paintSignInOptions(new URLSearchParams(location.search), keepLocal);
+        paintSignInOptions(new URLSearchParams(location.search));
         say($('#sign-in-status'), session.ssoAvailable ? '' : 'Company sign-in is unavailable. Use your local TD account.');
       }
     } catch {

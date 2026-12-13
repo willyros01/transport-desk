@@ -224,10 +224,10 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
       if (person) {
         const events = [{event: 'received', text: 'TD received your request to import ' + label + ' from ' + where + '.\nReason: ' + record.reason + '\n' + (record.route.approvers.length ? 'It now waits for approval.' : 'No approval is required.')}];
         if (record.cancellation) events.push({event: 'withdrawn', text: 'Withdrawn by ' + record.cancellation.actorName + '. Reason: ' + record.cancellation.reason + '\nNothing will be imported.'});
-        if (!record.cancellation && record.rejection && !record.override) events.push({event: 'rejected', text: 'Rejected by ' + record.rejection.actorName + '. Reason: ' + record.rejection.reason + '\nNothing was imported.'});
-        if (approved) events.push({event: 'approved', text: (record.override ? 'Approved by emergency override.' : 'Approved by ' + plain.names(record.approvals.map(item => item.actorName)) + '.') + '\nIt imports automatically ' + importAt + '.'});
+        if (!record.cancellation && record.rejection && !record.override) events.push({event: 'rejected', receipt: record.rejection.batchReceipt, text: 'Rejected by ' + record.rejection.actorName + '. Reason: ' + record.rejection.reason + '\nNothing was imported.'});
+        if (approved) events.push({event: 'approved', receipt: !record.override && record.approvals.at(-1)?.batchReceipt, text: (record.override ? 'Approved by emergency override.' : 'Approved by ' + plain.names(record.approvals.map(item => item.actorName)) + '.') + '\nIt imports automatically ' + importAt + '.'});
         if (result) events.push({event: 'result', text: resultText});
-        for (const [sequence, event] of events.entries()) queue.push({...event, sequence, to: person.email, audience: 'requester',
+        for (const [sequence, event] of events.entries()) queue.push({...event, sequence, to: person.email, userId:person.id, audience: 'requester',
           id: createHash('sha256').update(JSON.stringify([record.id, event.event, person.email])).digest('hex'),
           subject: 'Transport Desk: ' + record.transportId + ' — ' + event.event});
       }
@@ -277,7 +277,11 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
       }
       for (const notice of queue) {
         const file = path.join(noticeDirectory, notice.id + '.json'); if (fs.existsSync(file)) continue;
-        write(file, {id: notice.id, batch:notice.event==='received'?record.requestBatch:undefined, requestId: record.id, to: notice.to, audience: notice.audience, subject: notice.subject,
+        const batch = notice.audience === 'requester' && record.requestBatch &&
+          (notice.receipt || (['received', 'result'].includes(notice.event) && notice.event));
+        write(file, {id: notice.id, batch:batch ? JSON.stringify([record.requestBatch,batch]) : undefined,
+          requestBatch:batch ? record.requestBatch : undefined, receipt:notice.receipt, event:notice.event,
+          transportId:record.transportId, userId:notice.userId, requestId: record.id, to: notice.to, audience: notice.audience, subject: notice.subject,
           text: (record.force?.enabled ? 'FORCED TRANSPORT REQUEST\n' : '') + notice.text, sequence: notice.sequence,
           createdAt: new Date().toISOString(), status: 'Queued', attempts: 0});
       }
@@ -290,11 +294,24 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
     try {
     for (const group of groups(notices().filter(item => ['Queued', 'Retry'].includes(item.status) && !(item.nextAttempt > Date.now())))) {
       if (service !== mailService || !isOperational()) return;
-      const message=group[0], text=group.map(m=>m.text).join('\n\n');
+      const message = group[0];
+      const batch = Boolean(message.batch && (group.length > 1 || message.receipt));
+      const rows = group.map(m => batch && m.event && m.event !== 'received' ? m.transportId + ' — ' + m.event + '\n' + m.text : m.text);
+      if (message.receipt) {
+        const included = new Set(group.map(m => m.requestId));
+        for (const record of snapshot().requests) {
+          if (record.requestBatch === message.requestBatch && record.requesterId === message.userId &&
+              !included.has(record.id) && !record.rejection && !record.cancellation && !record.override &&
+              record.approvals.length < record.route.approvers.length) rows.push(record.transportId + ' — Pending approval.');
+        }
+      }
+      const text = rows.join('\n\n');
+      const subject = !batch ? message.subject : message.receipt ? 'Transport Desk: batch approval update' :
+        message.event === 'result' ? 'Transport Desk: batch import results' : 'Transport Desk received ' + group.length + ' requests';
       let sent=false;
       try {
         await service.transport.sendMail({from:{name:'Transport Desk',address:service.from},replyTo:service.replyTo,to:message.to,
-          subject:group.length===1?message.subject:'Transport Desk received '+group.length+' requests',text,html:noticeHtml(text)});
+          subject,text,html:noticeHtml(text)});
         sent=true;
       } catch {}
       complete(group,noticeDirectory,sent);

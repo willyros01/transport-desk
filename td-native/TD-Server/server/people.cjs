@@ -82,7 +82,11 @@ function createPeople({commission, mail, publicOrigin}) {
     if (!routes().length && role !== 'admin') throw error(409, 'Confirm the transport routes on "Connect to SAP" first.');
     const who = identity(input, role);
     if (role === 'requester' && !who.sapUserId) throw error(400, 'Enter the SAP user of the requester: TD lists only the transports this SAP user created.');
-    const existing = access.accounts().find(user => user.id === who.id);
+    const users = access.accounts();
+    const existing = users.find(user => user.id === who.id);
+    if (users.some(user => user.id !== who.id && (user.enabled || user.requestedEnabled) &&
+        user.email.toLowerCase() === who.email.toLowerCase()))
+      throw error(409, 'That email belongs to an existing person. Open their Actions to edit their profile or approval method.');
     if (existing && existing.authType !== who.authType) throw error(409, who.id + ' already exists with another sign-in. Use another login.');
     const user = await access.saveUser({...who, name: existing?.name || who.name, sapUserId: who.sapUserId || existing?.sapUserId || '', enabled: true,
       admin: existing?.admin === true || role === 'admin', permissions: role === 'admin' ? existing?.permissions || {} : grant(existing?.permissions, role),
@@ -123,9 +127,42 @@ function createPeople({commission, mail, publicOrigin}) {
     sendLink(user, identities.hasPassword(user.id));
     return settled(list(actor, mode));
   }
+  const roleNames = user => {
+    const values = Object.values(user.permissions || {}).flat();
+    return [user.admin && 'Administrator', values.includes('request') && 'Requester',
+      isApprover(user) && 'Approver', values.includes('import') && 'Mover'].filter(Boolean);
+  };
+  async function editProfile(input, actor, mode) {
+    const user = person(input.id);
+    const selected = input.roles;
+    const allowed = user.authType === 'email' ? ['Approver'] : ['Administrator', 'Requester', 'Approver', 'Mover'];
+    if (!Array.isArray(selected) || !selected.length || selected.some(role => !allowed.includes(role)))
+      throw error(400, 'Select valid roles for this person.');
+    if (user.id === actor.id && (!selected.includes('Administrator') || text(input.email) !== user.email))
+      throw error(409, 'Ask another administrator to change your own email or administrator role.');
+    const rolesToGrant = {Requester:'requester', Approver:'approver-td', Mover:'mover'};
+    const previous = roleNames(user);
+    let permissions = Object.fromEntries(Object.entries(user.permissions).map(([route, values]) => [route,
+      values.filter(value => selected.includes(value === 'request' ? 'Requester' : value === 'import' ? 'Mover' : 'Approver'))]));
+    for (const role of selected) {
+      if (rolesToGrant[role] && !previous.includes(role)) permissions = grant(permissions, rolesToGrant[role]);
+    }
+    await update(user, {email:text(input.email), sapUserId:text(input.sapUserId), admin:selected.includes('Administrator'), permissions}, actor);
+    return settled(list(actor, mode));
+  }
+  async function restore({id}, actor, mode) {
+    const user = person(id);
+    if (user.enabled || user.requestedEnabled) throw error(409, 'That person is already active or awaiting sign-in.');
+    await update(user, {enabled:true}, actor);
+    return settled(list(actor, mode));
+  }
+  function unlinkSso({id}, actor, mode) {
+    access.unlinkSso(id, actor);
+    return settled(list(actor, mode));
+  }
   async function linkSso(input, actor, mode = configuredMode()) {
     const linked = await access.linkSso(input, actor);
-    return {...list(actor, mode), linked: linked.id};
+    return {...list(actor, mode), linked: linked.id, awaitingSignIn: linked.ssoLink.verification === 'pending-sso'};
   }
   function list(actor, mode = configuredMode()) {
     const settings = ssoSettings();
@@ -136,15 +173,16 @@ function createPeople({commission, mail, publicOrigin}) {
       (user.authType === 'email' || (mode === 'sso'
         ? (user.authType === 'sso' && user.ssoIssuer === settings.issuer) || (user.ssoLink && user.ssoLink.ssoIssuer === settings.issuer)
         : user.authType === 'local'))).map(user => {
-      const values = Object.values(user.permissions || {}).flat();
       return {id: user.id, name: user.name, email: user.email, login: mode === 'sso' ? user.ssoLink?.login || user.login || '' : '', authType: user.authType, sapUserId: user.sapUserId || '', self: user.id === actor?.id,
-        roles: [user.admin && 'Administrator', values.includes('request') && 'Requester', isApprover(user) && 'Approver', values.includes('import') && 'Mover'].filter(Boolean),
+        roles: roleNames(user), linkedSso: Boolean(user.ssoLink),
         channel: access.channel(user), pendingSignIn: mode === 'sso' && (user.ssoLink ? !user.ssoLink.subject : user.authType === 'sso' && !user.enabled),
         passwordSet: user.authType !== 'local' || identities.hasPassword(user.id), linkPending: links.pending(user.id)};
     });
     const linkable = mode === 'sso' ? users.filter(user => user.authType === 'local' && user.enabled && !user.ssoLink)
       .map(user => user.id).sort((a,b) => a.localeCompare(b)) : [];
-    return {mode, linkable, sso: {configured: settings.configured, managed: settings.managed, type: settings.type, issuer: settings.issuer || '', tenant: settings.tenant || '', clientId: settings.clientId || '',
+    const removed = users.filter(user => !user.enabled && !user.requestedEnabled)
+      .map(user => ({id:user.id, name:user.name, email:user.email, linkedSso:Boolean(user.ssoLink)}));
+    return {mode, linkable, removed, sso: {configured: settings.configured, managed: settings.managed, type: settings.type, issuer: settings.issuer || '', tenant: settings.tenant || '', clientId: settings.clientId || '',
       prdAcr: settings.prdAcr || '', provider: plain.signInProvider(settings.issuer) || 'Company sign-in', host, button: plain.signInLabel(settings.issuer)},
     missingRoutes: people.filter(person => {
       const user = users.find(u => u.id === person.id);
@@ -156,6 +194,6 @@ function createPeople({commission, mail, publicOrigin}) {
     }).map(person => person.id),
     people, checks: commission.peopleChecks(), policy: access.approvalPolicy()};
   }
-  return {extend, list, add, setChannel, remove, resend, linkSso};
+  return {extend, list, add, setChannel, remove, resend, linkSso, unlinkSso, editProfile, restore};
 }
 module.exports = {createPeople};

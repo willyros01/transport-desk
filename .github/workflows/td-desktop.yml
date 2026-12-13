@@ -1,7 +1,7 @@
-name: TD 0.5.6.4 Mac and Windows build
+name: TD 0.5.6.5 Mac and Windows build
 on:
   push:
-    branches: [td-0564-build]
+    branches: [td-0565-build]
   workflow_dispatch:
 concurrency:
   group: td-desktop-${{ github.ref }}
@@ -753,6 +753,7 @@ jobs:
           security list-keychains -d user -s "$keychain"
           security default-keychain -d user -s "$keychain"
           npm install --no-save playwright
-          npx playwright install chromium
+          npx playwright install chromium webkit
           TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" node test-sso-lab.cjs
+          TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" TD_SSO_BROWSER=webkit node test-sso-lab.cjs
           TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" TD_NATIVE_MAC_CI=1 node test-e2e-live.cjs

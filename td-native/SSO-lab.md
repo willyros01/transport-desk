@@ -11,7 +11,7 @@ Use a dedicated test email and password. The Simulator runs its own HTTPS OpenID
 5. Select **Turn SSO on**. Start the Simulator manually and wait for **SSO ready**. Start TD Server manually and open TD Client.
 6. As a local TD administrator, select **OpenID Connect** under **People → Sign-in settings → Company sign-in**. Enter the issuer, client ID and client secret from the setup sheet. Register the optional production MFA value if needed. Press **Save and test**.
 7. In **People**, expand **Link existing TD user to company sign-in** for existing accounts such as BOB, ELENA, DAN, CAROL or the local administrator. Choose the SAP login and enter that person’s matching Simulator address. Each person signs in once to verify the link. The linked account keeps its SAP mapping, roles, history, local password and existing notification email. For a new account, use **Add person**. TD sends notifications to the company login address unless you expand **Different notification email** and supply a mailbox.
-8. Open the TD login screen and choose **Company sign-in**. To use a local account during testing, select **Sign in with SAP user and password instead**.
+8. Open the TD login screen and choose **Company sign-in**. When you turn the provider off or it becomes unavailable, TD offers the local password form.
 
 ## Restart and fallback
 

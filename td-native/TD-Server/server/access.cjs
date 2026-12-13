@@ -75,6 +75,18 @@ async function linkSso(input, actor) {
   write(accessFile, state);
   return user;
 }
+function unlinkSso(id, actor) {
+  if (!actor?.admin) throw error(403, 'Administrator access required.');
+  const state = read(accessFile);
+  const user = state.users.find(item => item.id === id && item.authType === 'local' && item.ssoLink);
+  if (!user) throw error(409, 'Choose an existing local account with a company sign-in link.');
+  delete user.ssoLink;
+  user.revision = require('node:crypto').randomUUID();
+  user.updatedBy = actor.id;
+  user.updatedAt = new Date().toISOString();
+  write(accessFile, state);
+  return user;
+}
 async function saveUser(input, actor, {bootstrap = false} = {}) {
   if (!bootstrap && !actor?.admin) throw error(403, 'Administrator access required.');
   const state = read(accessFile);
@@ -156,5 +168,5 @@ function resolveSso(claims) {
   user.revision = require('node:crypto').randomUUID(); write(accessFile, state); return user;
 }
 module.exports = {initializeAccess, accounts, addressOk, bootstrapRequired, permitted, channel, mayApprove, canReview, canSee, configuration, saveUser,
-  approvalPolicy, saveApprovalPolicy, emailSettings, resolveSso, linkSso};
+  approvalPolicy, saveApprovalPolicy, emailSettings, resolveSso, linkSso, unlinkSso};
 Object.defineProperty(module.exports, 'routeIds', {get: () => landscape.routes.map(route => route.id)});

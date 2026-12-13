@@ -73,15 +73,19 @@ const get = id => access.accounts().find(u=>u.id===id);
   assert(!auth.session(req));
   console.log('PASS failure mail, preferences and daily deduplication');
   const batch=require('node:crypto').randomUUID(),ids=[];
-  for(const transportId of ['DEVK900101','DEVK900102']){
+  const transports = ['DEVK900101','DEVK900102','DEVK900103','DEVK900104','DEVK900105'];
+  for(const transportId of transports){
     const id=require('node:crypto').randomUUID();ids.push(id);
     model.write(path.join(root,'requests',id+'.json'),{id,requestBatch:batch,route,transportId,requesterName:'Admin',requesterId:'ADMIN',createdAt:now,runAt:now,reason:'Batch',approvals:[]});
   }
   mail.tick();await flush();await flush();
-  const grouped=out.filter(m=>m.to===invitation.to&&m.subject.startsWith('Review 2'));
+  const grouped=out.filter(m=>m.to===invitation.to&&m.subject.startsWith('Review 5'));
   assert.equal(grouped.length,1);
   const links=grouped[0].text.match(/mailto:\S+/g);
-  assert.equal(links.length,4);
+  assert.equal(links.length,10);
+  const submissions = out.filter(m=>m.to===admin.email && m.subject==='Transport Desk received 5 requests');
+  assert.equal(submissions.length,1);
+  assert(transports.every(id=>submissions[0].text.includes(id)));
   const decisionText = 'DEVK900101 APPROVE\r\nDEVK900102 REJECT wrong release\r\n> DEVK900102 APPROVE';
   const act = async (sender, body) => {
     await mail.receiveGateway(Buffer.from(['From: '+sender,'Subject: Re: '+grouped[0].subject,
@@ -98,6 +102,11 @@ const get = id => access.accounts().find(u=>u.id===id);
   const receipts = out.filter(m=>m.to===invitation.to && m.subject==='Transport Desk: batch decisions recorded');
   assert.equal(receipts.length,1);
   assert(receipts[0].text.includes('DEVK900101') && receipts[0].text.includes('DEVK900102'));
+  const updates = out.filter(m=>m.to===admin.email && m.subject==='Transport Desk: batch approval update');
+  assert.equal(updates.length,1);
+  assert(transports.every(id=>updates[0].text.includes(id)));
+  assert.match(updates[0].text,/DEVK900102 — rejected[\s\S]*wrong release/);
+  assert.match(updates[0].text,/DEVK900105 — Pending approval/);
   const decisionsMade=ids.map(id=>model.getRequest(id).record);
   assert.equal(decisionsMade.filter(r=>r.approvals.length===1).length,1);
   assert.equal(decisionsMade.filter(r=>r.rejection?.reason==='wrong release').length,1);
