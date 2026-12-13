@@ -185,6 +185,11 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       await recovery.tap();
       await admin.getByRole('button', {name:'Confirm changes and resume', exact:true}).waitFor();
       await admin.locator('#setup-start').tap({timeout:20000});
+      await waitFor('one confirmation resumes operations', async () => {
+        const failure = await admin.locator('#start-status.error').textContent({timeout:500}).catch(()=>'');
+        assert(!failure, failure);
+        return (await ok(admin, '/api/setup')).operational;
+      });
       await recovery.waitFor({state:'hidden'});
       await admin.locator('#menu button[data-view=people]').tap();
       await admin.locator('[data-people-sort="Approver"]').tap();
