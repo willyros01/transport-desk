@@ -21,7 +21,7 @@ const plain = require('./TD-Server/server/plain.cjs');
   const browser = await chromium.launch({...(process.env.CHROMIUM ? {executablePath: process.env.CHROMIUM} : {}), headless: true, args: ['--no-sandbox']});
   try {
     const page = await browser.newPage(); const errors = [], posts = [];
-    page.on('pageerror', error => errors.push(error.message));
+    page.on('pageerror', error => { errors.push(error.message); console.error('TD Client page error:', error.message); });
     let activated = false, created = false, sso = false;
     await page.route('**/api/session', route => route.fulfill({json: {licensing: {activated, ownerPrepared: true}, bootstrapRequired: !created, localLoginAvailable: true, ssoConfigured: sso, ssoButton: sso ? 'Sign in with Okta' : '', user: null}}));
     await page.route('**/auth/first-start', async route => {

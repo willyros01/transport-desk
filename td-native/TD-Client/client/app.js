@@ -629,7 +629,7 @@ $('#mail-options').addEventListener('submit',event => {
   });
 });
 let peopleSort = '';
-for (const button of $('[data-people-sort]')) {
+for (const button of $$('[data-people-sort]')) {
   button.addEventListener('click', () => {
     peopleSort = button.dataset.peopleSort;
     paintPeople();
@@ -656,7 +656,7 @@ function paintPeople() {
   }
   put($('#people-count'), String(people.people.length));
   const role = peopleSort;
-  for (const button of $('[data-people-sort]')) {
+  for (const button of $$('[data-people-sort]')) {
     const cell = button.closest('th');
     if (button.dataset.peopleSort === role) cell.setAttribute('aria-sort', role ? 'descending' : 'ascending');
     else cell.removeAttribute('aria-sort');
