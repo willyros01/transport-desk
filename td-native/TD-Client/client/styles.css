@@ -225,3 +225,22 @@ details.more > summary::-webkit-details-marker { display: none; }
 .transport-log th, .transport-log td { text-align: left; padding: .35em; border: 1px solid var(--line); overflow-wrap: anywhere; }
 .transport-log th { background: var(--soft); }
 #request-rows .row:has(.transport-log[open]) { grid-template-columns: minmax(0, 1fr); }
+
+.people-table-wrap { overflow-x: auto; }
+.people-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 1em; }
+.people-table th, .people-table td { padding: .45em .35em; border: 1px solid var(--line); overflow-wrap: anywhere; vertical-align: middle; }
+.people-table thead th { background: var(--soft); text-align: center; }
+.people-table th:first-child { width: 13%; }
+.people-table th:nth-child(2) { width: 23%; }
+.people-table th:nth-child(7), .people-table th:nth-child(8) { width: 12%; }
+.people-table th[scope=row] { text-align:left; }
+.people-table tr.row.people { display: table-row; }
+.people-table .role-cell { text-align: center; }
+.people-table .assigned { color: var(--green); font-weight: bold; }
+.people-table thead button { background: none; border: 0; margin: 0; padding: 0; color: inherit; font: inherit; line-height: inherit; min-height: 0; white-space: normal; overflow-wrap: anywhere; }
+.people-table th[aria-sort] button { text-decoration: underline; }
+.people-table select { width: 100%; min-width: 0; padding: .25em; }
+.people-table .account-actions { margin: 0; }
+@media(max-width: 640px) {
+  .people-table { min-width: 40rem; }
+}

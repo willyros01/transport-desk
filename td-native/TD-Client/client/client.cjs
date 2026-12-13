@@ -103,7 +103,7 @@ async function renewCertificate() {
 }
 setInterval(renewCertificate, Number(process.env.TD_CERT_CHECK_MS || 86_400_000)).unref();
 renewCertificate().finally(() => server.listen(Number(process.env.TD_CLIENT_PORT || publicOrigin.port || 443), process.env.TD_CLIENT_BIND || '0.0.0.0',
-  () => console.log('TD client 0.5.7 at ' + publicOrigin.origin)));
+  () => console.log('TD client 0.5.6.1 at ' + publicOrigin.origin)));
 for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
   // A connection waiting for its first TLS bytes can otherwise outlive a stop.
   const drain = setTimeout(() => {

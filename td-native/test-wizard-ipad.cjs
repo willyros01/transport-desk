@@ -136,8 +136,8 @@ const oldTotals = {screens: 9, fields: OLD.reduce((n, row) => n + row[1], 0), ta
     await tap(page.locator('#add-person-button'), 'Add person (approver, email only)');
     await status('#add-person-status', 'Added ' + approverEmail);
     const peopleRows = await page.locator('#people-rows > .row').allInnerTexts();
-    assert(peopleRows.some(text => text.includes('ALICE') && text.includes('alice@example.test') && text.includes('Requester')), 'ALICE is listed with email and role: ' + peopleRows.join(' | '));
-    assert(peopleRows.some(text => text.includes(approverEmail) && text.includes('Email only · no TD account · approves by email reply') && text.includes('Approver')), 'the approver is email only: ' + peopleRows.join(' | '));
+    assert(peopleRows.some(text => text.includes('ALICE') && text.includes('alice@example.test') && text.includes('✓')), 'ALICE is listed with email and role: ' + peopleRows.join(' | '));
+    assert(peopleRows.some(text => text.includes(approverEmail) && text.includes('Email only') && text.includes('✓')), 'the approver is email only: ' + peopleRows.join(' | '));
     await checkScreen('People');
     await shot('05-people', 'Step 2 People (local password): the user ID is the SAP login name; each new person gets a link to set a password; the approver needs only an email.');
     await tap(page.locator('#people-continue'), 'Continue');
@@ -227,6 +227,7 @@ const oldTotals = {screens: 9, fields: OLD.reduce((n, row) => n + row[1], 0), ta
     console.log('Adding a requester does not pause operations; adding an approver who approves in TD does, and one confirmation resumes');
     await page.locator('#menu button[data-view=people]').tap();
     await page.locator('#people').waitFor({state: 'visible'});
+    await page.locator('#add-person-panel > summary').tap();
     await add.locator('[name=role]').selectOption('requester');
     await add.locator('[name=login]').fill('CAROL'); await add.locator('[name=second]').fill('carol@example.test');
     await page.locator('#add-person-button').tap();
@@ -237,9 +238,9 @@ const oldTotals = {screens: 9, fields: OLD.reduce((n, row) => n + row[1], 0), ta
     await page.locator('#add-person-button').tap();
     await status('#add-person-status', 'Added ELENA');
     const elena = page.locator('#people-rows > .row', {hasText: 'ELENA'});
-    assert.equal(await elena.locator('.seg [aria-checked=true]').textContent(), 'Email', 'a new approver with a TD account approves by email until switched');
-    await elena.locator('.seg button', {hasText: 'In TD'}).tap();
-    await elena.getByText('Has a TD account · approves in TD · no approval emails').waitFor();
+    assert.equal(await elena.getByLabel('Approves by').inputValue(), 'email', 'a new approver with a TD account approves by email until switched');
+    await elena.getByLabel('Approves by').selectOption('td');
+    assert.equal(await elena.getByLabel('Approves by').inputValue(), 'td');
     const paused = (await api('/api/setup')).body;
     assert(!paused.operational && paused.lockReason.includes('ELENA was added'), 'a new approver pauses operations and says why: ' + paused.lockReason);
     await page.locator('#banner').getByText('Operations are paused because the setup changed').waitFor();

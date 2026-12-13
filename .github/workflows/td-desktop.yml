@@ -1,7 +1,7 @@
-name: TD Mac and Windows candidate build
+name: TD 0.5.6.1 Mac and Windows build
 on:
   push:
-    branches: [td-next-release, td-057-candidate]
+    branches: [td-0561-build]
   workflow_dispatch:
 concurrency:
   group: td-desktop-${{ github.ref }}
@@ -46,6 +46,7 @@ jobs:
           node test-simulator-control.cjs
           node test-desktop-service.cjs
           node test-desktop-ui.cjs
+          node test-owner-passphrase.cjs
           node test-e2e-live.cjs
           node test-wizard-ipad.cjs
           node test-everyday-ipad.cjs
@@ -160,13 +161,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 48933014521
+          run-id: 49015802360
           pattern: td-installer-windows-latest-*
           path: ${{ runner.temp }}/previous
-      - name: Windows shortcuts - install over 0.5.6 through every page, Start menu, all four side by side
+      - name: Windows shortcuts - install over previous candidate through every page, Start menu, all four side by side
         shell: pwsh
         working-directory: td-native/desktop
-        run: scripts/test-windows-shortcuts.ps1 -Installers release-stage -Previous "$env:RUNNER_TEMP/previous" -Version 0.5.7
+        run: scripts/test-windows-shortcuts.ps1 -Installers release-stage -Previous "$env:RUNNER_TEMP/previous" -Version 0.5.6
   mac_universal:
     name: mac_universal
     runs-on: macos-26

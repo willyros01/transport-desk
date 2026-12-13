@@ -172,8 +172,8 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
     await flow('The administrator switches PAT to In TD: operations pause once, one confirmation resumes', async () => {
       await admin.locator('#menu button[data-view=people]').tap();
       const patRow = row(admin, '#people-rows', 'PAT');
-      await tap(patRow.locator('.seg button', {hasText: 'In TD'}));
-      await patRow.getByText('approves in TD · no approval emails').waitFor();
+      await patRow.getByLabel('Approves by').selectOption('td');
+      await waitFor('PAT approves in TD', async () => (await ok(admin,'/api/admin/people')).people.find(person=>person.id==='PAT').channel==='td');
       await fitsEverySize(admin, 'People', ipad.viewport);
       await shot(admin, '03-people-switch', 'People: the approver with a TD account has one switch: Email or In TD (never both).');
       assert(!(await ok(admin, '/api/setup')).operational, 'a changed approval channel pauses operations');
@@ -187,8 +187,8 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       await admin.locator('#setup-start').tap({timeout:20000});
       await recovery.waitFor({state:'hidden'});
       await admin.locator('#menu button[data-view=people]').tap();
-      await admin.locator('#people-sort').selectOption('Approver');
-      assert((await admin.locator('#people-rows > .row').first().innerText()).includes('Approver'));
+      await admin.locator('[data-people-sort="Approver"]').tap();
+      assert.equal(await admin.locator('#people-rows > .row').first().locator('td[aria-label="Approver"]').textContent(), '✓');
       const heading = admin.locator('#people-panel .queue > details > summary');
       await heading.tap();
       assert(!await admin.locator('#people-rows').isVisible());

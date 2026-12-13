@@ -296,16 +296,29 @@
       </details>
       <div class="queue">
         <details class="more" open><summary class="pad">People (<span id="people-count"></span>)</summary>
-        <label class="pad sort-roles">Sort by <select id="people-sort"><option value="">Name</option><option>Administrator</option><option>Requester</option><option>Approver</option><option>Mover</option></select></label>
-        <div class="row people matrix-head"><b>Account and actions</b><b>Approval method</b><b>Roles</b></div>
-        <div id="people-rows" class="rows"></div></details>
+        <div class="people-table-wrap" role="region" aria-label="People table" tabindex="0">
+          <table class="people-table">
+            <thead><tr>
+              <th scope="col" aria-sort="ascending"><button type="button" data-people-sort="">SAP login</button></th>
+              <th scope="col">Email</th>
+              <th scope="col"><button type="button" data-people-sort="Administrator">Administrator</button></th>
+              <th scope="col"><button type="button" data-people-sort="Requester">Requester</button></th>
+              <th scope="col"><button type="button" data-people-sort="Approver">Approver</button></th>
+              <th scope="col"><button type="button" data-people-sort="Mover">Mover</button></th>
+              <th scope="col">Approves by</th>
+              <th scope="col">Actions</th>
+            </tr></thead>
+            <tbody id="people-rows"></tbody>
+          </table>
+        </div></details>
+        <details class="more" id="add-person-panel" open><summary class="pad">Add person</summary>
         <form id="add-person" class="bar add" novalidate autocomplete="off">
           <label class="f" id="add-login"><span>SAP login name</span><input name="login" spellcheck="false" autocapitalize="off"></label>
           <label class="f" id="add-second"><span>Email</span><input name="second" spellcheck="false" autocapitalize="off"></label>
           <label class="f role"><span>Role</span><select name="role"><option value="requester">Requester</option><option value="approver-email">Approver · email only</option><option value="approver-td">Approver · email + TD</option><option value="mover">Mover</option><option value="admin">Administrator</option></select></label>
           <div class="actions end"><button id="add-person-button">Add person</button></div>
           <p id="add-person-status" class="status" role="status"></p>
-        </form>
+        </form></details>
       </div>
       <p id="people-note" class="note"></p>
     </div>

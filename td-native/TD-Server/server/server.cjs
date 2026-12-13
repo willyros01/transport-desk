@@ -416,7 +416,7 @@ async function start() {
         return;
       }
       if (method === 'GET' && route === '/api/health') {
-        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.5.7', operational: commission.operational()});
+        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.5.6.1', operational: commission.operational()});
       }
       if (method === 'GET' && route === '/auth/silent') {
         try { await auth.begin(response, returnTo, {silent: true}); }
@@ -486,7 +486,7 @@ async function start() {
       }
       if (route.startsWith('/api/setup/')) {
         if (!user.admin) throw model.error(403, 'Administrator access required.');
-        // Setup screens (0.5.7): every Save tests at once; the gates are kept in commission.cjs.
+        // Setup screens (0.5.6.1): every Save tests at once; the gates are kept in commission.cjs.
         if (method === 'GET' && route === '/api/setup/details') return json(response, 200, await setupSteps.details(user));
         if (method === 'POST' && route === '/api/setup/wizard') return json(response, 200, commission.navigate(data.to, user));
         if (method === 'POST' && route === '/api/setup/connect') return json(response, 200, await setupSteps.connect(data, user));
@@ -654,7 +654,7 @@ async function start() {
   web.requestTimeout = 30_000;
   web.headersTimeout = 15_000;
   web.listen(port, process.env.TD_SERVER_BIND || '127.0.0.1', () => {
-    console.log('TD server 0.5.7 listening at ' + serverOrigin);
+    console.log('TD server 0.5.6.1 listening at ' + serverOrigin);
     // A failed SAP refresh must not stop the startup checks: they retry on their own schedule.
     (async()=>{if(require('./sap-connection.cjs').configuration().host)await refreshBackend().catch(e=>console.error('SAP refresh at start:',e.message));await commission.startup();})().catch(e=>console.error('Startup check:',e.message));
     console.log('Automatic scheduler runs every ' + interval / 1000 + ' seconds.');

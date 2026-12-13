@@ -1,7 +1,7 @@
-name: Linux 0.5.7 build and installed acceptance
+name: Linux 0.5.6.1 build and installed acceptance
 on:
   push:
-    branches: [td-next-release, td-057-candidate]
+    branches: [td-0561-build]
   workflow_dispatch:
 permissions:
   contents: read
@@ -57,7 +57,7 @@ jobs:
             packages=(src-tauri/target/release/bundle/deb/*.deb)
             test "${#packages[@]}" = 1
             deb=${packages[0]}
-            test "$(dpkg-deb -f "$deb" Version)" = 0.5.7
+            test "$(dpkg-deb -f "$deb" Version)" = 0.5.6+1
             test "$(dpkg-deb -f "$deb" Architecture)" = "$(dpkg --print-architecture)"
             sudo apt-get install -y "./$deb"
             package=$(dpkg-deb -f "$deb" Package)
@@ -65,7 +65,7 @@ jobs:
             marker=$(echo "$manifest" | grep '/payload/COMPONENT$')
             payload=$(dirname "$marker")
             test "$(cat "$marker")" = "$component"
-            "$payload/runtime/$arch/node" "$payload/control.cjs" inspect <<< '{}' | jq -e --arg c "$component" '.component == $c and .version == "0.5.7"'
+            "$payload/runtime/$arch/node" "$payload/control.cjs" inspect <<< '{}' | jq -e --arg c "$component" '.component == $c and .version == "0.5.6.1"'
             ln -s "$payload" "$RUNNER_TEMP/td-installed/$component"
             mkdir -p "release-stage/$component"
             cp "$deb" "release-stage/$component/"
@@ -77,7 +77,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 8
-          name: td-linux-0.5.7-${{ matrix.runner }}-customer
+          name: td-linux-0.5.6.1-${{ matrix.runner }}-customer
           path: |
             td-native/desktop/release-stage/client/
             td-native/desktop/release-stage/server/
@@ -86,6 +86,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 8
-          name: td-linux-0.5.7-${{ matrix.runner }}-owner
+          name: td-linux-0.5.6.1-${{ matrix.runner }}-owner
           path: td-native/desktop/release-stage/owner/
           if-no-files-found: error

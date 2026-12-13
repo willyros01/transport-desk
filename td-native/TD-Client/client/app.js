@@ -612,6 +612,7 @@ let people = null, ssoEditing = false;
 async function openPeople() {
   showPage('people');
   $('#signin-settings').open = false;
+  $('#add-person-panel').open = false;
   const form = $('#mail-options');
   form.querySelector('button').disabled = true;
   await Promise.all([loadPeople(),api('/api/admin/mail-options').then(values => {
@@ -627,7 +628,13 @@ $('#mail-options').addEventListener('submit',event => {
     say(status,'Email choices saved.','ok');
   });
 });
-$('#people-sort').addEventListener('change',paintPeople);
+let peopleSort = '';
+for (const button of $('[data-people-sort]')) {
+  button.addEventListener('click', () => {
+    peopleSort = button.dataset.peopleSort;
+    paintPeople();
+  });
+}
 async function loadPeople() {
   people = await api('/api/admin/people');
   paintPeople();
@@ -648,7 +655,12 @@ function paintPeople() {
     say($('#people-status'),[checks.people,checks.policy,checks.admin].filter(x=>!x.passed).map(x=>x.detail).join(' '),'error');
   }
   put($('#people-count'), String(people.people.length));
-  const role = $('#people-sort').value;
+  const role = peopleSort;
+  for (const button of $('[data-people-sort]')) {
+    const cell = button.closest('th');
+    if (button.dataset.peopleSort === role) cell.setAttribute('aria-sort', role ? 'descending' : 'ascending');
+    else cell.removeAttribute('aria-sort');
+  }
   const sorted = [...people.people].sort((a,b) => Number(b.roles.includes(role))-Number(a.roles.includes(role)) || a.name.localeCompare(b.name));
   syncList($('#people-rows'), sorted, person => person.id, makePerson, updatePerson);
   paintAddRow();
@@ -656,17 +668,18 @@ function paintPeople() {
     'People sign in with their company login; no TD passwords. An approver approves either by email or in TD, never both.');
 }
 function makePerson() {
-  const row = node('div', null, 'row people'), text = node('div'), middle = node('div'), pills = node('div', null, 'pills');
-  const line = node('div', null, 'line');
-  line.append(node('span', '', 'meta'), node('span', null, 'actions'));
-  text.append(node('b'), line);
-  const seg = node('span', null, 'seg'); seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', 'Approves by');
-  for (const [channel, label] of [['email', 'Email'], ['td', 'In TD']]) {
-    const button = node('button', label); button.type = 'button'; button.dataset.channel = channel; button.setAttribute('role', 'radio');
-    button.addEventListener('click', () => { if (button.getAttribute('aria-checked') !== 'true') personAction(row, '/api/admin/people/channel', {channel}, 'Switching…'); });
-    seg.append(button);
-  }
-  middle.append(seg);
+  const row = node('tr', null, 'row people');
+  const login = node('th');
+  login.scope = 'row';
+  const email = node('td'), method = node('td'), actionCell = node('td');
+  const roleCells = ['Administrator', 'Requester', 'Approver', 'Mover'].map(() => node('td', null, 'role-cell'));
+  const channel = node('select');
+  channel.setAttribute('aria-label', 'Approves by');
+  channel.append(new Option('Email', 'email'), new Option('In TD', 'td'));
+  channel.addEventListener('change', () => personAction(row, '/api/admin/people/channel',
+    {channel: channel.value}, 'Switching…').finally(() => paintPeople()));
+  const methodText = node('span');
+  method.append(channel, methodText);
   const resend = node('button', 'Send link again', 'link'), remove = node('button', 'Remove', 'link'), status = node('p', '', 'status');
   resend.type = remove.type = 'button';
   resend.addEventListener('click', () => personAction(row, '/api/admin/people/resend', {}, 'Sending…', 'A new link is on its way.'));
@@ -679,10 +692,10 @@ function makePerson() {
   });
   const actions = node('details',null,'more account-actions');
   actions.append(node('summary','Actions'),resend,remove);
-  line.lastChild.append(actions, extend);
-  text.append(status);
-  row.append(text, middle, pills);
-  row.parts = {extend, seg, resend, remove, status};
+  const noActions = node('span', '—');
+  actionCell.append(actions, extend, status, noActions);
+  row.append(login, email, ...roleCells, method, actionCell);
+  row.parts = {login, email, roleCells, channel, methodText, actions, noActions, extend, resend, remove, status};
   return row;
 }
 function personAction(row, path, extra, working, done = '') {
@@ -694,27 +707,32 @@ function personAction(row, path, extra, working, done = '') {
   });
 }
 function updatePerson(row, person) {
-  const [text, middle, pills] = row.children, approverWithAccount = person.roles.includes('Approver') && person.authType !== 'email';
-  put(text.children[0], person.authType === 'email' ? person.email : person.authType === 'sso' ? person.login : person.id);
-  const meta = [];
-  if (person.authType === 'email') meta.push('Email only · no TD account · approves by email reply');
-  else if (approverWithAccount) meta.push(person.channel === 'td' ? 'Has a TD account · approves in TD · no approval emails' : 'Has a TD account · approves by email · no approvals in TD');
-  if (person.authType === 'sso' && person.sapUserId && !approverWithAccount) meta.push('SAP user ' + person.sapUserId);
-  if (person.authType === 'local' && !approverWithAccount) meta.push(person.email);
-  if (person.pendingSignIn) meta.push('waits for the first company sign-in');
-  put(text.children[1].firstChild, meta.join(' · '));
-  show(row.parts.resend, person.authType === 'local' && !person.self);
-  put(row.parts.resend, person.passwordSet ? 'Send password reset link' : 'Send link again');
-  show(row.parts.remove, !person.self);
-  show(row.parts.remove.parentElement,!person.self);
-  show(row.parts.extend,people.missingRoutes?.includes(person.id) === true);
-  delete row.parts.extend.dataset.confirm;
-  put(row.parts.extend,'Apply requester or approver roles to all routes');
-  show(row.parts.seg, approverWithAccount);
-  if (!middle.lastElementChild.matches('small')) middle.append(node('small'));
-  put(middle.lastElementChild,approverWithAccount ? '' : person.authType === 'email' ? 'Email' : '—');
-  for (const button of row.parts.seg.children) button.setAttribute('aria-checked', String(button.dataset.channel === person.channel));
-  syncList(pills, person.roles, role => role, role => node('span', role, 'pill'), () => {});
+  const parts = row.parts;
+  const roles = ['Administrator', 'Requester', 'Approver', 'Mover'];
+  const approver = person.roles.includes('Approver');
+  const emailOnly = person.authType === 'email';
+  put(parts.login, person.sapUserId || (emailOnly ? '—' : person.login || person.id));
+  put(parts.email, person.email || '—');
+  parts.login.title = person.pendingSignIn ? 'Waiting for first company sign-in' : '';
+  for (const [index, cell] of parts.roleCells.entries()) {
+    const assigned = person.roles.includes(roles[index]);
+    put(cell, assigned ? '✓' : '—');
+    cell.setAttribute('aria-label', assigned ? roles[index] : 'No ' + roles[index] + ' role');
+    cell.classList.toggle('assigned', assigned);
+  }
+  show(parts.channel, approver && !emailOnly);
+  show(parts.methodText, !approver || emailOnly);
+  put(parts.methodText, emailOnly ? 'Email only' : '—');
+  parts.channel.value = person.channel;
+  show(parts.resend, person.authType === 'local' && !person.self);
+  put(parts.resend, person.passwordSet ? 'Send password reset link' : 'Send link again');
+  show(parts.remove, !person.self);
+  show(parts.actions, !person.self);
+  const needsRoutes = people.missingRoutes?.includes(person.id) === true;
+  show(parts.extend, needsRoutes);
+  show(parts.noActions, person.self && !needsRoutes);
+  delete parts.extend.dataset.confirm;
+  put(parts.extend, 'Apply requester or approver roles to all routes');
 }
 function paintAddRow() {
   const form = $('#add-person'), role = form.elements.role.value, sso = people.sso.configured;
@@ -901,6 +919,7 @@ async function renderSetup() {
     window.scrollTo(0, 0);
     if (step === 1) {
       $('#people-setup').append($('#people-panel'));
+    $('#add-person-panel').open = true;
       $('#signin-settings').open = true;
       // A reachability check may have brought the wizard back from Finish.
       // Keep it on People while the administrator completes the missing roles.
