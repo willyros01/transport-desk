@@ -1,0 +1,70 @@
+name: TD 0.5.6.3 Windows acceptance retry
+on:
+  push:
+    branches: [td-0563-windows-acceptance]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49077675844
+          pattern: td-installer-windows-latest-*
+          path: ${{ runner.temp }}/release
+      - name: Install the existing build and verify its runtime
+        shell: pwsh
+        working-directory: td-native
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $desktop = [Environment]::GetFolderPath('DesktopDirectory')
+          $wsh = New-Object -ComObject WScript.Shell
+          $installed = Join-Path $env:RUNNER_TEMP 'td-installed'
+          New-Item -ItemType Directory -Force -Path $installed | Out-Null
+          foreach ($component in @('server','client','simulator','owner')) {
+            $name = 'TD-' + $component.Substring(0,1).ToUpper() + $component.Substring(1)
+            $source = Join-Path $env:RUNNER_TEMP "release/td-installer-windows-latest-$component"
+            $installer = @(Get-ChildItem -LiteralPath $source -Filter '*.exe')
+            if ($installer.Count -ne 1) { throw "Expected one installer for $name" }
+            $process = Start-Process -FilePath $installer[0].FullName -ArgumentList '/S' -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "$name installer failed ($($process.ExitCode))" }
+            $link = Join-Path $desktop "$name.lnk"
+            if (!(Test-Path -LiteralPath $link)) { throw "$name desktop shortcut is missing" }
+            $shortcut = $wsh.CreateShortcut($link)
+            if (!(Test-Path -LiteralPath $shortcut.TargetPath -PathType Leaf)) { throw "$name shortcut is broken" }
+            $payload = Join-Path (Split-Path $shortcut.TargetPath) 'payload'
+            $runtime = Join-Path $payload 'runtime/x64/node.exe'
+            $info = & $runtime desktop/scripts/inspect-installed.cjs (Join-Path $payload 'control.cjs') | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $info.component -ne $component -or $info.version -ne '0.5.6.3') {
+              throw "$name reports an unexpected installed version or component"
+            }
+            Copy-Item -LiteralPath $payload -Destination (Join-Path $installed $component) -Recurse -Force
+            Write-Host "PASS $name installed version $($info.version)"
+          }
+      - name: Exercise all four installed payloads including restart
+        working-directory: td-native
+        shell: bash
+        run: |
+          npm install --no-save playwright
+          npx playwright install chromium
+          mkdir -p test-results
+          TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" node test-sso-lab.cjs
+          TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed" node test-e2e-live.cjs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49015802360
+          pattern: td-installer-windows-latest-*
+          path: ${{ runner.temp }}/previous
+      - name: Validate upgrades, desktop shortcuts and Start Menu
+        shell: pwsh
+        working-directory: td-native/desktop
+        run: scripts/test-windows-shortcuts.ps1 -Installers "$env:RUNNER_TEMP/release" -Previous "$env:RUNNER_TEMP/previous" -Version 0.5.6
