@@ -31,7 +31,8 @@ const server = https.createServer({
   const pathname = new URL(request.url, publicOrigin).pathname;
   if (request.method === 'GET' && assets.has(pathname)) {
     // Visiting / also lets the service discover an existing SSO session.
-    if (pathname !== '/' || new URL(request.url, publicOrigin).searchParams.get('sso') === 'interaction') {
+    const params = new URL(request.url, publicOrigin).searchParams;
+    if (pathname !== '/' || params.has('sso') || params.has('local') || params.has('set-password')) {
       return serve(pathname, response);
     }
     const check = https.request(new URL('/api/session', upstream), {
@@ -43,7 +44,7 @@ const server = https.createServer({
         try {
           const session = JSON.parse(Buffer.concat(chunks));
           const paused = String(request.headers.cookie || '').includes('td_sso_paused=1');
-          if (!session.user && session.ssoConfigured && session.licensing?.activated && !session.bootstrapRequired && !paused) {
+          if (!session.user && session.ssoAvailable && session.licensing?.activated && !session.bootstrapRequired && !paused) {
             response.writeHead(303, {Location: '/auth/silent', 'Cache-Control': 'no-store'}).end();
           } else serve('/', response);
         } catch { response.writeHead(502).end('Could not read the TD server response.'); }

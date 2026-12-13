@@ -10,13 +10,15 @@ const {once} = require('node:events');
 const {setTimeout: wait} = require('node:timers/promises');
 const installed = process.env.TD_INSTALLED_ROOT ? path.resolve(process.env.TD_INSTALLED_ROOT) : null;
 const simulatorRoot = installed ? path.join(installed,'simulator','application') : path.join(__dirname,'TD-Simulator');
+const clientRoot = installed ? path.join(installed,'client','application','client') : path.join(__dirname,'TD-Client','client');
 const serverRoot = installed ? path.join(installed,'server','application','server') : path.join(__dirname,'TD-Server','server');
 const {action, ACR, base32} = require(path.join(simulatorRoot,'sso/setup.cjs'));
 const nativeRuntime = installed && path.join(installed,'simulator','runtime',process.arch);
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'td-oidc-'));
 const configDir = path.join(root, 'sso');
 const issuer = 'https://127.0.0.1:17882';
-const origin = 'https://127.0.0.1:17883';
+const serverAddress = 'https://127.0.0.1:17883';
+const origin = 'https://127.0.0.1:17884';
 const email = 'operator@company.test', password = 'Test account only 45!';
 process.env.TRANSPORT_DESK_REQUEST_DIR = root;
 process.env.TD_VAULT_KEY = Buffer.alloc(32, 24).toString('base64');
@@ -25,7 +27,7 @@ const settings = require(path.join(serverRoot,'sso-config.cjs'));
 const {createAuth} = require(path.join(serverRoot,'auth.cjs'));
 const python = process.env.TD_TEST_PYTHON || (nativeRuntime ? path.join(nativeRuntime, 'python', process.platform==='win32'?'python.exe':'bin/python3') : path.join(simulatorRoot,'.venv/bin/python'));
 const cookies = new Map();
-let simulator, web;
+let simulator, web, client;
 
 async function req(url, options = {}) {
   const response = await fetch(url, {...options, redirect: 'manual',
@@ -88,13 +90,19 @@ async function main() {
         } else if (parsed.pathname === '/auth/callback') await auth.finish(request,response,parsed.search);
         else {
           const identity = auth.session(request);
-          if (parsed.pathname === '/fresh') auth.requireFreshPrd(identity || {});
-          response.end(JSON.stringify({available:await auth.ssoAvailable(), user:identity?.user.id || null}));
+          if (parsed.pathname === '/api/fresh') auth.requireFreshPrd(identity || {});
+          const available = await auth.ssoAvailable();
+          response.end(JSON.stringify({available,ssoAvailable:available,ssoConfigured:true,licensing:{activated:true}, user:identity?.user.id || null}));
         }
       } catch (error) { response.writeHead(error.status || 500).end(error.message); }
     });
   web.listen(17883, '127.0.0.1'); await once(web, 'listening');
-  assert.equal((await (await req(origin)).json()).available,true);
+  const clientNode = installed ? path.join(installed,'client','runtime',process.arch,process.platform==='win32'?'node.exe':'node') : process.execPath;
+  client = spawn(clientNode,[path.join(clientRoot,'client.cjs')],{stdio:'inherit',env:{...process.env,
+    TD_PUBLIC_ORIGIN: origin, TD_CLIENT_BIND: '127.0.0.1', TD_CLIENT_PORT:'17884', TD_SERVER_URL: serverAddress,
+    TD_TLS_KEY: path.join(configDir,'tls/server.key'), TD_TLS_CERT: path.join(configDir,'tls/server.crt'), TD_SERVER_CA_CERT: definition.ca}});
+  await until(async () => {try {return (await req(origin+'/api/session')).ok;} catch {return false;}});
+  assert.equal((await req(origin)).headers.get('location'),'/auth/silent');
   const begin = await req(origin+'/auth/login?verify=1');
   assert.equal(begin.status,302);
   let url = begin.headers.get('location');
@@ -115,11 +123,11 @@ async function main() {
       continue;
     }
     assert.equal(response.status,200,await response.clone().text());
-    assert.equal((await response.json()).user,'TEST');
+    assert.equal((await (await req(origin+'/api/session')).json()).user,'TEST');
     break;
   }
   assert(posted && cookies.has('td_session'), 'TD must establish an authenticated company session');
-  assert.equal((await req(origin+'/fresh')).status,200,'TD accepts the verified fresh MFA claim');
+  assert.equal((await req(origin+'/api/fresh')).status,200,'TD accepts the verified fresh MFA claim');
   await action(configDir,'sso-switch',{enabled:false});
   await until(async () => !(await action(configDir,'sso-status',{})).ready);
   await until(async () => (await req(origin+'/auth/login')).headers.get('location') === '/?local=1');
@@ -127,14 +135,17 @@ async function main() {
   simulator = startSimulatorSso();
   auth = await createAuth(origin, access.accounts);
   assert.equal((await action(configDir,'sso-status',{})).enabled,false);
-  assert.equal((await (await req(origin)).json()).available,false);
+  const local = await req(origin);
+  assert.equal(local.status,200,'the TD Client must serve the local login page without a redirect loop');
+  assert.match(await local.text(), /local-sign-in/);
+  assert.equal((await (await req(origin+'/api/session')).json()).available,false);
   await action(configDir,'sso-switch',{enabled:true});
   await until(async () => (await action(configDir,'sso-status',{})).ready);
   await stopSimulatorSso();
   simulator = startSimulatorSso();
   await until(async () => (await action(configDir,'sso-status',{})).ready);
   auth = await createAuth(origin, access.accounts);
-  assert.equal((await (await req(origin)).json()).available,true);
+  assert.equal((await (await req(origin+'/api/session')).json()).available,true);
   assert.equal((await action(configDir,'sso-status',{})).clientId, definition.clientId);
   console.log('PASS trusted discovery, live OIDC login and TD enrollment, local fallback, Off and On across restart');
 }
@@ -144,6 +155,7 @@ main().catch(error => {console.error(error); process.exitCode = 1;}).finally(asy
     await wait(2200);
     await stopSimulatorSso();
   }
+  if (client && client.exitCode === null && !client.signalCode) {const exit = once(client,'exit'); client.kill(); await exit;}
   web?.close();
   fs.rmSync(root,{force:true,recursive:true});
 });

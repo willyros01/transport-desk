@@ -170,18 +170,21 @@ async function initialize() {
   if (user.admin && !commissioned) return openSetup();
   await openTransports();
 }
-function showSignIn(params) {
+function paintSignInOptions(params, keepLocal = false) {
   const sso = session.ssoAvailable;
   show($('#sso-sign-in'), sso);
-  show($('#local-sign-in'), !sso || params.has('local'));
+  show($('#local-sign-in'), !sso || params.has('local') || keepLocal);
   put($('#sso-button'), session.ssoButton || 'Sign in with your company account');
   const notEnrolled = params.get('reason') === 'not-enrolled';
-  show($('#sso-note'), params.has('sso'));
+  show($('#sso-note'), params.has('sso') && params.get('sso') !== 'unavailable');
   show($('#show-local'), session.localLoginAvailable);
   put($('#sso-note'), notEnrolled ? 'Your company account is not set up in Transport Desk yet. Ask your administrator.' : 'Your company sign-in needs your attention. Try again.');
+}
+function showSignIn(params) {
+  paintSignInOptions(params);
   let result = '';
   try { result = sessionStorage.getItem('td-sign-out-result') || ''; sessionStorage.removeItem('td-sign-out-result'); } catch {}
-  say($('#sign-in-status'), result === 'password' ? 'Password changed. Sign in with your new password.' : result ? 'Signed out.' : session.ssoConfigured && !sso ? 'Company sign-in is unavailable. Use your local TD account.' : '', 'ok');
+  say($('#sign-in-status'), result === 'password' ? 'Password changed. Sign in with your new password.' : result ? 'Signed out.' : session.ssoConfigured && !session.ssoAvailable ? 'Company sign-in is unavailable. Use your local TD account.' : '', 'ok');
   showPage('sign-in');
 }
 for (const button of $$('#menu button')) button.addEventListener('click', () => {
@@ -1348,6 +1351,19 @@ async function tick() {
   if (session?.user && view === 'transports') {
     if (!quiet() && (document.hidden || live.touching || Date.now()-live.lastUse < 10000)) { schedule(1000); return; }
     await refreshWork().then(() => notice(), notice);
+  } else if (view === 'sign-in' && session?.ssoConfigured && !document.hidden) {
+    try {
+      const current = await api('/api/session');
+      if (view === 'sign-in' && current.ssoAvailable !== session.ssoAvailable) {
+        const local = $('#local-sign-in');
+        const keepLocal = local.contains(document.activeElement) || [...local.querySelectorAll('input')].some(field => field.value);
+        session = current;
+        paintSignInOptions(new URLSearchParams(location.search), keepLocal);
+        say($('#sign-in-status'), session.ssoAvailable ? '' : 'Company sign-in is unavailable. Use your local TD account.');
+      }
+    } catch {
+      // Keep the sign-in form usable while Server is restarting.
+    }
   } else if (session?.user?.admin && ['people', 'reports', 'setup'].includes(view) && !document.hidden) {
     const currentView = view;
     try {

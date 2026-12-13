@@ -23,7 +23,7 @@ const plain = require('./TD-Server/server/plain.cjs');
     const page = await browser.newPage(); const errors = [], posts = [];
     page.on('pageerror', error => { errors.push(error.message); console.error('TD Client page error:', error.message); });
     let activated = false, created = false, sso = false;
-    await page.route('**/api/session', route => route.fulfill({json: {licensing: {activated, ownerPrepared: true}, bootstrapRequired: !created, localLoginAvailable: true, ssoConfigured: sso, ssoButton: sso ? 'Sign in with Okta' : '', user: null}}));
+    await page.route('**/api/session', route => route.fulfill({json: {licensing: {activated, ownerPrepared: true}, bootstrapRequired: !created, localLoginAvailable: true, ssoConfigured: sso, ssoAvailable: sso, ssoButton: sso ? 'Sign in with Okta' : '', user: null}}));
     await page.route('**/auth/first-start', async route => {
       const body = route.request().postDataJSON(); posts.push(body);
       await new Promise(resolve => setTimeout(resolve, 150));
@@ -60,9 +60,15 @@ const plain = require('./TD-Server/server/plain.cjs');
     const ipad = await browser.newContext({viewport: {width: 820, height: 1180}, deviceScaleFactor: 2, hasTouch: true});
     const shot = async (shown, name, caption) => { await shown.screenshot({path: path.join(early, 'onboarding-' + name + '.png'), fullPage: true}); captions.push('onboarding-' + name + '.png: ' + caption); };
     const signIn = await ipad.newPage();
-    await signIn.route('**/api/session', route => route.fulfill({json: {licensing: {activated: true}, bootstrapRequired: false, ssoConfigured: true, ssoButton: 'Sign in with Microsoft', user: null}}));
+    await signIn.route('**/api/session', route => route.fulfill({json: {licensing: {activated: true}, bootstrapRequired: false, ssoConfigured: true, ssoAvailable: true, localLoginAvailable: true, ssoButton: 'Sign in with Microsoft', user: null}}));
     await signIn.goto(base); await signIn.locator('#sso-button').waitFor();
     await shot(signIn, 'sign-in-sso', 'Sign in with company sign-in: one big button named after the provider (here Microsoft); SAP user and password on request.');
+    await signIn.route('**/api/session', route => route.fulfill({json: {licensing:{activated:true}, bootstrapRequired:false,
+      ssoConfigured:true, ssoAvailable:false, localLoginAvailable:true, user:null}}));
+    await signIn.reload();
+    await signIn.locator('#local-sign-in').waitFor();
+    assert.equal(await signIn.locator('#sso-button').isVisible(), false, 'an unavailable configured issuer defaults to local sign-in');
+
 
     console.log('People with company sign-in: company login to SAP user, the Email | In TD switch, the add row asks for company login and SAP user');
     const admin = await ipad.newPage();
