@@ -19,7 +19,8 @@ const configDir = path.join(root, 'sso');
 const issuer = 'https://127.0.0.1:17882';
 const serverAddress = 'https://127.0.0.1:17883';
 const origin = 'https://127.0.0.1:17884';
-const email = 'operator@company.test', password = 'Test account only 45!';
+const email = 'operator@example.com', password = 'Test account only 45!';
+const localPassword = 'Different local password 77!';
 process.env.TRANSPORT_DESK_REQUEST_DIR = root;
 process.env.TD_VAULT_KEY = Buffer.alloc(32, 24).toString('base64');
 const access = require(path.join(serverRoot,'access.cjs'));
@@ -59,7 +60,9 @@ async function stopSimulatorSso() {
 }
 async function main() {
   const definition = await action(configDir, 'sso-setup', {issuer, callback: origin+'/auth/callback',
-    organization:'TD Test Company', domain:'company.test', email, password, mfa:true});
+    organization:'TD Test Company', email, password, mfa:true});
+  await action(configDir, 'sso-setup', {issuer, callback: origin+'/auth/callback',
+    organization:'TD Test Company', email:'fixture@company.test', password});
   assert.equal(definition.enabled, false);
   tls.setDefaultCACertificates([...tls.getCACertificates('default'), fs.readFileSync(definition.ca, 'utf8')]);
   simulator = startSimulatorSso();
@@ -76,10 +79,10 @@ async function main() {
     return String((digest.readUInt32BE(digest.at(-1)&15)&0x7fffffff)%1000000).padStart(6,'0');
   };
   await settings.save({type:'oidc', issuer, clientId:definition.clientId, clientSecret, prdAcr:ACR});
-  fs.writeFileSync(path.join(root,'access.json'), JSON.stringify({schema:2, users:[
-    {id:'TEST', email, login:email, authType:'sso', requestedEnabled:true, ssoIssuer:issuer, ssoType:'oidc',
-      verification:'pending-sso', permissions:{qa:['request']}, enabled:false}
-  ]}));
+  access.initializeAccess();
+  const operator = await access.saveUser({id:'TEST', name:'Test Operator', email, sapUserId:'TEST', authType:'local',
+    password:localPassword, enabled:true, admin:true, permissions:{}}, null, {bootstrap:true});
+  await access.linkSso({id:operator.id, login:email}, operator);
   let auth = await createAuth(origin, access.accounts);
   web = https.createServer({key:fs.readFileSync(path.join(configDir,'tls/server.key')), cert:fs.readFileSync(path.join(configDir,'tls/server.crt'))},
     async (request, response) => {
@@ -88,7 +91,12 @@ async function main() {
         if (parsed.pathname === '/auth/login') {
           if (!await auth.begin(response,'/',{reauthenticate:parsed.searchParams.has('verify')})) response.writeHead(303,{Location:'/?local=1'}).end();
         } else if (parsed.pathname === '/auth/callback') await auth.finish(request,response,parsed.search);
-        else {
+        else if (parsed.pathname === '/auth/local' && request.method === 'POST') {
+          const chunks = [];
+          for await (const chunk of request) chunks.push(chunk);
+          await auth.loginLocal(request, response, JSON.parse(Buffer.concat(chunks)));
+          response.end('{}');
+        } else {
           const identity = auth.session(request);
           if (parsed.pathname === '/api/fresh') auth.requireFreshPrd(identity || {});
           const available = await auth.ssoAvailable();
@@ -139,6 +147,10 @@ async function main() {
   assert.equal(local.status,200,'the TD Client must serve the local login page without a redirect loop');
   assert.match(await local.text(), /local-sign-in/);
   assert.equal((await (await req(origin+'/api/session')).json()).available,false);
+  assert.equal((await req(origin+'/auth/local', {method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({user:'TEST', password:localPassword})})).status,200);
+  assert.equal((await (await req(origin+'/api/session')).json()).user,'TEST');
+  assert.equal((await req(origin+'/api/fresh')).status,403,'local fallback must not satisfy production MFA');
   await action(configDir,'sso-switch',{enabled:true});
   await until(async () => (await action(configDir,'sso-status',{})).ready);
   await stopSimulatorSso();
@@ -147,7 +159,8 @@ async function main() {
   auth = await createAuth(origin, access.accounts);
   assert.equal((await (await req(origin+'/api/session')).json()).available,true);
   assert.equal((await action(configDir,'sso-status',{})).clientId, definition.clientId);
-  console.log('PASS trusted discovery, live OIDC login and TD enrollment, local fallback, Off and On across restart');
+  assert.equal(access.accounts().find(user => user.id === 'TEST').ssoLink.login,email);
+  console.log('PASS trusted discovery, linked operator OIDC login with MFA, local password fallback on the same account, Off and On across restart');
 }
 main().catch(error => {console.error(error); process.exitCode = 1;}).finally(async () => {
   if (simulator && simulator.exitCode === null && !simulator.signalCode) {

@@ -156,7 +156,7 @@ async function simulatorSso() {
     setText($('ssoState'), !status.enabled ? 'SSO off' : status.ready ? 'SSO ready' : 'SSO on · waiting for provider');
     show($('ssoSheet'), status.configured);
     if (!status.configured || !fill) return;
-    for (const name of ['organization','issuer','bind','callback','domain']) form.elements[name].value = status[name];
+    for (const name of ['organization','issuer','bind','callback']) form.elements[name].value = status[name];
     for (const [id, name] of [['ssoIssuer','issuer'],['ssoClientId','clientId'],['ssoCallback','callback'],['ssoAcr','acr'],['ssoCa','ca']])
       $(id).value = status[name];
     const previous = $('ssoAccount').value;

@@ -346,6 +346,16 @@
           </details>
           <p id="add-person-status" class="status" role="status"></p>
         </form></details>
+        <details class="more" id="link-person-panel" hidden>
+          <summary class="pad">Link existing TD user to company sign-in</summary>
+          <form id="link-person" class="bar add">
+            <label class="f">Existing SAP login<select name="id" required></select></label>
+            <label class="f">Company login<input name="login" type="email" autocapitalize="off" spellcheck="false" required></label>
+            <div class="actions end"><button>Link user</button></div>
+            <p class="note">The existing TD roles, transport history, password and notification address stay with this user.</p>
+            <p id="link-person-status" class="status" role="status"></p>
+          </form>
+        </details>
       </div>
       <p id="people-note" class="note"></p>
     </div>

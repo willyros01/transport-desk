@@ -684,6 +684,11 @@ function paintPeople() {
   const sorted = [...people.people].sort((a,b) => Number(b.roles.includes(role))-Number(a.roles.includes(role)) || a.name.localeCompare(b.name));
   syncList($('#people-rows'), sorted, person => person.id, makePerson, updatePerson);
   paintAddRow();
+  const linkable = people.linkable || [];
+  const target = $('#link-person').elements.id, selected = target.value;
+  target.replaceChildren(new Option('Choose a user', ''), ...linkable.map(id => new Option(id, id)));
+  if (linkable.includes(selected)) target.value = selected;
+  show($('#link-person-panel'), linkable.length > 0 || $('#link-person-panel').open && !local);
   put($('#people-note'), sso.configured && local ?
     'The directory shows local users while company sign-in is unavailable. The Add person form still uses your configured company sign-in.' :
     local ? 'The user ID is the SAP login name. Each new person gets an email to set their own password. Approvers need only an email address.' :
@@ -735,6 +740,9 @@ function updatePerson(row, person) {
   const emailOnly = person.authType === 'email';
   put(parts.login, person.sapUserId || (emailOnly ? '—' : person.login || person.id));
   put(parts.email, person.email || '—');
+  if (person.login && person.login.toLowerCase() !== person.email.toLowerCase()) {
+    parts.email.append(node('div', 'Sign-in: ' + person.login));
+  }
   parts.login.title = person.pendingSignIn ? 'Waiting for first company sign-in' : '';
   for (const [index, cell] of parts.roleCells.entries()) {
     const assigned = person.roles.includes(roles[index]);
@@ -783,6 +791,16 @@ $('#add-person').addEventListener('submit', event => {
     say($('#add-person-status'), 'Added ' + (added ? (added.authType === 'local' ? added.id : added.email) : first) + '.' +
       (people.invitationQueued ? ' TD emails a link to set the password.' : ''), 'ok');
     await refreshSetupStatus();
+  });
+});
+$('#link-person').addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.currentTarget, fields = form.elements;
+  busy(form.querySelector('button'), $('#link-person-status'), 'Linking…', async () => {
+    people = await api('/api/admin/people/link-sso', {id: fields.id.value, login: fields.login.value.trim()});
+    fields.login.value = '';
+    paintPeople();
+    say($('#link-person-status'), 'Linked ' + people.linked + '. Company sign-in is ready for verification.', 'ok');
   });
 });
 for (const button of $$('#signin-choice button')) button.addEventListener('click', () => {

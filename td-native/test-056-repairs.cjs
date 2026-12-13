@@ -28,11 +28,14 @@ const get = id => access.accounts().find(u=>u.id===id);
   const req = {headers:{},socket:{}};
   await auth.loginLocal(req,{appendHeader:(k,v)=>{if(v.startsWith('td_session='))req.headers.cookie=v.split(';')[0]}},{user:'ADMIN',password});
   await people.add({role:'approver-email',email:'eva@example.test'},admin);
+  const ssoEnv = {TD_OIDC_ISSUER:'https://issuer.example.test', TD_OIDC_CLIENT_ID:'td-fixture', TD_OIDC_CLIENT_SECRET:'test-only'};
+  const oldEnv = Object.fromEntries(Object.keys(ssoEnv).map(key => [key, process.env[key]]));
+  Object.assign(process.env, ssoEnv);
   const accessFile = path.join(root, 'access.json');
   const originalPeople = model.read(accessFile);
   const fixture = {...originalPeople, users: [...originalPeople.users, {
     id:'company-user', name:'Company user', email:'company@example.test', login:'company@example.test',
-    authType:'sso', enabled:false, requestedEnabled:true, permissions:{}
+    authType:'sso', ssoIssuer:ssoEnv.TD_OIDC_ISSUER, enabled:false, requestedEnabled:true, permissions:{}
   }]};
   model.write(accessFile, fixture);
   try {
@@ -49,9 +52,6 @@ const get = id => access.accounts().find(u=>u.id===id);
   }
   console.log('PASS People shows one sign-in mode plus email-only approvers without changing accounts.');
 
-  const ssoEnv = {TD_OIDC_ISSUER:'https://issuer.example.test', TD_OIDC_CLIENT_ID:'td-fixture', TD_OIDC_CLIENT_SECRET:'test-only'};
-  const oldEnv = Object.fromEntries(Object.keys(ssoEnv).map(key => [key, process.env[key]]));
-  Object.assign(process.env, ssoEnv);
   try {
     await people.add({role:'requester',login:'default@company.test',sapUser:'DEFAULT'},admin,'sso');
     assert.equal(get('default').email,'default@company.test');
@@ -62,6 +62,25 @@ const get = id => access.accounts().find(u=>u.id===id);
     assert.equal(access.resolveSso({sub:'fixture',email_verified:true,email:'lab@company.test'}).id,'lab');
     await people.add({role:'requester',login:'lab@company.test',sapUser:'LAB'},admin,'sso');
     assert.equal(get('lab').email,'inbox@example.test');
+    await assert.rejects(access.linkSso({id:'ADMIN',login:'admin@example.com'},{admin:false}), {status:403});
+    await assert.rejects(people.linkSso({id:'ADMIN',login:'lab@company.test'},admin,'sso'), {status:409});
+    const linked = await people.linkSso({id:'ADMIN',login:'admin@example.com'},admin,'sso');
+    assert.equal(linked.linked,'ADMIN');
+    assert.equal(linked.people.find(person => person.id === 'ADMIN').login,'admin@example.com');
+    assert(auth.session(req), 'Linking must preserve the active administrator session');
+    assert.equal(get('ADMIN').email,admin.email);
+    assert.equal(access.resolveSso({sub:'administrator',email_verified:false,email:'admin@example.com'}),null);
+    assert.equal(access.resolveSso({sub:'administrator',email_verified:true,email:'admin@example.com'}).id,'ADMIN');
+    assert.equal(access.resolveSso({sub:'changed-subject',email_verified:true,email:'admin@example.com'}),null);
+    assert.equal(access.resolveSso({sub:'administrator',email_verified:true,email:'changed@example.com'}).id,'ADMIN');
+    process.env.TD_OIDC_ISSUER = 'https://another.example.test';
+    assert.equal(access.resolveSso({sub:'administrator',email_verified:true,email:'admin@example.com'}),null);
+    process.env.TD_OIDC_ISSUER = ssoEnv.TD_OIDC_ISSUER;
+    assert.equal(people.list(admin,'local').people.find(person => person.id === 'ADMIN').login,'');
+    await people.add({role:'mover',login:'admin@example.com'},admin,'sso');
+    assert.equal(get('ADMIN').ssoLink.subject,'administrator');
+    assert.equal(get('ADMIN').admin,true);
+    assert(get('ADMIN').permissions.qa.includes('import'));
   } finally {
     for (const [key,value] of Object.entries(oldEnv)) {
       if (value === undefined) delete process.env[key];

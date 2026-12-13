@@ -118,7 +118,7 @@ def main():
         raise SystemExit(1)
     print(f"Lab transport directory: {store.root}",flush=True)
     if sys.stdin.isatty() and not os.environ.get("TD_LAB_RFC_PASSWORD"):
-        print("\nTRANSPORT DESK | SAP SIMULATOR | 0.5.6.3")
+        print("\nTRANSPORT DESK | SAP SIMULATOR | 0.5.6.4")
         for name,value in [("DEV", "127.0.0.1:3300 / client 100"),("QAS", "127.0.0.1:3301 / client 200"),("PRD", "127.0.0.1:3302 / client 300"),("State file",args.state_file),("RFC user",os.environ.get("TD_LAB_RFC_USER","TDLAB"))]:
             if input(f"{name}: {value} [Enter to confirm, Q to cancel] ").strip().lower()=="q": return
     # Like SU01: TD setup's first logon sets the RFC user's password. TD_LAB_RFC_PASSWORD (test harnesses) sets it now.

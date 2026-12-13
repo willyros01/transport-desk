@@ -54,19 +54,20 @@ function createPeople({commission, mail, publicOrigin}) {
 
   /** Who the person is, from the add row: {role, login, sapUser, email}. */
   function identity(input, role) {
-    const sso = ssoSettings().configured;
+    const provider = ssoSettings();
     if (role === 'approver-email') {
       const email = text(input.email || input.login).toLowerCase();
       if (!access.addressOk(email)) throw error(400, 'Enter the approver\'s email address (for example name@company.com).');
       return {authType: 'email', email, id: freeId(idFrom(email.split('@')[0]), user => user.authType === 'email' && user.email.toLowerCase() === email), name: plain.nameFrom(email.split('@')[0])};
     }
-    if (sso) {
+    if (provider.configured) {
       const login = text(input.login).toLowerCase();
       if (!access.addressOk(login)) throw error(400, 'Enter the company login (for example name@company.com).');
-      const existing = access.accounts().find(user => user.authType === 'sso' && user.login === login);
+      const existing = access.accounts().find(user => (user.authType === 'sso' && user.ssoIssuer === provider.issuer && user.login === login) ||
+        (user.ssoLink && user.ssoLink.ssoIssuer === provider.issuer && user.ssoLink.login === login));
       const email = text(input.email) || existing?.email || login;
       if (!access.addressOk(email)) throw error(400, 'Enter a valid notification email or leave it blank.');
-      return {authType: 'sso', login, email, sapUserId: text(input.sapUser).toUpperCase(), name: plain.nameFrom(login.split('@')[0]),
+      return {authType: existing?.authType || 'sso', login, email, sapUserId: existing?.ssoLink ? existing.sapUserId : text(input.sapUser).toUpperCase(), name: plain.nameFrom(login.split('@')[0]),
         id: existing?.id || freeId(idFrom(login.split('@')[0]), () => false)};
     }
     const id = text(input.login).toUpperCase(), email = text(input.email);
@@ -122,20 +123,28 @@ function createPeople({commission, mail, publicOrigin}) {
     sendLink(user, identities.hasPassword(user.id));
     return settled(list(actor, mode));
   }
+  async function linkSso(input, actor, mode = configuredMode()) {
+    const linked = await access.linkSso(input, actor);
+    return {...list(actor, mode), linked: linked.id};
+  }
   function list(actor, mode = configuredMode()) {
     const settings = ssoSettings();
     let host = '';
     try { host = new URL(settings.issuer).host; } catch {}
     const users = access.accounts();
     const people = users.filter(user => (user.enabled || user.requestedEnabled) &&
-      (user.authType === mode || user.authType === 'email')).map(user => {
+      (user.authType === 'email' || (mode === 'sso'
+        ? (user.authType === 'sso' && user.ssoIssuer === settings.issuer) || (user.ssoLink && user.ssoLink.ssoIssuer === settings.issuer)
+        : user.authType === 'local'))).map(user => {
       const values = Object.values(user.permissions || {}).flat();
-      return {id: user.id, name: user.name, email: user.email, login: user.login || '', authType: user.authType, sapUserId: user.sapUserId || '', self: user.id === actor?.id,
+      return {id: user.id, name: user.name, email: user.email, login: mode === 'sso' ? user.ssoLink?.login || user.login || '' : '', authType: user.authType, sapUserId: user.sapUserId || '', self: user.id === actor?.id,
         roles: [user.admin && 'Administrator', values.includes('request') && 'Requester', isApprover(user) && 'Approver', values.includes('import') && 'Mover'].filter(Boolean),
-        channel: access.channel(user), pendingSignIn: user.authType === 'sso' && !user.enabled,
+        channel: access.channel(user), pendingSignIn: mode === 'sso' && (user.ssoLink ? !user.ssoLink.subject : user.authType === 'sso' && !user.enabled),
         passwordSet: user.authType !== 'local' || identities.hasPassword(user.id), linkPending: links.pending(user.id)};
     });
-    return {mode, sso: {configured: settings.configured, managed: settings.managed, type: settings.type, issuer: settings.issuer || '', tenant: settings.tenant || '', clientId: settings.clientId || '',
+    const linkable = mode === 'sso' ? users.filter(user => user.authType === 'local' && user.enabled && !user.ssoLink)
+      .map(user => user.id).sort((a,b) => a.localeCompare(b)) : [];
+    return {mode, linkable, sso: {configured: settings.configured, managed: settings.managed, type: settings.type, issuer: settings.issuer || '', tenant: settings.tenant || '', clientId: settings.clientId || '',
       prdAcr: settings.prdAcr || '', provider: plain.signInProvider(settings.issuer) || 'Company sign-in', host, button: plain.signInLabel(settings.issuer)},
     missingRoutes: people.filter(person => {
       const user = users.find(u => u.id === person.id);
@@ -147,6 +156,6 @@ function createPeople({commission, mail, publicOrigin}) {
     }).map(person => person.id),
     people, checks: commission.peopleChecks(), policy: access.approvalPolicy()};
   }
-  return {extend, list, add, setChannel, remove, resend};
+  return {extend, list, add, setChannel, remove, resend, linkSso};
 }
 module.exports = {createPeople};

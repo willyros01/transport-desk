@@ -42,6 +42,39 @@ function saveApprovalPolicy(input, actor) {
   if (input.requirePrdMfa && (!provider.configured||!provider.prdAcr)) throw error(400, 'Configure company SSO and its PRD MFA assurance value before enabling fresh MFA.');
   const state = read(accessFile); state.approvalPolicy = {requirePrdMfa: input.requirePrdMfa, changedBy: actor.id, changedAt: new Date().toISOString()}; write(accessFile, state); return approvalPolicy(state);
 }
+function enrollment(user) { return user.authType === 'sso' ? user : user.ssoLink; }
+function checkSsoUnique(users, id, candidate) {
+  if (users.some(user => {
+    const other = enrollment(user);
+    return user.id !== id && other?.ssoIssuer === candidate.ssoIssuer &&
+      (other.login === candidate.login || (candidate.directoryObjectId && other.directoryObjectId === candidate.directoryObjectId &&
+        other.directoryTenant === candidate.directoryTenant));
+  })) throw error(409, 'That SSO identity is already enrolled.');
+}
+async function verifyEnrollment(login, provider) {
+  const verified = await directory.verify(login);
+  return {...verified, ssoIssuer: provider.issuer, ssoType: provider.type,
+    directoryTenant: provider.type === 'entra' ? provider.tenant.toLowerCase() : verified.directoryTenant};
+}
+async function linkSso(input, actor) {
+  if (!actor?.admin) throw error(403, 'Administrator access required.');
+  const provider = require('./sso-config.cjs');
+  const settings = provider.settings();
+  if (!settings.configured) throw error(409, 'Configure company sign-in before linking an account.');
+  const state = read(accessFile);
+  const user = state.users.find(item => item.id === input.id && item.authType === 'local' && item.enabled);
+  if (!user || user.ssoLink) throw error(409, 'Choose an active local user without an SSO link.');
+  const login = typeof input.login === 'string' ? input.login.trim().toLowerCase() : '';
+  if (!addressOk(login)) throw error(400, 'Enter the full company sign-in address.');
+  const verified = await verifyEnrollment(login, settings);
+  if (JSON.stringify(read(accessFile)) !== JSON.stringify(state) || provider.settings().revision !== settings.revision)
+    throw error(409, 'People or company sign-in changed. Refresh People and try again.');
+  checkSsoUnique(state.users, user.id, verified);
+  const {name, email, ...identity} = verified;
+  user.ssoLink = {...identity, linkedBy: actor.id, linkedAt: new Date().toISOString()};
+  write(accessFile, state);
+  return user;
+}
 async function saveUser(input, actor, {bootstrap = false} = {}) {
   if (!bootstrap && !actor?.admin) throw error(403, 'Administrator access required.');
   const state = read(accessFile);
@@ -78,17 +111,16 @@ async function saveUser(input, actor, {bootstrap = false} = {}) {
     const login = clean('login').toLowerCase();
     if (existing && login !== existing.login) throw error(400, 'An SSO sign-in ID is immutable. Enroll a new account instead.');
     verified = existing ? {login: existing.login, subject: existing.subject, verification: existing.verification,
-      directoryObjectId: existing.directoryObjectId, directoryTenant: existing.directoryTenant} : await directory.verify(login);
-    verified.ssoIssuer = existing?.ssoIssuer || provider.issuer;
-    verified.ssoType = existing?.ssoType || provider.type;
-    if (provider.type === 'entra') verified.directoryTenant = existing?.directoryTenant || provider.tenant.toLowerCase();
-    if (state.users.some(user => user.id !== id && user.authType === 'sso' && user.ssoIssuer === verified.ssoIssuer && user.login === verified.login)) throw error(400, 'That SSO identity is already enrolled.');
+      directoryObjectId: existing.directoryObjectId, directoryTenant: existing.directoryTenant,
+      ssoIssuer: existing.ssoIssuer || provider.issuer, ssoType: existing.ssoType || provider.type} : await verifyEnrollment(login, provider);
+    if (provider.type === 'entra' && !verified.directoryTenant) verified.directoryTenant = provider.tenant.toLowerCase();
+    checkSsoUnique(state.users, id, verified);
   }
   if (JSON.stringify(read(accessFile))!==JSON.stringify(state)) throw error(409, "Accounts changed during verification. Retry the edit.");
   const enabled = authType === 'sso' && verified.verification === 'pending-sso' ? false : input.enabled;
   const approvalChannel = authType === 'email' ? 'email' : input.approvalChannel === 'email' ? 'email' : input.approvalChannel === 'td' ? 'td' : existing?.approvalChannel || 'td';
   const user = {id, sapUserId, name: verified.name || name, authType, emailOnly: authType === 'email', approvalChannel,
-    ...verified, email, requestedEnabled: input.enabled, enabled, permissions, admin: input.admin,
+    ...verified, ...(existing?.ssoLink ? {ssoLink: existing.ssoLink} : {}), email, requestedEnabled: input.enabled, enabled, permissions, admin: input.admin,
     revision: require('node:crypto').randomUUID(), updatedBy: actor?.id || 'first-administrator', updatedAt: new Date().toISOString()};
   if (bootstrap && (existing || !input.admin || !input.enabled || authType !== 'local' || !bootstrapRequired())) throw error(409, 'First setup creates one enabled local administrator. Add verified company identities after signing in.');
   if (authType === 'local' && input.password) identities.setPassword(id, input.password);
@@ -100,20 +132,29 @@ function resolveSso(claims) {
   if (!claims?.sub) return null;
   const state = read(accessFile);
   const provider = require('./sso-config.cjs').settings();
-  const user = state.users.find(item => {
-    if (item.authType !== 'sso' || !item.requestedEnabled || item.ssoIssuer !== provider.issuer) return false;
-    if (item.subject) return item.subject === claims.sub;
-    if (item.verification === 'directory-verified') return claims.oid === item.directoryObjectId && typeof claims.tid === 'string' && claims.tid.toLowerCase() === item.directoryTenant;
-    if (item.verification !== 'pending-sso') return false;
-    if (item.ssoType === 'entra') return typeof claims.oid === 'string' && typeof claims.tid === 'string' && claims.tid.toLowerCase() === item.directoryTenant && typeof claims.preferred_username === 'string' && claims.preferred_username.toLowerCase() === item.login;
-    return claims.email_verified === true && typeof claims.email === 'string' && claims.email.toLowerCase() === item.login;
+  const eligible = state.users.filter(user => enrollment(user)?.ssoIssuer === provider.issuer &&
+    (user.authType === 'local' ? user.enabled : user.requestedEnabled));
+  const bound = state.users.filter(user => enrollment(user)?.ssoIssuer === provider.issuer && enrollment(user).subject === claims.sub);
+  if (bound.length) return bound.length === 1 && eligible.includes(bound[0]) ? bound[0] : null;
+  const matches = eligible.filter(user => {
+    const identity = enrollment(user);
+    if (identity.subject) return false;
+    const correctTenant = typeof claims.tid === 'string' && claims.tid.toLowerCase() === identity.directoryTenant;
+    if (identity.verification === 'directory-verified') return correctTenant && claims.oid === identity.directoryObjectId;
+    if (identity.verification !== 'pending-sso') return false;
+    if (identity.ssoType === 'entra') return correctTenant && typeof claims.oid === 'string' && typeof claims.preferred_username === 'string' && claims.preferred_username.toLowerCase() === identity.login;
+    return claims.email_verified === true && typeof claims.email === 'string' && claims.email.toLowerCase() === identity.login;
   });
-  if (!user) return null;
-  if (user.subject && user.verification === 'sso-verified') return user;
-  user.subject = claims.sub; user.verification = 'sso-verified'; user.enabled = user.requestedEnabled;
+  if (matches.length !== 1) return null;
+  const [user] = matches;
+  const identity = enrollment(user);
+  identity.subject = claims.sub;
+  identity.verification = 'sso-verified';
+  if (user.authType === 'local') { write(accessFile, state); return user; }
+  user.enabled = user.requestedEnabled;
   if (typeof claims.name === 'string' && claims.name.length <= 80) user.name = claims.name;
   user.revision = require('node:crypto').randomUUID(); write(accessFile, state); return user;
 }
 module.exports = {initializeAccess, accounts, addressOk, bootstrapRequired, permitted, channel, mayApprove, canReview, canSee, configuration, saveUser,
-  approvalPolicy, saveApprovalPolicy, emailSettings, resolveSso};
+  approvalPolicy, saveApprovalPolicy, emailSettings, resolveSso, linkSso};
 Object.defineProperty(module.exports, 'routeIds', {get: () => landscape.routes.map(route => route.id)});

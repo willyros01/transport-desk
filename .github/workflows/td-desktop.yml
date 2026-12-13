@@ -1,7 +1,7 @@
-name: TD 0.5.6.3 Mac and Windows build
+name: TD 0.5.6.4 Mac and Windows build
 on:
   push:
-    branches: [td-0563-build]
+    branches: [td-0564-build]
   workflow_dispatch:
 concurrency:
   group: td-desktop-${{ github.ref }}

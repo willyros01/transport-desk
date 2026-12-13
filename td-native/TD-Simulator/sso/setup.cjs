@@ -19,14 +19,12 @@ function config(root, previous, input) {
   const organization = String(input.organization || '').trim();
   const issuer = new URL(input.issuer);
   const callback = new URL(input.callback);
-  const domain = String(input.domain || '').trim().toLowerCase();
   for (const url of [issuer, callback]) {
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
       throw Error('Enter HTTPS addresses without credentials, queries or fragments.');
   }
-  if (!organization || organization.length > 120 || /[\x00-\x1f]/.test(organization) ||
-      !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.test$/.test(domain))
-    throw Error('Enter the licensed organization name and a lab email domain ending in .test.');
+  if (!organization || organization.length > 120 || /[\x00-\x1f]/.test(organization))
+    throw Error('Enter the licensed organization name.');
   if (issuer.pathname !== '/' || callback.pathname !== '/auth/callback')
     throw Error('Use a provider origin and the exact TD callback ending in /auth/callback.');
   if (previous && previous.issuer !== issuer.origin)
@@ -41,18 +39,17 @@ function config(root, previous, input) {
   const email = String(input.email || '').trim().toLowerCase();
   const password = String(input.password || '');
   if (email || password) {
-    if (!/^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9.-]+$/.test(email) || !email.endsWith('@' + domain) || password.length < 12 || password.length > 200)
-      throw Error('Enter a test account in the lab domain and a password of 12 to 200 characters.');
+    if (email.length > 250 || !/^[a-z0-9][a-z0-9._+-]{0,63}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(email) ||
+        password.length < 12 || password.length > 200)
+      throw Error('Enter a full email address and a lab password of 12 to 200 characters.');
     const existing = users[email];
     const salt = randomBytes(16).toString('hex');
     const secret = input.mfa === true ? existing?.otp || Array.from(randomBytes(32), b => base32[b & 31]).join('') : '';
     users[email] = {id: existing?.id || randomUUID(), salt, hash: scryptSync(password, salt, 64).toString('hex'), otp: secret, disabled: existing?.disabled || false};
   }
   if (!Object.keys(users).length) throw Error('Create a lab account before saving the provider.');
-  if (Object.keys(users).some(address => !address.endsWith('@' + domain)))
-    throw Error('Keep the same lab email domain after creating accounts.');
   const jwk = generated.jwk || {...generateKeyPairSync('rsa', {modulusLength: 2048}).privateKey.export({format: 'jwk'}), kid: randomUUID(), alg: 'RS256', use: 'sig'};
-  return {organization, issuer: issuer.origin, callback: callback.href, bind, port, domain, users, jwk,
+  return {organization, issuer: issuer.origin, callback: callback.href, bind, port, users, jwk,
     clientId: generated.clientId || 'td-' + randomBytes(12).toString('hex'),
     clientSecret: generated.clientSecret || randomBytes(32).toString('base64url'),
     cookieKey: generated.cookieKey || randomBytes(32).toString('base64url'), enabled: generated.enabled || false,
@@ -60,7 +57,7 @@ function config(root, previous, input) {
 }
 function summary(c) {
   if (!c) return {configured: false, enabled: false};
-  return {configured: true, enabled: c.enabled, organization: c.organization, domain: c.domain,
+  return {configured: true, enabled: c.enabled, organization: c.organization,
     issuer: c.issuer, callback: c.callback, bind: c.bind, clientId: c.clientId, type: 'OpenID Connect',
     ca: path.join(c.tlsDir, 'root.crt'), acr: ACR, users: Object.entries(c.users).map(([email, user]) => ({email, disabled: Boolean(user.disabled)}))};
 }

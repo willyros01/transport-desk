@@ -279,7 +279,26 @@ try{
  assert(!service(client,'stop').running);
  await connectionClosed;
  assert(!service(worker,'stop').running);assert(service(worker,'start').running);assert(service(client,'start').running);
- await page.reload();const persisted=await api('/api/session');assert(persisted.body.licensing.activated);assert.equal(persisted.body.bootstrapRequired,false);if(!persisted.body.user){await page.locator('#local-sign-in [name=user]').fill('admin');await page.locator('#local-sign-in [name=password]').fill(password);await page.locator('#sign-in-button').click();for(let i=0;i<40;i++){if((await api('/api/session')).body.user)break;await sleep(250)}assert((await api('/api/session')).body.user,'administrator can sign in after restart')}for(let i=0;i<60;i++){if((await ok('/api/setup')).operational)break;await sleep(500)}assert((await ok('/api/setup')).operational,'startup revalidation must restore operations');assert.deepEqual(errors,[]);
+ await page.reload();
+ // Read through the browser context, which shares the page's cookies but survives the page's automatic reload.
+ const afterRestart = async route => {
+   const response = await page.request.get(origin + route);
+   assert(response.ok(), 'Restart check ' + route + ' returned ' + response.status());
+   return response.json();
+ };
+ const persisted = await afterRestart('/api/session');
+ assert(persisted.licensing.activated);
+ assert.equal(persisted.bootstrapRequired,false);
+ if (!persisted.user) {
+   await page.locator('#local-sign-in [name=user]').fill('admin');
+   await page.locator('#local-sign-in [name=password]').fill(password);
+   await page.locator('#sign-in-button').click();
+   for (let i=0;i<40;i++) {if ((await afterRestart('/api/session')).user) break; await sleep(250);}
+   assert((await afterRestart('/api/session')).user,'administrator can sign in after restart');
+ }
+ for (let i=0;i<60;i++) {if ((await afterRestart('/api/setup')).operational) break; await sleep(500);}
+ assert((await afterRestart('/api/setup')).operational,'startup revalidation must restore operations');
+ assert.deepEqual(errors,[]);
  console.log('11 Recover the local administrator and retain activation and transport records');
  const dataRoot = path.join(home,process.platform === 'darwin' ? 'Library/Application Support/TransportDesk-CS/data' : '.transportdesk-cs/data');
  const savedFiles = ['activation.json','access.json','commissioning.json',path.join('requests',record.body.id+'.json')];
