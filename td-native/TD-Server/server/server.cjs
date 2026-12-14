@@ -450,6 +450,16 @@ async function start() {
             bootstrapRequired: access.bootstrapRequired(), licensing: licensing.status(),
             user: user ? {id: user.id, name: user.name, admin: user.admin, authType: user.authType, sapUserId: user.sapUserId, permissions: user.permissions, approvalChannel: access.channel(user)} : null});
       }
+      const reviewAssets = {'/api/batch-review':['batch-review.html','text/html'],
+        '/api/batch-review.js':['batch-review.js','application/javascript'],
+        '/api/batch-review.css':['batch-review.css','text/css']};
+      if (method === 'GET' && Object.hasOwn(reviewAssets, route)) {
+        const [file, type] = reviewAssets[route];
+        response.writeHead(200, {'Content-Type':type + '; charset=utf-8', 'Cache-Control':'no-store',
+          'Referrer-Policy':'no-referrer', 'X-Content-Type-Options':'nosniff',
+          'Content-Security-Policy':"default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"});
+        return response.end(fs.readFileSync(path.join(__dirname, file)));
+      }
       if (method === 'POST' && route === '/api/mail/incoming') {
         if (!mail.acceptsGateway(header)) throw model.error(401, 'Mail gateway authorization failed.');
         if (!/^message\/rfc822(?:;|$)/i.test(request.headers['content-type'] || '')) {
@@ -464,6 +474,10 @@ async function start() {
       const data = method === 'POST' ? await body(request) : null;
       if (method === 'POST' && route === '/auth/first-start') return json(response, 201, await auth.firstStart(request, response, data));
       licensing.assertActivated();
+      if (method === 'POST' && ['/api/batch-review', '/api/batch-review/submit'].includes(route)) {
+        if (worker) throw model.error(403, 'Open the invitation in your browser.');
+        return json(response, 200, mail.batchReview(data, auth.session(request)?.user, route.endsWith('/submit')));
+      }
       if (method === 'POST' && route === '/auth/set-password') return json(response, 200, auth.setPasswordFromLink(request, response, data));
       if (method === 'POST' && route === '/auth/local') {
         if (await auth.ssoAvailable()) throw model.error(403, 'Company sign-in is available. Sign in with your company account.');

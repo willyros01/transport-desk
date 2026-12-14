@@ -485,18 +485,14 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
     const file = path.join(batchDirectory, id + '.json');
     if (!fs.existsSync(file)) write(file, manifest);
     const reference = '[Ref TD-REPLY-BATCH-' + id + '.' + signBatch(manifest) + ']';
-    const note = 'Reply once for the batch. Use one line per transport: transport number, APPROVE or REJECT, and a reason for each rejection (for example, REJECT wrong release). Omit any transport you want to leave pending.';
-    const template = members.map(item => item.label + ' DECISION').join('\n');
-    const headings = 'TD batch reply template (copy the lines below into your reply and replace DECISION)';
     const subject = 'Review ' + group.length + ' transports' +
       (group.some(m => m.subject.includes('(Production)')) ? ' (includes production)' : '') + ' ' + reference;
-    const reply = 'mailto:' + encodeURIComponent(service.replyTo).replace('%40', '@') +
-      '?subject=' + encodeURIComponent('Re: ' + subject) + '&body=' + encodeURIComponent(template);
+    const review = publicOrigin + '/api/batch-review#' + id + '.' + signReview(manifest);
+    const note = 'Open the review, choose Approve or Reject beside each transport, then click Send decisions once.';
     const rows = group.map(m => m.text);
     return service.transport.sendMail({from:{name:group[0].senderName,address:service.from},replyTo:service.replyTo,to:group[0].to,
-      subject, text:[headings,note,template,...rows].join('\n\n'),
-      html:wrap('<p>'+headings+'</p><p>'+note+'</p><pre>'+escapeHtml(template)+'</pre>'+
-        button(reply,'Reply to batch','background:#0064d9;color:#fff')+rows.map(htmlBody).join('<hr>'))});
+      subject, text:[note,review,...rows].join('\n\n'),
+      html:wrap('<p>'+note+'</p>'+button(review,'Review transports','#0064d9;color:#fff')+rows.map(htmlBody).join('<hr>'))});
 
   }
   async function deliver() {
@@ -534,6 +530,72 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
         message.status !== 'Sent' || Date.parse(message.expiresAt) <= Date.now()) return null;
     try { return {file, message, record: getRequest(message.requestId).record}; }
     catch (failure) { if (failure.status !== 404) throw failure; return null; }
+  }
+  function signReview(manifest) {
+    return createHmac('sha256', key).update(JSON.stringify(['web-batch-review', version, manifest])).digest('hex');
+  }
+  function batchReview(input, sessionUser, submit = false) {
+    const {error} = require('./model.cjs');
+    const match = typeof input.ticket === 'string' && input.ticket.match(/^([a-f0-9]{64})\.([a-f0-9]{64})$/);
+    const invalid = () => error(403, 'This approval link is invalid or expired. Ask your TD administrator for help.');
+    if (!match) throw invalid();
+    const [, id, signature] = match;
+    const file = path.join(batchDirectory, id + '.json');
+    if (!fs.existsSync(file)) throw invalid();
+    const manifest = read(file);
+    if (mailService?.key !== manifest.mailboxKey ||
+        !timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(signReview(manifest), 'hex'))) throw invalid();
+    const users = accounts();
+    const entries = manifest.members.map(item => {
+      const current = batchMessage(item, manifest);
+      const approver = current && users.find(user => user.id === current.message.userId);
+      if (!current || !approver?.enabled || approver.email !== manifest.recipient ||
+          channel(approver) !== 'email' || !uniqueAddress(approver, users)) throw invalid();
+      if (sessionUser && sessionUser.id !== approver.id)
+        throw error(403, 'This invitation belongs to a different approver. Open it in a private window.');
+      return {item, ...current, approver};
+    });
+    const receipt = createHash('sha256').update('web-batch-review:' + id).digest('hex');
+    const receiptFile = path.join(batchDirectory, 'reply-' + receipt + '.json');
+    const recorded = () => entries.map(({item, record}) => {
+      const current = getRequest(record.id).record;
+      const rejection = current.rejection?.batchReceipt === receipt ? current.rejection : null;
+      const approval = current.approvals.find(entry => entry.batchReceipt === receipt);
+      return rejection ? {label:item.label, decision:'Rejected', reason:rejection.reason} :
+        approval ? {label:item.label, decision:'Approved'} : null;
+    });
+    if (fs.existsSync(receiptFile)) {
+      if (!isOperational() && !read(receiptFile).done) throw error(423, 'Transport Desk is paused. Try again when operations resume.');
+      applyBatch(receiptFile);
+      tick();
+      const results = recorded();
+      if (results.some(result => !result)) throw error(409, 'Some decisions could not be recorded. Ask your TD administrator to check the batch.');
+      return {results};
+    }
+    if (entries.some(({record,message,approver}) => !eligible(approver, record, message, users)))
+      throw error(409, 'This batch has changed since the invitation was sent. Ask your TD administrator for the current batch.');
+    if (!submit) return {requester:entries[0].record.requesterName, items:entries.map(({item,record}) => ({
+      label:item.label, description:record.transportDescription || '', route:plain.routeLabel(record.route)
+    }))};
+    if (!isOperational()) throw error(423, 'Transport Desk is paused. Try again when operations resume.');
+    const selections = input.decisions;
+    if (!Array.isArray(selections) || selections.length !== entries.length)
+      throw error(400, 'Choose Approve or Reject for every transport.');
+    const selected = entries.map(({item}, index) => {
+      const row = selections[index];
+      if (row?.label !== item.label || !['APPROVE','REJECT'].includes(row.verb))
+        throw error(400, 'Choose Approve or Reject for every transport.');
+      const reason = typeof row.reason === 'string' ? row.reason.trim() : '';
+      if (reason.length > 500 || (row.verb === 'REJECT' && !reason))
+        throw error(400, 'Enter a rejection reason of up to 500 characters for ' + item.label + '.');
+      return {...item, verb:row.verb, reason};
+    });
+    write(receiptFile, {receipt, manifestId:id, selected, webReview:true, done:false});
+    applyBatch(receiptFile);
+    tick();
+    const results = recorded();
+    if (results.some(result => !result)) throw error(409, 'Some decisions could not be recorded. Ask your TD administrator to check the batch.');
+    return {results};
   }
   function processBatchReply(reply) {
     if (!/^[a-f0-9]{64}$/.test(reply.id) || !/^[a-f0-9]{64}$/.test(reply.signature)) return;
@@ -604,7 +666,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
       if (!saved.answeredAt) write(messageFile, {...saved, answeredAt: new Date().toISOString(), answer: decision});
       summary.push(item.label + ' — ' + (decision === 'approve' ? 'Approved' : 'Rejected') + (item.reason ? ' · ' + item.reason : ''));
     }
-    if (summary.length) queueDirect({key: 'batch-result:' + work.receipt, to: [manifest.recipient],
+    if (summary.length && !work.webReview) queueDirect({key: 'batch-result:' + work.receipt, to: [manifest.recipient],
       subject: 'Transport Desk: batch decisions recorded', text: [...summary, ...(work.problems || [])].join('\n')});
     write(file, {...work, done: true});
   }
@@ -729,7 +791,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
     },
     options, messages, tick, notifyAdmins, queueDirect, adminAlerts, incoming:() => mailService?.inbox?.status() || mailService?.gatewayStatus || null,
     checkInbox: () => mailService?.inbox?.poll() || null,
-    acceptsGateway, receiveGateway,
+    acceptsGateway, receiveGateway, batchReview,
     settings: config.publicSettings,
     saveSettings(input, verifiedMicrosoft=false) {
       config.save(input, verifiedMicrosoft);

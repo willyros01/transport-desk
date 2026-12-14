@@ -344,6 +344,52 @@ try{
  await staysOperational('after a user password change');
  await signIn(requester,requesterId,'Maple!Harbor-57-Lab');
 
+ async function verifyBatchReview() {
+   console.log('Verify real approval email opens click-only batch review and sends one requester summary');
+   assert.equal((await (await call('generate',{count:120})).json()).generated,120);
+   const ids=await waitFor('four eligible transports',async()=>{
+     const list=eligibleOf((await requestApi('/api/dev')).body);
+     return list.length>=4?list.slice(0,4):null;
+   });
+   const payload={items:ids.map(transportId=>({routeId:route.id,transportId})),reason:'Browser batch review',
+     runAt:new Date(Date.now()+86400000).toISOString()};
+   const response=await requestApi('/api/requests/batch',payload);
+   assert.equal(response.status,201,JSON.stringify(response.body));
+   assert(response.body.results.every(item=>item.id));
+   const invitations=()=>mailTo('approver@example.test',m=>m.subject?.includes('TD-REPLY-BATCH')&&ids.every(id=>m.text.includes(id)));
+   const invite=await waitFor('one batch invitation',async()=>invitations()[0]);
+   assert.equal(invitations().length,1);
+   const reviewPage=await browser.newPage({ignoreHTTPSErrors:true});
+   try {
+     const href=invite.text.match(/https:\/\/\S+\/api\/batch-review#[a-f0-9.]+/)[0];
+     await reviewPage.goto(href);
+     await reviewPage.locator('h1').getByText('Review 4 transports').waitFor();
+     const send=reviewPage.getByRole('button',{name:'Send decisions'});
+     assert(await send.isDisabled());
+     for(const [index,id] of ids.entries()){
+       const row=reviewPage.getByRole('group',{name:id,exact:true});
+       await row.getByRole('button',{name:index===1?'Reject':'Approve',exact:true}).click();
+     }
+     assert(await send.isDisabled(),'reject needs a reason');
+     await reviewPage.getByRole('textbox', {name:'Rejection reason'}).fill('Wrong release');
+     assert(await send.isEnabled());
+     const before=(await ok('/api/dev')).requests.filter(record=>ids.includes(record.transportId));
+     assert(before.length===4&&before.every(record=>!record.approvals.length&&!record.rejection));
+     await send.click();
+     await reviewPage.getByRole('status').getByText('3 approved · 1 rejected. Decisions recorded.').waitFor();
+     await reviewPage.reload();
+     await reviewPage.getByRole('status').getByText('3 approved · 1 rejected. Decisions recorded.').waitFor();
+     const after=(await ok('/api/dev')).requests.filter(record=>ids.includes(record.transportId));
+     assert.equal(after.filter(record=>record.approvals.length===1).length,3);
+     assert.equal(after.find(record=>record.transportId===ids[1]).rejection.reason,'Wrong release');
+     const summaries=()=>mailTo('requester@example.test',m=>m.subject==='Transport Desk: batch approval results'&&ids.every(id=>m.text.includes(id)));
+     await waitFor('one requester summary',async()=>summaries()[0]);
+     assert.equal(summaries().length,1);
+     assert.equal(mailTo('requester@example.test',m=>ids.some(id=>m.subject.includes(id))).length,0);
+     console.log('PASS one invitation, only buttons and rejection reason, one send, TD statuses and one requester summary');
+   } finally { await reviewPage.close(); }
+ }
+ if (process.env.TD_BATCH_REVIEW_ONLY === '1') { await verifyBatchReview(); return; }
  console.log('14 A Microsoft-style token refresh saved in the vault does not lock operations');
  execFileSync(nativeNode(worker),['-e',"const v=require('./server/vault.cjs');const c=v.open();c.mail.secrets.refreshToken='rotated-'+Date.now();v.save(c);"],{cwd:path.join(worker,'application'),env:{...env,TRANSPORT_DESK_REQUEST_DIR:dataRoot,...(serverRuntime.vaultBackend?{TD_VAULT_BACKEND:serverRuntime.vaultBackend}:{})},timeout:30000});
  await staysOperational('after a token refresh');
@@ -460,6 +506,7 @@ try{
  sim=spawn(python,[installed?path.join(installed,'simulator','application','start_lab.py'):'TD-Simulator/start_lab.py','--state-file',path.join(tmp,'state.json')],{env:{...env,TD_LAB_TRANS_DIR:path.join(tmp,'trans'),TD_LAB_RFC_PASSWORD:'test-only-pass',TD_LAB_CONTROL_TOKEN:'test-only-control-token'},stdio:'ignore'});
  await waitFor('operations unlock when SAP is back',async()=>(await setupState()).operational,60000);
  assert((await setupState()).startup.attempts>=2,'startup retried');
+ await verifyBatchReview();
  console.log('PASS live five-component onboarding, startup gate, RFC discovery and restart');
 }catch(e){if(browser){for(const context of browser.contexts())for(const page of context.pages()){console.error('UI feedback:',await page.locator('#message, .status:not(:empty)').allTextContents().catch(()=>[]));await page.screenshot({path:path.join('test-results','failure.png'),fullPage:true}).catch(()=>{});}}
  for(const log of [path.join(home,'.transportdesk-client','desktop-launch.log'),path.join(home,process.platform==='darwin'?'Library/Application Support/TransportDesk-CS':'.transportdesk-cs','desktop-launch.log')]){

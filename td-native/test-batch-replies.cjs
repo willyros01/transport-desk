@@ -82,9 +82,13 @@ const get = id => access.accounts().find(u=>u.id===id);
   mail.tick();await flush();await flush();
   const grouped=out.filter(m=>m.to===invitation.to&&m.subject.startsWith('Review 5'));
   assert.equal(grouped.length,1);
-  assert.equal((grouped[0].html.match(/href="mailto:/g) || []).length,1);
-  assert(grouped[0].html.includes('Reply to batch'));
-  assert(!grouped[0].html.includes('TD-REPLY%20APPROVE'));
+  assert(grouped[0].html.includes('Review transports'));
+  assert(!grouped[0].html.includes('mailto:'));
+  const reviewTicket = grouped[0].text.match(/\/api\/batch-review#([a-f0-9.]+)/)[1];
+  assert.throws(() => mail.batchReview({ticket:reviewTicket},admin), {status:403});
+  assert.throws(() => mail.batchReview({ticket:reviewTicket.slice(0,-1)},null), {status:403});
+  assert.equal(mail.batchReview({ticket:reviewTicket},null).items.length,5);
+  assert.throws(() => mail.batchReview({ticket:reviewTicket, decisions:[]},null,true),{status:400});
   const submissions = out.filter(m=>m.to===admin.email && m.subject==='Transport Desk received 5 requests');
   assert.equal(submissions.length,1);
   assert(transports.every(id=>submissions[0].text.includes(id)));
@@ -132,5 +136,30 @@ const get = id => access.accounts().find(u=>u.id===id);
   assert.equal(updates[0].subject,'Transport Desk: batch approval results');
   assert(transports.every(id=>updates[0].text.includes(id)));
   assert.match(updates[0].text,/DEVK900102 .* — Rejected\. Reason: wrong release/);
+  const webBatch = require('node:crypto').randomUUID();
+  const webIds = ['DEVK901201','DEVK901202','DEVK901203','DEVK901204'];
+  for (const transportId of webIds) {
+    const id = require('node:crypto').randomUUID();
+    model.write(path.join(root,'requests',id+'.json'),{id,requestBatch:webBatch,route,transportId,
+      requesterName:'Admin',requesterId:'ADMIN',createdAt:now,runAt:now,reason:'Review',approvals:[]});
+  }
+  mail.tick(); await flush(); await flush();
+  const invite = out.find(m=>m.to===invitation.to && m.subject.startsWith('Review 4'));
+  const ticket = invite.text.match(/\/api\/batch-review#([a-f0-9.]+)/)[1];
+  const choices = mail.batchReview({ticket},null).items.map((item,index) =>
+    ({label:item.label, verb:index===1?'REJECT':'APPROVE', reason:''}));
+  assert.throws(() => mail.batchReview({ticket,decisions:choices},null,true),{status:400});
+  assert.equal(mail.batchReview({ticket},null).items.length,4);
+  choices[1].reason='Wrong release';
+  const submission = mail.batchReview({ticket,decisions:choices},null,true);
+  assert.equal(submission.results.filter(row=>row.decision==='Approved').length,3);
+  assert.equal(submission.results.filter(row=>row.decision==='Rejected').length,1);
+  assert.deepEqual(mail.batchReview({ticket,decisions:choices},null,true),submission);
+  await flush(); await flush();
+  const webNotices = out.filter(m=>m.to===admin.email && m.subject==='Transport Desk: batch approval results' &&
+    webIds.every(id=>m.text.includes(id)));
+  assert.equal(webNotices.length,1);
+  assert.match(webNotices[0].text,/Wrong release/);
+  console.log('PASS one web submission, rejection validation, recorded confirmation and no duplicate requester summary');
   console.log('PASS one signed mixed batch reply, wrong sender, quoted template, pause/resume, and replay');
 })().catch(err=>{console.error(err);process.exitCode=1});

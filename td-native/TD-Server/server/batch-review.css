@@ -1,0 +1,23 @@
+:root { font: 22px/1.4 system-ui, sans-serif; color: #122239; background: #f3f6fa; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+header { padding: .65rem 1rem; background: white; font-weight: 750; border-bottom: 2px solid #b5c0ce; }
+main { max-width: 66rem; margin: auto; padding: 1rem; }
+h1 { margin: 0; font-size: clamp(1.5rem, 4vw, 2.5rem); }
+p { margin: .25rem 0 .65rem; }
+fieldset { border: 1px solid #8c9cb0; border-radius: .4rem; background: white; padding: .65rem; margin: 0 0 .65rem; min-width: 0; }
+legend { font-weight: 800; padding: 0 .2rem; }
+.row { display: flex; justify-content: space-between; align-items: center; gap: .5rem 1rem; flex-wrap: wrap; }
+.choices, footer { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+button { min-height: 2.35rem; padding: .35rem .75rem; border-radius: .35rem; border: 2px solid #172d50; background: white; color: inherit; font: inherit; font-weight: 750; cursor: pointer; }
+button[aria-pressed=true] { color: white; background: #126430; border-color: #126430; }
+button[data-choice=REJECT][aria-pressed=true] { background: #a91524; border-color: #a91524; }
+button[aria-pressed=true]::before { content: '✓ '; }
+button:focus-visible, input:focus-visible { outline: 3px solid #0969cf; outline-offset: 3px; }
+label { display: block; margin-top: .5rem; font-weight: 700; }
+input { display: block; width: 100%; font: inherit; padding: .4rem; border: 2px solid #172d50; border-radius: .3rem; }
+footer { justify-content: space-between; padding: .65rem 0; }
+#send { background: #0056b3; border-color: #0056b3; color: white; }
+#send:disabled { opacity: .55; cursor: default; }
+.error { color: #a91524; font-weight: 750; }

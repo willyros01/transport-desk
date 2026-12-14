@@ -1,7 +1,7 @@
-name: TD 0.5.6.5 Mac Server batch reply wording fix
+name: TD 0.5.6.5 Mac Server button-based batch review
 on:
   push:
-    branches: [td-0565-batch-reply-fix]
+    branches: [td-0565-batch-review]
     paths: ['.github/workflows/td-mac-server-batch-email.yml']
   workflow_dispatch:
 permissions:
@@ -195,11 +195,13 @@ jobs:
           "$payload/runtime/$arch/node" "$payload/control.cjs" inspect <<< '{}' |
             jq -e '.component == "server" and .version == "0.5.6.5"'
           bash desktop/scripts/test-mac-launch.sh "$target" server
+          test -s "$payload/application/server/batch-review.html"
+          test -s "$payload/application/server/batch-review.js"
           TD_INSTALLED_SERVER="$payload" "$payload/runtime/$arch/node" test-batch-replies.cjs
           node test-056-repairs.cjs
       - uses: actions/upload-artifact@v4
         with:
-          name: td-0.5.6.5-mac-universal-server-batch-reply-fixed
+          name: td-0.5.6.5-mac-universal-server-button-batch-review
           path: td-native/desktop/signed-server/
           if-no-files-found: error
           retention-days: 8

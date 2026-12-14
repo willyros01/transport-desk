@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transport Desk · Batch review</title>
+<link rel="stylesheet" href="/api/batch-review.css">
+<script src="/api/batch-review.js" defer></script>
+</head>
+<body>
+<header>Transport Desk</header>
+<main>
+  <h1 id="title">Review transports</h1>
+  <p id="requester"></p>
+  <p id="status" role="status">Opening the invitation…</p>
+  <form id="review" hidden>
+    <div id="rows"></div>
+    <footer><strong id="ready" aria-live="polite"></strong><button id="send" disabled>Send decisions</button></footer>
+  </form>
+  <ul id="results" hidden></ul>
+</main>
+</body>
+</html>
