@@ -20,6 +20,8 @@
 
 | 14. Consolidate requester emails for transport batches | A requester submitted five transports in one batch and received five separate response emails. | Send one requester email per batch submission or batch status event instead of one per transport. For a mixed approval reply, include one row per transport with its own outcome and rejection reason where applicable. Include the pending status where applicable. Keep different requesters’ notifications scoped to their own transports and keep single-request behavior compatible. Verify that a five-transport submission and mixed batch reply each deliver only one requester email for the corresponding event, with all five IDs and correct outcomes. Verify retry and replay do not send duplicate confirmations. | Open. |
 
+| 15. Button-based batch approval | Approvers had to type decision keywords, and a real four-transport email was silently ignored because the three approvals said approved and the rejection lacked a reason. | One approval invitation opens a TD review with Approve and Reject buttons for every transport. Require a reason for each rejection, show outstanding selections, and enable a single Send decisions action after every row is complete. Confirm the entire recorded result and verify requester rows update and receive one consolidated decision email. Preserve verification of the intended approver and support email-only approvers without provisioning a TD account. Confirm how email-only approvers prove identity before implementing direct Send. Cover Gmail and Outlook workflows, a forwarded link, replay, stale decisions, and unactioned rows. | Open. |
+
 
 ## Design review before implementation
 
