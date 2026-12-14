@@ -88,7 +88,7 @@ const get = id => access.accounts().find(u=>u.id===id);
   const submissions = out.filter(m=>m.to===admin.email && m.subject==='Transport Desk received 5 requests');
   assert.equal(submissions.length,1);
   assert(transports.every(id=>submissions[0].text.includes(id)));
-  const decisionText = 'DEVK900101 APPROVE\r\nDEVK900102 REJECT wrong release\r\n> DEVK900102 APPROVE';
+  const decisionText = 'DEVK900101 approved\r\nDEVK900102 rejected: wrong release\r\nDEVK900105 reject\r\n> DEVK900102 APPROVE';
   const act = async (sender, body) => {
     await mail.receiveGateway(Buffer.from(['From: '+sender,'Subject: Re: '+grouped[0].subject,
       'Content-Type: text/plain; charset=utf-8','',body].join('\r\n')),Buffer.from('Bearer fixture'));
@@ -103,7 +103,14 @@ const get = id => access.accounts().find(u=>u.id===id);
   await act(invitation.to,decisionText); await flush(); await flush();
   const receipts = out.filter(m=>m.to===invitation.to && m.subject==='Transport Desk: batch decisions recorded');
   assert.equal(receipts.length,1);
-  assert(receipts[0].text.includes('DEVK900101') && receipts[0].text.includes('DEVK900102'));
+  assert(receipts[0].text.includes('DEVK900101 — Approved') && receipts[0].text.includes('DEVK900102 — Rejected'));
+  assert.match(receipts[0].text,/DEVK900105 — Still pending\. REJECT requires a reason\./);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await act(invitation.to,'DEVK900105 reject'); await flush(); await flush();
+  }
+  const errors = out.filter(m=>m.to===invitation.to && m.subject==='Transport Desk: batch reply needs correction');
+  assert.equal(errors.length,1);
+  assert.match(errors[0].text,/DEVK900105 — Still pending\. REJECT requires a reason\./);
   const decisionNotices = () => out.filter(m=>m.to===admin.email &&
     (m.subject === 'Transport Desk: batch approval results' || transports.some(id=>m.subject.includes(id))));
   assert.equal(decisionNotices().length,0,'a partial reply must not send individual or interim requester decision emails');
@@ -117,7 +124,7 @@ const get = id => access.accounts().find(u=>u.id===id);
     mail.tick(); await flush(); await flush();
     assert.equal(decisionNotices().length,0,'an individual decision on a batch member must not send a requester email');
   }
-  const last = 'DEVK900105 APPROVE';
+  const last = 'DEVK900105 Approved.';
   await act(invitation.to,last); await flush(); await flush();
   await act(invitation.to,last); await flush(); await flush();
   const updates = decisionNotices();

@@ -68,19 +68,30 @@ async function parseReply(source) {
       from?.length !== 1 || !from[0].address) return null;
   // mailparser also turns HTML-only replies into text (quoted parts become "> " lines).
   if (batch) {
-    const decisions = Object.create(null);
+    const decisions = Object.create(null), issues = Object.create(null);
     const seen = new Set();
     for (const line of ownWords(mail.text)) {
       if (/^\s*TD batch reply template\b/i.test(line)) break;
-      const match = line.trim().match(/^([A-Z0-9]{3}K\d{6}(?:\/[a-f0-9]{12})?)\s+(APPROVE|REJECT)(?:\s+(.+))?$/i);
+      const match = line.trim().match(/^([A-Z0-9]{3}K\d{6}(?:\/[a-f0-9]{12})?)\s+(.+)$/i);
       if (!match) continue;
-      const id = match[1].toUpperCase(), verb = match[2].toUpperCase(), reason = (match[3] || '').trim();
-      if (seen.has(id)) { delete decisions[id]; continue; }
+      const id = match[1].toUpperCase(), decision = match[2].trim();
+      if (/^DECISION$/i.test(decision)) continue;
+      if (seen.has(id)) {
+        delete decisions[id];
+        issues[id] = 'Use exactly one decision line for this transport.';
+        continue;
+      }
       seen.add(id);
-      if (reason.length <= 500 && (verb === 'APPROVE' || reason)) decisions[id] = {verb, reason};
+      const words = decision.match(/^(approved?|reject(?:ed)?|deny|denied)\b[\s:.,;!\-–—]*(.*)$/i);
+      if (!words) { issues[id] = 'Use APPROVE or REJECT followed by a reason.'; continue; }
+      const verb = /^appr/i.test(words[1]) ? 'APPROVE' : 'REJECT';
+      const reason = words[2].replace(/^Reason:\s*/i, '').trim();
+      if (reason.length > 500) issues[id] = 'Use up to 500 characters for the reason.';
+      else if (verb === 'REJECT' && !reason) issues[id] = 'REJECT requires a reason.';
+      else decisions[id] = {verb, reason};
     }
     return {verb: 'BATCH', id: batch[1].toLowerCase(), signature: batch[2].toLowerCase(),
-      from: from[0].address.toLowerCase(), decisions};
+      from: from[0].address.toLowerCase(), decisions, issues};
   }
   if (referenced) {
     const decision = plainDecision(mail.text);

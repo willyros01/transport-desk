@@ -485,7 +485,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
     const file = path.join(batchDirectory, id + '.json');
     if (!fs.existsSync(file)) write(file, manifest);
     const reference = '[Ref TD-REPLY-BATCH-' + id + '.' + signBatch(manifest) + ']';
-    const note = 'Reply once for the batch. Use one line per transport: transport number, APPROVE or REJECT, and a reason for each rejection. Omit any transport you want to leave pending.';
+    const note = 'Reply once for the batch. Use one line per transport: transport number, APPROVE or REJECT, and a reason for each rejection (for example, REJECT wrong release). Omit any transport you want to leave pending.';
     const template = members.map(item => item.label + ' DECISION').join('\n');
     const headings = 'TD batch reply template (copy the lines below into your reply and replace DECISION)';
     const subject = 'Review ' + group.length + ' transports' +
@@ -544,19 +544,33 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
         !timingSafeEqual(Buffer.from(reply.signature, 'hex'), Buffer.from(signBatch(manifest), 'hex'))) return;
     const selected = manifest.members.filter(item => Object.hasOwn(reply.decisions, item.label))
       .map(item => ({...item, ...reply.decisions[item.label]}));
-    if (!selected.length) return;
+    const users = accounts();
+    const pendingForEmail = item => {
+      const current = batchMessage(item, manifest);
+      const user = current && users.find(person => person.id === current.message.userId);
+      return Boolean(current && eligible(user, current.record, current.message, users));
+    };
+    const problems = manifest.members.filter(item => reply.issues?.[item.label] && pendingForEmail(item))
+      .map(item => item.label + ' — Still pending. ' + reply.issues[item.label]);
+    if (!selected.length && !problems.length) return;
     const receipt = createHash('sha256').update(JSON.stringify([manifest.id, selected])).digest('hex');
     const receiptFile = path.join(batchDirectory, 'reply-' + receipt + '.json');
+    const issueKey = createHash('sha256').update(JSON.stringify([receipt, problems])).digest('hex');
+    if (!selected.length) {
+      queueDirect({key:'batch-errors:' + issueKey, to:[manifest.recipient], audience:'Reply refused',
+        subject:'Transport Desk: batch reply needs correction', text:problems.join('\n')});
+      tick();
+      return;
+    }
     if (!fs.existsSync(receiptFile)) {
       // Persist before acknowledging the inbound message. The receipt can be recovered after a restart.
-      const users = accounts();
       if (!selected.some(item => {
         const current = batchMessage(item, manifest);
         if (!current) return false;
         const user = users.find(person => person.id === current.message.userId);
         return user?.enabled && (channel(user) === 'td' || eligible(user, current.record, current.message, users));
       })) return;
-      write(receiptFile, {receipt, manifestId: manifest.id, selected, done: false});
+      write(receiptFile, {receipt, manifestId: manifest.id, selected, problems, done: false});
     }
     if (isOperational()) applyBatch(receiptFile);
     tick();
@@ -591,7 +605,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
       summary.push(item.label + ' — ' + (decision === 'approve' ? 'Approved' : 'Rejected') + (item.reason ? ' · ' + item.reason : ''));
     }
     if (summary.length) queueDirect({key: 'batch-result:' + work.receipt, to: [manifest.recipient],
-      subject: 'Transport Desk: batch decisions recorded', text: summary.join('\n')});
+      subject: 'Transport Desk: batch decisions recorded', text: [...summary, ...(work.problems || [])].join('\n')});
     write(file, {...work, done: true});
   }
   async function processReply(reply) {

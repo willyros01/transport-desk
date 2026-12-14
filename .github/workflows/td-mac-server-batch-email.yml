@@ -1,7 +1,7 @@
-name: TD 0.5.6.5 Mac Server batch approval email fix
+name: TD 0.5.6.5 Mac Server batch reply wording fix
 on:
   push:
-    branches: [td-0565-batch-email-fix]
+    branches: [td-0565-batch-reply-fix]
     paths: ['.github/workflows/td-mac-server-batch-email.yml']
   workflow_dispatch:
 permissions:
@@ -199,7 +199,7 @@ jobs:
           node test-056-repairs.cjs
       - uses: actions/upload-artifact@v4
         with:
-          name: td-0.5.6.5-mac-universal-server-batch-email-fixed
+          name: td-0.5.6.5-mac-universal-server-batch-reply-fixed
           path: td-native/desktop/signed-server/
           if-no-files-found: error
           retention-days: 8
