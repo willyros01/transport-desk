@@ -492,7 +492,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
     const rows = group.map(m => m.text);
     return service.transport.sendMail({from:{name:group[0].senderName,address:service.from},replyTo:service.replyTo,to:group[0].to,
       subject, text:[note,review,...rows].join('\n\n'),
-      html:wrap('<p>'+note+'</p>'+button(review,'Review transports','#0064d9;color:#fff')+rows.map(htmlBody).join('<hr>'))});
+      html:wrap('<p>'+note+'</p>'+button(review,'Review transports','background:#0064d9;color:#fff')+rows.map(htmlBody).join('<hr>'))});
 
   }
   async function deliver() {

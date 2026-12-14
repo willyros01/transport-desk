@@ -2,7 +2,7 @@ name: TD 0.5.6.5 Mac Server button-based batch review
 on:
   push:
     branches: [td-0565-batch-review]
-    paths: ['.github/workflows/td-mac-server-batch-email.yml']
+    paths: ['.github/workflows/td-mac-server-batch-email.yml', 'td-native/TD-Server/server/**', 'td-native/test-batch-replies.cjs', 'td-native/test-e2e-live.cjs']
   workflow_dispatch:
 permissions:
   contents: read

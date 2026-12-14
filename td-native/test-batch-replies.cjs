@@ -82,7 +82,7 @@ const get = id => access.accounts().find(u=>u.id===id);
   mail.tick();await flush();await flush();
   const grouped=out.filter(m=>m.to===invitation.to&&m.subject.startsWith('Review 5'));
   assert.equal(grouped.length,1);
-  assert(grouped[0].html.includes('Review transports'));
+  assert.match(grouped[0].html, /<a style="[^"]*background:#0064d9;color:#fff" href="[^"]+">Review transports<\/a>/);
   assert(!grouped[0].html.includes('mailto:'));
   const reviewTicket = grouped[0].text.match(/\/api\/batch-review#([a-f0-9.]+)/)[1];
   assert.throws(() => mail.batchReview({ticket:reviewTicket},admin), {status:403});
