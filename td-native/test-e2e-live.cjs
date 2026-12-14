@@ -348,7 +348,9 @@ try{
    console.log('Verify real approval email opens click-only batch review and sends one requester summary');
    assert.equal((await (await call('generate',{count:120})).json()).generated,120);
    const ids=await waitFor('four eligible transports',async()=>{
-     const list=eligibleOf((await requestApi('/api/dev')).body);
+     const {status,body}=await requestApi('/api/dev');
+     assert.equal(status,200,JSON.stringify(body));
+     const list=eligibleOf(body);
      return list.length>=4?list.slice(0,4):null;
    });
    const payload={items:ids.map(transportId=>({routeId:route.id,transportId})),reason:'Browser batch review',
@@ -356,6 +358,13 @@ try{
    const response=await requestApi('/api/requests/batch',payload);
    assert.equal(response.status,201,JSON.stringify(response.body));
    assert(response.body.results.every(item=>item.id));
+   const requestIds=new Set(response.body.results.map(item=>item.id));
+   const requesterResults=async()=>{
+     const {status,body}=await requestApi('/api/dev');
+     assert.equal(status,200,JSON.stringify(body));
+     return body.requests.filter(record=>requestIds.has(record.id));
+   };
+   const mailBefore=mailTo('requester@example.test',()=>true).length;
    const invitations=()=>mailTo('approver@example.test',m=>m.subject?.includes('TD-REPLY-BATCH')&&ids.every(id=>m.text.includes(id)));
    const invite=await waitFor('one batch invitation',async()=>invitations()[0]);
    assert.equal(invitations().length,1);
@@ -373,19 +382,20 @@ try{
      assert(await send.isDisabled(),'reject needs a reason');
      await reviewPage.getByRole('textbox', {name:'Rejection reason'}).fill('Wrong release');
      assert(await send.isEnabled());
-     const before=(await ok('/api/dev')).requests.filter(record=>ids.includes(record.transportId));
+     const before=await requesterResults();
      assert(before.length===4&&before.every(record=>!record.approvals.length&&!record.rejection));
      await send.click();
      await reviewPage.getByRole('status').getByText('3 approved · 1 rejected. Decisions recorded.').waitFor();
      await reviewPage.reload();
      await reviewPage.getByRole('status').getByText('3 approved · 1 rejected. Decisions recorded.').waitFor();
-     const after=(await ok('/api/dev')).requests.filter(record=>ids.includes(record.transportId));
+     const after=await requesterResults();
      assert.equal(after.filter(record=>record.approvals.length===1).length,3);
      assert.equal(after.find(record=>record.transportId===ids[1]).rejection.reason,'Wrong release');
-     const summaries=()=>mailTo('requester@example.test',m=>m.subject==='Transport Desk: batch approval results'&&ids.every(id=>m.text.includes(id)));
+     const recentMail=()=>mailTo('requester@example.test',()=>true).slice(mailBefore);
+     const summaries=()=>recentMail().filter(m=>m.subject==='Transport Desk: batch approval results'&&ids.every(id=>m.text.includes(id)));
      await waitFor('one requester summary',async()=>summaries()[0]);
      assert.equal(summaries().length,1);
-     assert.equal(mailTo('requester@example.test',m=>ids.some(id=>m.subject.includes(id))).length,0);
+     assert.equal(recentMail().filter(m=>ids.some(id=>m.subject.includes(id))).length,0);
      console.log('PASS one invitation, only buttons and rejection reason, one send, TD statuses and one requester summary');
    } finally { await reviewPage.close(); }
  }
@@ -506,6 +516,7 @@ try{
  sim=spawn(python,[installed?path.join(installed,'simulator','application','start_lab.py'):'TD-Simulator/start_lab.py','--state-file',path.join(tmp,'state.json')],{env:{...env,TD_LAB_TRANS_DIR:path.join(tmp,'trans'),TD_LAB_RFC_PASSWORD:'test-only-pass',TD_LAB_CONTROL_TOKEN:'test-only-control-token'},stdio:'ignore'});
  await waitFor('operations unlock when SAP is back',async()=>(await setupState()).operational,60000);
  assert((await setupState()).startup.attempts>=2,'startup retried');
+ await signIn(requester,requesterId,'Maple!Harbor-57-Lab');
  await verifyBatchReview();
  console.log('PASS live five-component onboarding, startup gate, RFC discovery and restart');
 }catch(e){if(browser){for(const context of browser.contexts())for(const page of context.pages()){console.error('UI feedback:',await page.locator('#message, .status:not(:empty)').allTextContents().catch(()=>[]));await page.screenshot({path:path.join('test-results','failure.png'),fullPage:true}).catch(()=>{});}}
