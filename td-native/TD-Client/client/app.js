@@ -151,6 +151,9 @@ function paintBanner(current = setup) {
 async function initialize() {
   session = await api('/api/session');
   const user = session.user, params = new URLSearchParams(location.search);
+  // The organization the licence was issued to, next to the logo (nothing before a licence is activated).
+  const organization = session.licensing?.activated ? session.licensing.license?.issuedTo || '' : '';
+  put($('#org-name'), organization); $('#org-name').title = organization; show($('#org-name'), Boolean(organization));
   show($('#menu'), false); show($('#avatar'), Boolean(user)); show($('#user-name'), false);
   if (params.has('set-password') && session.licensing.activated && !session.bootstrapRequired) return showPage('set-password');
   if (!session.licensing.activated || session.bootstrapRequired) {
