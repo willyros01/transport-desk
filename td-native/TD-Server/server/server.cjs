@@ -44,11 +44,11 @@ async function rawBody(request, limit) {
   return Buffer.concat(parts);
 }
 
-async function body(request) {
+async function body(request, limit = 8192) {
   if (!/^application\/json(?:;|$)/i.test(request.headers['content-type'] || '')) {
     throw model.error(415, 'Send application/json.');
   }
-  const source = await rawBody(request, 8192);
+  const source = await rawBody(request, limit);
   try {
     const data = JSON.parse(source.toString('utf8'));
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
@@ -100,6 +100,8 @@ async function start() {
     beforeStartupAttempt: () => refreshBackend(true)});
   const setupSteps = require('./setup-steps.cjs').createSetupSteps({commission, refreshBackend: force => refreshBackend(force), mail});
   const people = require('./people.cjs').createPeople({commission, mail, publicOrigin});
+  // 0.5.7 tickets: links, status notes, approvals in the ticket and the outage alert (ticket-service.cjs).
+  const ticketService = require('./ticket-service.cjs').createTicketService({mail, isOperational: () => commission.operational()});
   let importTail = Promise.resolve();
   const interval = Number(process.env.TD_SCHEDULER_MS || 10_000);
   if (!Number.isInteger(interval) || interval < 1000) throw new Error('Use a scheduler interval of at least 1000 milliseconds.');
@@ -369,7 +371,7 @@ async function start() {
   function describe(records, state, users) {
     const attempts = new Map(state.attempts.map(item => [item.requestId, item])), operations = new Map((state.operations || []).map(item => [item.requestId, item]));
     const nextRunAt = schedule.upcoming;
-    return records.map(record => ({...record, routeLabel: plain.routeLabel(record.route), ...plain.requestStatus(record, {attempt: attempts.get(record.id), operation: operations.get(record.id),
+    return records.map(record => ({...record, routeLabel: plain.routeLabel(record.route), ticketUrl: ticketService.link(record.ticket), ...plain.requestStatus(record, {attempt: attempts.get(record.id), operation: operations.get(record.id),
       approverNames: users.filter(user => access.mayApprove(user, record)).map(user => user.name), nextRunAt})}));
   }
   // Mover view: one import queue per target system the user may import into, with ONLY the approved transports
@@ -387,7 +389,7 @@ async function start() {
       target, sid: target.split('/')[0], client: target.split('/')[1], online: state.systemStatus?.[target]?.online !== false,
       production: model.landscape.routes.some(route => route.to === target && require('./policy.cjs').isProductionRoute(route)),
       transports: waiting.filter(record => record.route.to === target).map(record => ({
-        requestId: record.id, transportId: record.transportId, description: record.transportDescription || '', requesterName: record.requesterName,
+        requestId: record.id, transportId: record.transportId, description: record.transportDescription || '', requesterName: record.requesterName, ticket: record.ticket || '', ticketUrl: record.ticketUrl || '',
         routeLabel: record.routeLabel, approvedAt: approvedAt(record), approvedClock: plain.clock(approvedAt(record)), approvedBy: (record.override || record.approvals.at(-1))?.actorName || '',
         due: Date.parse(record.runAt) <= Date.now(), runAtClock: plain.clock(record.runAt), status: record.status, statusText: record.statusText,
         operation: operations.get(record.id)?.status || null}))}));
@@ -471,7 +473,7 @@ async function start() {
       if (method === 'POST' && !worker && request.headers.origin !== publicOrigin) {
         throw model.error(403, 'The request origin was rejected.');
       }
-      const data = method === 'POST' ? await body(request) : null;
+      const data = method === 'POST' ? await body(request, route.startsWith('/api/admin/tickets') ? 131072 : 8192) : null; // a ticket CA file may exceed 8 KB
       if (method === 'POST' && route === '/auth/first-start') return json(response, 201, await auth.firstStart(request, response, data));
       licensing.assertActivated();
       if (method === 'POST' && ['/api/batch-review', '/api/batch-review/submit'].includes(route)) {
@@ -554,6 +556,8 @@ async function start() {
           connectionMode: fresh && (!systems.length || systems.some(item => item.online)) ? 'sap' : 'offline',
           releasedMine: releasedMine(user, state, own, fresh),
           requests: described.map(record => ({...record, canReview: access.canReview(user, record),
+            ticketWaiting: access.channel(user) === 'ticket' && access.mayApprove(user, record),
+            ticketEditable: record.requesterId === user.id && !record.override && !record.cancellation && !record.rejection && record.approvals.length < record.route.approvers.length,
             processed: mayImport(user, record) && ['imported','warnings','failed','uncertain'].includes(record.status),
             reviewed: record.approvals.some(entry => entry.actorId === user.id) || record.rejection?.actorId === user.id})),
           importQueues: importQueues(user, state, described), importPlan: importPlan(user),
@@ -561,7 +565,8 @@ async function start() {
           operations: (state.operations || []).filter(operation => visible.some(record => record.id === operation.requestId)),
           attention: user.admin ? described.filter(record => ['failed', 'uncertain'].includes(record.status) && Date.now() - Date.parse(record.statusAt) < 86_400_000)
             .map(record => ({transportId: record.transportId, statusText: record.statusText, statusDetail: record.statusDetail})) : [],
-          approvalPolicy: access.approvalPolicy(), overrideConfigured: override.configured()
+          approvalPolicy: access.approvalPolicy(), overrideConfigured: override.configured(),
+          tickets: ticketService.forRequests(), ticketAlert: ticketService.banner(user)
         });
       }
       if (method === 'GET' && route === '/api/transport-log') {
@@ -584,7 +589,8 @@ async function start() {
         for(const item of data.items){
           try{
             if(!item || !commission.routeEnabled(item.routeId)) throw model.error(403,'Route unavailable.');
-            const record=model.submit({...item,reason:data.reason,runAt:data.runAt},user,scopes,batch);
+            const ticket=ticketService.checkRequest({ticket:data.ticket},item.routeId);
+            const record=model.submit({...item,reason:data.reason,runAt:data.runAt,ticket},user,scopes,batch);
             submitted.push(record);
             pendingOverlap.add(record.id);
             results.push({id:record.id});
@@ -602,7 +608,7 @@ async function start() {
         await refreshBackend();
         if (!commission.routeEnabled(data.routeId)) throw model.error(403, 'This route is not enabled for this installation.');
         const scopes = access.routeIds.filter(id => access.permitted(user, id, 'request'));
-        const submitted = model.submit(data, user, scopes);
+        const submitted = model.submit({...data, ticket: ticketService.checkRequest(data, data.routeId)}, user, scopes);
         // The overlap check never blocks: if SAP cannot be asked, the request says so and continues.
         pendingOverlap.add(submitted.id);
         let record;
@@ -613,6 +619,7 @@ async function start() {
       }
       if (method === 'POST' && route === '/api/approve') {
         const {record} = model.getRequest(data.id);
+        ticketService.refuseInTd(user, record);
         if (access.mayApprove(user, record) && access.channel(user) === 'email') throw model.error(403, 'You approve by email: reply APPROVE or REJECT to the approval email.');
         if (!access.canReview(user, record)) throw model.error(403, 'You are not eligible for this approval step.');
         if (!['approve', 'reject'].includes(data.decision)) throw model.error(400, 'Choose Approve or Reject.');
@@ -624,6 +631,7 @@ async function start() {
         return json(response, 200, updated);
       }
       if (method === 'POST' && route === '/api/import') return json(response, 200, await importChosen(user, data));
+      if (method === 'POST' && route === '/api/requests/ticket') return json(response, 200, ticketService.changeTicket(data, user));
       if (method === 'POST' && route === '/api/cancel') { const record=model.cancel(data.id,user,data.reason);mail.tick();return json(response,200,record); }
       if (method === 'POST' && route === '/api/override') {
         const approved = override.approve(data, user);
@@ -703,7 +711,12 @@ async function start() {
       if (method === 'POST' && route === '/api/admin/microsoft-finish') return json(response,200,await require('./microsoft-quick.cjs').finish(user.id,input=>mail.saveSettings(input,true)));
       if (method === 'POST' && route === '/api/admin/mail-setup') return json(response, 200, mail.saveSettings(data));
       if (method === 'POST' && route === '/api/admin/check-inbox') return json(response, 200, await mail.checkInbox());
+      if (method === 'GET' && route === '/api/admin/tickets') return json(response, 200, ticketService.adminStatus());
+      if (method === 'POST' && route === '/api/admin/tickets') return json(response, 200, ticketService.save(data, user));
+      if (method === 'POST' && route === '/api/admin/tickets/test') return json(response, 200, await ticketService.test(data));
+      if (method === 'POST' && route === '/api/admin/tickets/retry') return json(response, 200, ticketService.retry());
       if (method === 'POST' && route === '/api/admin/approval-policy') {
+        require('./ticket-approvals.cjs').assertPolicy(data);
         const policy = access.saveApprovalPolicy(data, user);
         commission.watch(); mail.tick();
         return json(response, 200, policy);

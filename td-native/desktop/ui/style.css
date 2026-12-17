@@ -49,3 +49,9 @@ input:not([type=checkbox]),textarea,select{display:block;width:100%;margin-top:.
 .reveal>.reveal-toggle{position:absolute;top:.25rem;right:0;bottom:0;width:2.7rem;margin:0;padding:0;display:grid;place-items:center;background:transparent;border:0;color:var(--muted);cursor:pointer}
 .reveal>.reveal-toggle:hover,.reveal>.reveal-toggle[aria-pressed=true]{color:var(--text)}
 .reveal>.reveal-toggle:focus-visible{outline:3px solid var(--blue);outline-offset:-3px}
+
+/* 0.5.7 lab ticket simulator: one light and one switch, credentials with copy buttons. */
+.ticketline{display:flex;align-items:center;gap:.75rem;padding:.6rem 0;border-bottom:1px solid #eef0f2}
+.ticketline .name{flex:1}
+.ticketline .btn2{min-height:2.4rem;padding:.35rem .9rem}
+.copyrow{display:flex;align-items:flex-end;gap:.5rem}.copyrow label{flex:1;margin:.3rem 0}.copyrow .btn2{min-height:2.75rem;margin-bottom:.3rem}

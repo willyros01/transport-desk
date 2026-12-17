@@ -82,15 +82,18 @@ function submit(input, requester, scopes, requestBatch) {
   if (requests().some(item => !completed.has(item.id) && item.transportId === input.transportId && item.route.to === route.to && !item.cancellation && (!item.rejection || item.override))) {
     throw error(409, 'A request already exists for this transport and target.');
   }
+  // 0.5.7: an optional ticket number (checked by tickets.cjs in server.cjs; checked here again for safety).
+  const ticket = typeof input.ticket === 'string' ? input.ticket.trim() : '';
+  if (ticket && !/^[A-Za-z0-9._-]{1,40}$/.test(ticket)) throw error(400, 'Enter a ticket number of up to 40 letters, digits, - _ or .');
   const record = {
-    ...(requestBatch?{requestBatch}:{}), id: randomUUID(), transportId: input.transportId, route, reason, requesterId: requester.id, requesterName: requester.name, transportDescription: transport.description || "", sapOwner: transport.owner, sapRequesterId: requester.sapUserId,
+    ...(requestBatch?{requestBatch}:{}), ...(ticket?{ticket}:{}), id: randomUUID(), transportId: input.transportId, route, reason, requesterId: requester.id, requesterName: requester.name, transportDescription: transport.description || "", sapOwner: transport.owner, sapRequesterId: requester.sapUserId,
     createdAt: new Date().toISOString(), runAt: when.toISOString(), approvals: [], ...(forced?{force:{enabled:true,actorId:requester.id,subject:requester.subject||null,reason}}:{})
   };
   write(path.join(requestsDir, record.id + '.json'), record);
   return record;
 }
 
-function decide(id, expectedRole, user, decision, via = 'app', reason = '', batchReceipt = '') {
+function decide(id, expectedRole, user, decision, via = 'app', reason = '', batchReceipt = '', extra = null) {
   const {file, record} = getRequest(id);
   const role = record.route.approvers[record.approvals.length];
   if (record.cancellation || record.override || record.rejection || !role || role !== expectedRole) throw error(409, 'The current approval step changed. Refresh and try again.');
@@ -100,6 +103,7 @@ function decide(id, expectedRole, user, decision, via = 'app', reason = '', batc
   const entry = {role, actorId: user.id, actorName: user.name, at: new Date().toISOString(), via};
   if (reason.trim()) entry.reason = reason.trim();
   if (batchReceipt) entry.batchReceipt = batchReceipt;
+  if (extra?.ticket) entry.ticket = extra.ticket; // 0.5.7: approved or rejected in the linked ticket
   if (decision === 'reject') record.rejection = entry;
   else record.approvals.push(entry);
   write(file, record);
@@ -214,7 +218,18 @@ module.exports.cancel=cancel;
 // Informational fields only (object count, overlap warnings); never approvals, route or schedule.
 function annotate(id, fields) {
   const {file, record} = getRequest(id);
-  for (const key of Object.keys(fields)) if (!['objectCount', 'overlap'].includes(key)) throw error(500, 'Unsupported request annotation.');
+  for (const key of Object.keys(fields)) if (!['objectCount', 'overlap', 'ticketCheck'].includes(key)) throw error(500, 'Unsupported request annotation.');
   Object.assign(record, fields); write(file, record); return record;
 }
 module.exports.annotate=annotate;
+// 0.5.7: the requester changes the ticket number until the request is approved (not after a decision ended it).
+function setTicket(id, ticket, user) {
+  const {file, record} = getRequest(id);
+  if (user.id !== record.requesterId) throw error(403, 'Only the requester can change the ticket of this request.');
+  const done = record.override || record.cancellation || record.rejection || record.approvals.length >= record.route.approvers.length;
+  if (done) throw error(409, 'The ticket can be changed only until the request is approved.');
+  if (ticket) record.ticket = ticket; else delete record.ticket;
+  record.ticketChangedAt = new Date().toISOString();
+  write(file, record); return record;
+}
+module.exports.setTicket=setTicket;

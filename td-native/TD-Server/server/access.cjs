@@ -21,7 +21,9 @@ function accounts() { return read(accessFile).users; }
 function bootstrapRequired() { return !accounts().some(user => user.admin && user.enabled); }
 function permitted(user, route, permission) { return Boolean(user?.enabled && user.permissions[route]?.includes(permission)); }
 // Approvers decide either by email or in TD, never both. Email-only approvers have no TD account.
-function channel(user) { return user?.authType === 'email' ? 'email' : user?.approvalChannel === 'email' ? 'email' : 'td'; }
+// 0.5.7: a third channel, "ticket": the decision is taken only in the linked Jira issue or ServiceNow change.
+// The value stays a plain string so it can later move per landscape.
+function channel(user) { return user?.approvalChannel === 'ticket' ? 'ticket' : user?.authType === 'email' ? 'email' : user?.approvalChannel === 'email' ? 'email' : 'td'; }
 // Eligible for the current approval step (independent of the channel).
 function mayApprove(user, record) {
   const next = record.route.approvers[record.approvals.length];
@@ -130,9 +132,12 @@ async function saveUser(input, actor, {bootstrap = false} = {}) {
   }
   if (JSON.stringify(read(accessFile))!==JSON.stringify(state)) throw error(409, "Accounts changed during verification. Retry the edit.");
   const enabled = authType === 'sso' && verified.verification === 'pending-sso' ? false : input.enabled;
-  const approvalChannel = authType === 'email' ? 'email' : input.approvalChannel === 'email' ? 'email' : input.approvalChannel === 'td' ? 'td' : existing?.approvalChannel || 'td';
+  const approvalChannel = input.approvalChannel === 'ticket' ? 'ticket' : authType === 'email' ? 'email' : input.approvalChannel === 'email' ? 'email' : input.approvalChannel === 'td' ? 'td' : existing?.approvalChannel || 'td';
+  // 0.5.7: the login of this person in the ticket system (ServiceNow user name or Jira account email); empty = email.
+  const ticketLogin = typeof input.ticketLogin === 'string' ? input.ticketLogin.trim() : existing?.ticketLogin || '';
+  if (ticketLogin.length > 250 || /[\x00-\x1f\s]/.test(ticketLogin)) throw error(400, 'Enter the ticket login without spaces (up to 250 characters).');
   const user = {id, sapUserId, name: verified.name || name, authType, emailOnly: authType === 'email', approvalChannel,
-    ...verified, ...(existing?.ssoLink ? {ssoLink: existing.ssoLink} : {}), email, requestedEnabled: input.enabled, enabled, permissions, admin: input.admin,
+    ...verified, ...(existing?.ssoLink ? {ssoLink: existing.ssoLink} : {}), ...(ticketLogin ? {ticketLogin} : {}), email, requestedEnabled: input.enabled, enabled, permissions, admin: input.admin,
     revision: require('node:crypto').randomUUID(), updatedBy: actor?.id || 'first-administrator', updatedAt: new Date().toISOString()};
   if (bootstrap && (existing || !input.admin || !input.enabled || authType !== 'local' || !bootstrapRequired())) throw error(409, 'First setup creates one enabled local administrator. Add verified company identities after signing in.');
   if (authType === 'local' && input.password) identities.setPassword(id, input.password);

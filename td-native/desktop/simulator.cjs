@@ -4,7 +4,7 @@ const root=path.join(os.homedir(),'.td-rfc-lab'),tokenFile=path.join(root,'deskt
 const passwordFile=path.join(root,'tdlab-password.json'),recordFile=path.join(root,'simulator-process.json'),exitFile=path.join(root,'simulator-exit.json'),logFile=path.join(root,'simulator.log');
 const script=path.join(__dirname,'application','start_lab.py');
 const SYSTEMS=[['DEV','100',3300],['QAS','200',3301],['PRD','300',3302]],CONTROL=8781,ORGANIZER=8780;
-const ALL_PORTS=[...SYSTEMS.map(s=>s[2]),ORGANIZER,CONTROL];
+const ALL_PORTS=[...SYSTEMS.map(s=>s[2]),ORGANIZER,CONTROL,8791,8792];   // 8791/8792: lab ticket simulator (when switched on)
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function token(){return fs.readFileSync(tokenFile,'utf8').trim()}
 async function call(action,body,timeout=3000){

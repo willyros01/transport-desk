@@ -128,6 +128,7 @@ def main():
     lock=threading.RLock(); peers=[];parts=[];organizer=None;control=None
     fresh=not Path(args.state_file).exists()
     sso_thread = None
+    tickets_thread = None
     try:
         for sid,sysnr,client,port in SYSTEMS:
             try:peers.append(Peer(port,sid,sysnr,client,user,password,args.state_file,store,lock=lock))
@@ -160,6 +161,10 @@ def main():
         sso_thread = threading.Thread(target=supervise_sso, args=(Path(args.state_file).resolve().parent, done),
                                       daemon=True, name="lab-sso")
         sso_thread.start()
+        from tickets_service import supervise_tickets
+        tickets_thread = threading.Thread(target=supervise_tickets, args=(Path(args.state_file).resolve().parent, done),
+                                          daemon=True, name="lab-tickets")
+        tickets_thread.start()
         log("RFC lab listening. Keep this terminal open. Ctrl+C stops all three independent listeners.")
         while not done.wait(1):pass
         lifecycle.finish(lifecycle.reason or "stop requested from TD Simulator",expected=True)
@@ -175,6 +180,8 @@ def main():
         done.set()
         if sso_thread:
             sso_thread.join(timeout=5)
+        if tickets_thread:
+            tickets_thread.join(timeout=5)
         servers=[server for server in [control,organizer,*peers] if server is not None]
         # Stop all loops together; a hung loop must not block the exit.
         closers=[threading.Thread(target=part.server.shutdown,daemon=True) for part in parts if part.thread.is_alive()]

@@ -279,3 +279,12 @@ details.more > summary::-webkit-details-marker { display: none; }
 }
 #person-editor::backdrop { background: rgb(0 0 0 / 45%); }
 #person-editor fieldset label { display: block; padding-block: .2em; }
+/* 0.5.7 tickets: a ticket number links to Jira, ServiceNow or the company's ticket system (new tab). */
+.g3 > .span2 { grid-column: span 2; }
+@media (max-width: 700px) { .g3 > .span2 { grid-column: auto; } }
+.ticket-ref { color: var(--muted); font-size: .875em; white-space: nowrap; }
+.ticket-ref:empty { display: none; }
+.ticket-ref a { font-weight: 600; }
+.ticket-edit { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ticket-edit input { width: 11em; min-height: 36px; padding: 4px 8px; }
+#ticket-field input { width: 11em; }

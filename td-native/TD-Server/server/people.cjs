@@ -11,7 +11,9 @@ const identities = require('./identities.cjs');
 const links = require('./password-links.cjs');
 const plain = require('./plain.cjs');
 const ssoSettings = () => require('./sso-config.cjs').settings();
-const ROLES = ['requester', 'approver-email', 'approver-td', 'mover', 'admin'];
+const ROLES = ['requester', 'approver-email', 'approver-ticket', 'approver-td', 'mover', 'admin'];
+// 0.5.7: "Approver · ticket" approves only in the linked Jira issue or ServiceNow change (no TD account needed).
+const ticketRules = () => require('./ticket-approvals.cjs');
 const text = value => typeof value === 'string' ? value.trim() : '';
 const idFrom = value => String(value || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 30) || 'person';
 const isApprover = user => Object.values(user.permissions || {}).flat().some(value => !['request', 'import'].includes(value));
@@ -40,7 +42,8 @@ function createPeople({commission, mail, publicOrigin}) {
   // Saves a person from their current record plus changes (saveUser checks every rule again).
   function update(user, changes, actor) {
     return access.saveUser({id: user.id, name: user.name, email: user.email, authType: user.authType, login: user.login || '', sapUserId: user.sapUserId || '',
-      enabled: user.requestedEnabled ?? user.enabled, admin: user.admin === true, permissions: user.permissions || {}, approvalChannel: user.approvalChannel, ...changes}, actor);
+      enabled: user.requestedEnabled ?? user.enabled, admin: user.admin === true, permissions: user.permissions || {}, approvalChannel: user.approvalChannel,
+      ticketLogin: user.ticketLogin || '', ...changes}, actor);
   }
   // A link for a person who already has a password is a reset: the old password works until the link is used.
   function sendLink(user, reset = false) {
@@ -55,7 +58,7 @@ function createPeople({commission, mail, publicOrigin}) {
   /** Who the person is, from the add row: {role, login, sapUser, email}. */
   function identity(input, role) {
     const provider = ssoSettings();
-    if (role === 'approver-email') {
+    if (role === 'approver-email' || role === 'approver-ticket') {
       const email = text(input.email || input.login).toLowerCase();
       if (!access.addressOk(email)) throw error(400, 'Enter the approver\'s email address (for example name@company.com).');
       return {authType: 'email', email, id: freeId(idFrom(email.split('@')[0]), user => user.authType === 'email' && user.email.toLowerCase() === email), name: plain.nameFrom(email.split('@')[0])};
@@ -84,13 +87,14 @@ function createPeople({commission, mail, publicOrigin}) {
     if (role === 'requester' && !who.sapUserId) throw error(400, 'Enter the SAP user of the requester: TD lists only the transports this SAP user created.');
     const users = access.accounts();
     const existing = users.find(user => user.id === who.id);
+    if (role === 'approver-ticket') ticketRules().assertTicketChannel(grant(existing?.permissions, role));
     if (users.some(user => user.id !== who.id && (user.enabled || user.requestedEnabled) &&
         user.email.toLowerCase() === who.email.toLowerCase()))
       throw error(409, 'That email belongs to an existing person. Open their Actions to edit their profile or approval method.');
     if (existing && existing.authType !== who.authType) throw error(409, who.id + ' already exists with another sign-in. Use another login.');
     const user = await access.saveUser({...who, name: existing?.name || who.name, sapUserId: who.sapUserId || existing?.sapUserId || '', enabled: true,
       admin: existing?.admin === true || role === 'admin', permissions: role === 'admin' ? existing?.permissions || {} : grant(existing?.permissions, role),
-      approvalChannel: role === 'approver-td' && !(existing && isApprover(existing)) ? 'email' : existing?.approvalChannel, invite: true}, actor);
+      approvalChannel: role === 'approver-ticket' ? 'ticket' : role === 'approver-td' && !(existing && isApprover(existing)) ? 'email' : existing?.approvalChannel, invite: true}, actor);
     const invitationQueued = user.authType === 'local' && !existing?.enabled && !identities.hasPassword(user.id);
     if (invitationQueued) sendLink(user);
     return settled({added: user.id, invitationQueued, ...list(actor, mode)});
@@ -111,8 +115,10 @@ function createPeople({commission, mail, publicOrigin}) {
   }
   async function setChannel({id, channel}, actor, mode = configuredMode()) {
     const user = person(id);
-    if (!['email', 'td'].includes(channel)) throw error(400, 'Choose Email or In TD.');
-    if (user.authType === 'email' || !isApprover(user)) throw error(409, user.name + ' has no TD account as approver.');
+    if (!['email', 'td', 'ticket'].includes(channel)) throw error(400, 'Choose Email, In TD or Ticket.');
+    if (!isApprover(user)) throw error(409, user.name + ' is not an approver.');
+    if (user.authType === 'email' && channel === 'td') throw error(409, user.name + ' has no TD account as approver.');
+    if (channel === 'ticket') ticketRules().assertTicketChannel(user.permissions);
     await update(user, {approvalChannel: channel}, actor);
     return settled(list(actor, mode));
   }
@@ -147,7 +153,8 @@ function createPeople({commission, mail, publicOrigin}) {
     for (const role of selected) {
       if (rolesToGrant[role] && !previous.includes(role)) permissions = grant(permissions, rolesToGrant[role]);
     }
-    await update(user, {email:text(input.email), sapUserId:text(input.sapUserId), admin:selected.includes('Administrator'), permissions}, actor);
+    await update(user, {email:text(input.email), sapUserId:text(input.sapUserId), admin:selected.includes('Administrator'), permissions,
+      ...(typeof input.ticketLogin === 'string' ? {ticketLogin: text(input.ticketLogin)} : {})}, actor);
     return settled(list(actor, mode));
   }
   async function restore({id}, actor, mode) {
@@ -175,7 +182,7 @@ function createPeople({commission, mail, publicOrigin}) {
         : user.authType === 'local'))).map(user => {
       return {id: user.id, name: user.name, email: user.email, login: mode === 'sso' ? user.ssoLink?.login || user.login || '' : '', authType: user.authType, sapUserId: user.sapUserId || '', self: user.id === actor?.id,
         roles: roleNames(user), linkedSso: Boolean(user.ssoLink),
-        channel: access.channel(user), pendingSignIn: mode === 'sso' && (user.ssoLink ? !user.ssoLink.subject : user.authType === 'sso' && !user.enabled),
+        channel: access.channel(user), ticketLogin: user.ticketLogin || '', pendingSignIn: mode === 'sso' && (user.ssoLink ? !user.ssoLink.subject : user.authType === 'sso' && !user.enabled),
         passwordSet: user.authType !== 'local' || identities.hasPassword(user.id), linkPending: links.pending(user.id)};
     });
     const linkable = mode === 'sso' ? users.filter(user => user.authType === 'local' && user.enabled && !user.ssoLink)
@@ -192,7 +199,7 @@ function createPeople({commission, mail, publicOrigin}) {
           (person.roles.includes('Approver') && route.approvers.some(role => !values.includes(role)));
       });
     }).map(person => person.id),
-    people, checks: commission.peopleChecks(), policy: access.approvalPolicy()};
+    people, checks: commission.peopleChecks(), policy: access.approvalPolicy(), ticketChannel: ticketRules().ticketChannelOffered()};
   }
   return {extend, list, add, setChannel, remove, resend, linkSso, unlinkSso, editProfile, restore};
 }
