@@ -142,12 +142,21 @@
         <button type="button" class="qhead" aria-expanded="true"><span class="chev" aria-hidden="true"></span><span class="qname">My requests</span><span class="count zero"></span></button>
         <div class="qbody"><div id="request-rows" class="rows"></div><button type="button" class="link more-rows" hidden></button></div>
       </div>
+      <div id="modifiable" class="queue" hidden>
+        <button type="button" class="qhead" aria-expanded="false"><span class="chev" aria-hidden="true"></span><span class="qname">Not released yet</span><span class="count"></span></button>
+        <div class="qbody"><div id="modifiable-rows" class="rows"></div><button type="button" class="link more-rows" hidden></button>
+          <p class="note pad">Release your own transport here: TD releases your tasks first, then the request. It then appears under My released transports.</p></div>
+      </div>
       <p id="requester-note" class="note" hidden>Only transports you created in SAP are listed.</p>
       <details id="reviewed" class="card more" hidden><summary>My approval history (<span></span>)</summary><div class="history-list"></div></details>
       <div id="mover" hidden>
         <h2 id="mover-title" hidden>Approved transports</h2>
         <p id="mover-sub" class="sub" hidden></p>
         <div id="queues"></div>
+        <div id="emergency" class="queue" hidden>
+          <button type="button" class="qhead" aria-expanded="false"><span class="chev" aria-hidden="true"></span><span class="qname">Waiting for approval</span><span class="count"></span></button>
+          <div class="qbody"><div id="emergency-rows" class="rows"></div><button type="button" class="link more-rows" hidden></button></div>
+        </div>
         <p class="note">Listed in the order they were approved. All are selected; untick only a transport that must wait. The selected transports go to SAP together, and SAP's transport system (STMS) imports them in its own order.</p>
       </div>
     <details id="processed" class="card more" hidden><summary>Processed transports (<span></span>)</summary><div class="history-list"></div></details>
@@ -287,8 +296,8 @@
           <summary>More settings</summary>
           <form id="policy-form" class="block"><label class="check"><input name="requirePrdMfa" type="checkbox"><span>Production approvals need a fresh company sign-in (MFA) and are decided in TD</span></label><button class="secondary">Save</button><p class="status" role="status"></p></form>
           <form id="device-cert-form" class="block"><b>Certificate for people's devices</b><p id="device-cert-status" class="meta"></p><div class="g2"><label class="f">Root certificate of TD Client (root.crt)<input name="file" type="file" accept=".crt,.pem,.cer,application/x-x509-ca-cert,application/x-pem-file"></label><div class="actions end"><button class="secondary">Upload certificate</button><button type="button" id="device-cert-remove" class="link" hidden>Remove upload</button></div></div><p class="status" role="status"></p></form>
-          <form id="override-token-form" class="block"><label class="f">Override token (16 or more characters; anyone with it can approve with a reason)<input name="token" type="password" autocomplete="new-password" minlength="16" maxlength="256"></label><button class="secondary">Save override token</button><p class="status" role="status"></p></form>
-          <form id="override-form" class="block"><b>Approve a request with the override token</b><div class="g3"><label class="f">Request ID (from Reports)<input name="id" maxlength="36"></label><label class="f">Override token<input name="token" type="password" autocomplete="off"></label><label class="f">Reason<input name="reason" maxlength="500"></label></div><button class="secondary">Approve with override</button><p class="status" role="status"></p></form>
+          <form id="release-setting-form" class="block"><label class="check"><input name="allowed" type="checkbox"><span>Allow release in TD: requesters release their own transports (tasks first, then the request)</span></label><button class="secondary">Save</button><p class="status" role="status"></p></form>
+          <form id="override-token-form" class="block"><label class="f">Override token (16 or more characters) for Emergency import on the transports screen<input name="token" type="password" autocomplete="new-password" minlength="16" maxlength="256"></label><button class="secondary">Save override token</button><p class="status" role="status"></p></form>
           <form id="exception-form" class="block"><b>Ownership exception</b><div class="g3"><label class="f">Transport<input name="transportId" maxlength="10" autocapitalize="characters"></label><label class="f">Requester (user ID)<input name="requesterId" maxlength="40"></label><label class="f">Reason<input name="reason" maxlength="500"></label></div><div class="actions"><button class="secondary">Allow this requester</button><button type="button" class="secondary" id="exception-revoke">Revoke</button></div><p class="status" role="status"></p></form>
           <form id="add-queue-form" class="block"><b>Add a released transport to an import queue</b><div class="g3"><label class="f">Transport<input name="transportId" maxlength="10" autocapitalize="characters"></label><label class="f">Route<select name="routeId"></select></label><label class="f">Reason<input name="reason" maxlength="500"></label></div><label class="check"><input name="force" type="checkbox"><span>Forced (only on a forced-return route)</span></label><button class="secondary">Add to queue</button><p class="status" role="status"></p></form>
           <div class="block"><b>Emails sent by TD</b> <button type="button" class="link" id="outbox-refresh">Refresh</button> <button type="button" class="link" id="check-inbox">Check inbox now</button><p id="outbox-status" class="status" role="status"></p><ol id="outbox" class="checks"></ol></div>

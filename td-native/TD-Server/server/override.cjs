@@ -19,7 +19,8 @@ function configure(input, user) {
   return {configured: true};
 }
 
-function approve(input, user) {
+// 0.5.7: {emergency: true} when used from the transports screen (Emergency import); the record is then marked so.
+function approve(input, user, {emergency = false} = {}) {
   if (Date.now() < blockedUntil) throw error(429, 'Too many invalid override attempts. Try again in one minute.');
   const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
   if (!reason || reason.length > 500) throw error(400, 'Enter a mandatory override reason of up to 500 characters.');
@@ -40,7 +41,7 @@ function approve(input, user) {
     throw error(409, 'A newer request exists for this transport and target. Override that request instead.');
   }
   record.override = {actorId: user.id, actorName: user.name, subject: user.subject || null,
-    reason, at: new Date().toISOString(), via: 'token', skippedRoles: record.route.approvers.slice(record.approvals.length)};
+    reason, at: new Date().toISOString(), via: 'token', skippedRoles: record.route.approvers.slice(record.approvals.length), ...(emergency ? {emergency: true} : {})};
   write(requestFile, record);
   return record;
 }

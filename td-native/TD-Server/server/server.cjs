@@ -100,6 +100,8 @@ async function start() {
     beforeStartupAttempt: () => refreshBackend(true)});
   const setupSteps = require('./setup-steps.cjs').createSetupSteps({commission, refreshBackend: force => refreshBackend(force), mail});
   const people = require('./people.cjs').createPeople({commission, mail, publicOrigin});
+  const releaseInTd = require('./release.cjs');
+  const releases = releaseInTd.createRelease({callDev: (operation, fields) => callDev(operation, fields), refreshBackend: force => refreshBackend(force)});
   let importTail = Promise.resolve();
   const interval = Number(process.env.TD_SCHEDULER_MS || 10_000);
   if (!Number.isInteger(interval) || interval < 1000) throw new Error('Use a scheduler interval of at least 1000 milliseconds.');
@@ -268,6 +270,29 @@ async function start() {
     return {code, output: output.join('\n') || 'No approved transports are due.', results: all};
   }
   const mayImport = (user, record) => user.admin || access.permitted(user, record.route.id, 'import');
+  // 0.5.7 Emergency import (transports screen): administrators, and movers of that route once the override token
+  // is configured. Requesters and approvers never. Every server-side override rule stays in override.cjs.
+  const mayEmergency = (user, record) => user.admin || (override.configured() && access.permitted(user, record.route.id, 'import'));
+  async function emergencyImport(user, input) {
+    const {record} = model.getRequest(input.id);
+    if (!mayEmergency(user, record)) throw model.error(403, 'Only administrators and movers may use an emergency import.');
+    if (!commission.routeEnabled(record.route.id)) throw model.error(409, record.transportId + ': this route is disabled. Nothing was imported.');
+    const approvedRecord = override.approve({...input, id: record.id}, user, {emergency: true});
+    mail.tick();
+    let result = null, failure = null;
+    // Imported at once, through the same path as Import All for this one request.
+    try { result = await importOne(record.id, 'Emergency import by ' + user.name, user); } catch (error) { failure = error; }
+    const target = record.route.to, production = require('./policy.cjs').isProductionRoute(record.route);
+    const resultText = failure ? 'Not imported yet: ' + failure.message : plain.resultText({...result, to: target});
+    const people = access.accounts(), requester = people.find(item => item.id === record.requesterId && item.enabled && item.email);
+    const to = [...new Set([...people.filter(item => item.admin && item.enabled && item.email).map(item => item.email), ...(requester ? [requester.email] : [])])];
+    mail.queueDirect({key: 'emergency:' + record.id, to, audience: 'Emergency import', subject: 'Transport Desk: emergency import of ' + record.transportId + ' into ' + target,
+      text: 'Emergency import of ' + record.transportId + (record.transportDescription ? ' (' + record.transportDescription + ')' : '') + ' into ' + target + (production ? ' (production)' : '') +
+        ' without the normal approvals.\nBy: ' + user.name + ' (' + user.id + ')\nWhen: ' + plain.when(approvedRecord.override.at) + '\nWhy: ' + approvedRecord.override.reason +
+        '\nRequested by: ' + record.requesterName + '\nSkipped approvals: ' + (approvedRecord.override.skippedRoles.join(', ') || 'none') + '\nResult: ' + resultText});
+    mail.tick();
+    return {requestId: record.id, transportId: record.transportId, target, imported: Boolean(result && !failure), code: result?.code ?? null, resultText, error: failure ? failure.message : null};
+  }
   // Import All / Import Selected (movers and administrators): the chosen approved transports of one target go to SAP
   // together in ONE call, in the order they were approved. Anything no longer approved and due is refused by name.
   async function importChosen(user, input) {
@@ -554,7 +579,9 @@ async function start() {
         return json(response, 200, {
           connectionMode: fresh && (!systems.length || systems.some(item => item.online)) ? 'sap' : 'offline',
           releasedMine: releasedMine(user, state, own, fresh),
+          releaseAllowed: releaseInTd.settings().allowed, modifiableMine: fresh ? releaseInTd.modifiableMine(user, state.samples) : [],
           requests: described.map(record => ({...record, canReview: access.canReview(user, record),
+            emergencyImport: record.status === 'waiting' && commission.routeEnabled(record.route.id) && mayEmergency(user, record),
             processed: mayImport(user, record) && ['imported','warnings','failed','uncertain'].includes(record.status),
             reviewed: record.approvals.some(entry => entry.actorId === user.id) || record.rejection?.actorId === user.id})),
           importQueues: importQueues(user, state, described), importPlan: importPlan(user),
@@ -626,6 +653,8 @@ async function start() {
       }
       if (method === 'POST' && route === '/api/import') return json(response, 200, await importChosen(user, data));
       if (method === 'POST' && route === '/api/cancel') { const record=model.cancel(data.id,user,data.reason);mail.tick();return json(response,200,record); }
+      if (method === 'POST' && route === '/api/release') return json(response, 200, await releases.release(user, data));
+      if (method === 'POST' && route === '/api/emergency-import') return json(response, 200, await emergencyImport(user, data));
       if (method === 'POST' && route === '/api/override') {
         const approved = override.approve(data, user);
         mail.tick();
@@ -685,7 +714,12 @@ async function start() {
       if (method === 'GET' && route === '/api/admin/transport-detail') {
         return json(response,200,await callDev('DETAIL',{transportId:url.searchParams.get('transport')}));
       }
-      if (method === 'POST' && route === '/api/admin/release-transport') throw model.error(403,'Release in SAP as the transport owner. TD does not release transports.');
+      if (method === 'POST' && route === '/api/admin/release-transport') {
+        if (!releaseInTd.settings().allowed) throw model.error(403,'Release in SAP as the transport owner. TD does not release transports.');
+        return json(response, 200, await releases.release(user, data));
+      }
+      // 0.5.7 operations setting (never pauses operations): requesters may release their own transports in TD.
+      if (method === 'POST' && route === '/api/admin/release-setting') return json(response, 200, releaseInTd.save(data, user));
       if (method === 'POST' && route === '/api/admin/ownership-exception') {
         commission.assertOperational();
         const {request:transport}=await callDev('DETAIL',{transportId:data.transportId});
@@ -693,7 +727,7 @@ async function start() {
         return json(response,200,require('./ownership.cjs').record({transport,requester,actor:user,reason:typeof data.reason==='string'?data.reason:'',revoke:data.revoke===true}));
       }
       if (method === 'GET' && route === '/api/admin') {
-        return json(response, 200, {...access.configuration(), ssoConfigured: auth.hasSso, ssoSetup: require('./sso-config.cjs').publicSettings(), messages: mail.messages(), incoming: mail.incoming(), mailSetup: mail.settings(), overrideConfigured: override.configured()});
+        return json(response, 200, {...access.configuration(), ssoConfigured: auth.hasSso, ssoSetup: require('./sso-config.cjs').publicSettings(), messages: mail.messages(), incoming: mail.incoming(), mailSetup: mail.settings(), overrideConfigured: override.configured(), releaseSetting: releaseInTd.settings()});
       }
       if (method === 'POST' && route === '/api/admin/sso-setup') return json(response, 200, await require('./sso-config.cjs').save(data));
       if (method === 'GET' && route === '/api/admin/sap-setup') return json(response, 200, require('./sap-connection.cjs').publicSettings());

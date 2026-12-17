@@ -1,5 +1,5 @@
 'use strict';
-const operations=new Set(['PING','CAPABILITIES','DETAIL','DISCOVER','LANDSCAPE','CATALOG','QUEUE','IMPORT','STATUS','LOG','RELEASE','ADD_QUEUE','IMPORT_BATCH','OBJECTS','IMPORTED']);
+const operations=new Set(['PING','CAPABILITIES','DETAIL','DISCOVER','LANDSCAPE','CATALOG','QUEUE','IMPORT','STATUS','LOG','RELEASE','RELEASE_TASK','ADD_QUEUE','IMPORT_BATCH','OBJECTS','IMPORTED']);
 const target=/^[A-Z][A-Z0-9]{2}\/\d{3}$/;
 const request=/^[A-Z][A-Z0-9]{2}K[A-Z0-9]{6}$/;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -9,7 +9,8 @@ function input(value){
  if(['IMPORT_BATCH','OBJECTS','IMPORTED'].includes(value.operation)&&(!Array.isArray(value.transportIds)||!value.transportIds.length||value.transportIds.length>(value.operation==='IMPORT_BATCH'?50:300)||new Set(value.transportIds).size!==value.transportIds.length||value.transportIds.some(id=>!request.test(id))))throw bad('SAP_INVALID_REQUEST','Choose valid transport requests.');
  if(value.operation==='IMPORT_BATCH'&&(!Array.isArray(value.operationIds)||value.operationIds.length!==value.transportIds.length||value.operationIds.some(id=>!uuid.test(id))))throw bad('SAP_INVALID_OPERATION_ID','A persistent import operation identifier is required for every transport.');
  if(['QUEUE','IMPORT','STATUS','LOG','ADD_QUEUE','IMPORT_BATCH','IMPORTED'].includes(value.operation)&&!target.test(value.target||''))throw bad('SAP_INVALID_TARGET','Choose a SID and three-digit target client.');
- if(['IMPORT','RELEASE','ADD_QUEUE','DETAIL','LOG'].includes(value.operation)&&!request.test(value.transportId||''))throw bad('SAP_INVALID_REQUEST','Choose a valid transport request.');
+ if(['IMPORT','RELEASE','RELEASE_TASK','ADD_QUEUE','DETAIL','LOG'].includes(value.operation)&&!request.test(value.transportId||''))throw bad('SAP_INVALID_REQUEST','Choose a valid transport request.');
+ if(value.operation==='RELEASE_TASK'&&!request.test(value.taskId||''))throw bad('SAP_INVALID_REQUEST','Choose a valid task of the transport request.');
  if(['IMPORT','STATUS','LOG'].includes(value.operation)&&!uuid.test(value.operationId||''))throw bad('SAP_INVALID_OPERATION_ID','A persistent import operation identifier is required.');
  if(value.force===true&&(!String(value.reason||'').trim()||!String(value.actorId||'').trim()))throw bad('SAP_FORCE_REASON_REQUIRED','A force operation requires the named actor and a reason.');
  if(String(value.reason||'').length>500||String(value.actorId||'').length>100)throw bad('SAP_INVALID_INPUT','The SAP operation reason or actor is too long.');
@@ -53,6 +54,11 @@ function decode(envelope,call,configuration){
   const r=envelope.request;
   if(!r||r.id!==call.transportId||!Array.isArray(r.objects)||!Array.isArray(r.tasks)||!Array.isArray(r.dependencies))throw bad('SAP_INVALID_RESPONSE','Invalid transport detail.');
   return {request:r};
+ }
+ if(call.operation==='RELEASE_TASK'){
+  const t=envelope.task;
+  if(!t||t.id!==call.taskId||t.status!=='Released')throw bad('SAP_INVALID_RESPONSE','The task release was not verified.');
+  return {task:t};
  }
  if(call.operation==='QUEUE'){
   if(!Array.isArray(envelope.rows))throw bad('SAP_INVALID_RESPONSE','Queue table missing.');

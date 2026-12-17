@@ -231,22 +231,39 @@ def dispatch(tlv, state, cfg):
         code="000" if codes and all(c=="000" for c in codes) else "008"
         return RfcServer({})._build_response(DESCRIPTORS[name],dict(RETCODE=code,MESSAGE=message,REQUESTS=[dict(REQUEST=x["REQUEST"],RETCODE=c) for x,c in zip(items,codes)]))
     if name=="BAPI_CTREQUEST_RELEASE":
+        # Like SAP: REQUESTID alone releases the request (its tasks must be released first); REQUESTID with
+        # TASKID releases that task of the request. Every release is recorded; a released request joins the
+        # import queue of the next system (QAS) as the transport system does after export.
         req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name])
-        transport=req["REQUESTID"].strip()
-        headers=LAB_TABLES["E070"][1]+state.get("catalog",{}).get("E070",[])
-        eligible=any(r[0]==transport and not r[5] and r[2] in ("D","R") for r in headers) and all(r[2]=="R" for r in headers if r[5]==transport)
-        if req.get("TASKID","").strip() or req.get("COMPLETE","").strip() or cfg.sid!="DEV" or not eligible:
-            result={"TYPE":"E","MESSAGE":"Request not eligible for release"}
-        else:
-            with cfg.lock:
-                state=cfg.read_state()
-                released=state.setdefault("released",[])
-                if transport not in released and any(r[0]==transport and r[2]=="D" for r in headers):
+        transport=req["REQUESTID"].strip();task=req.get("TASKID","").strip()
+        with cfg.lock:
+            state=cfg.read_state()
+            headers=LAB_TABLES["E070"][1]+state.get("catalog",{}).get("E070",[])
+            released=state.setdefault("released",[])
+            status=lambda r:"R" if r[0] in released else r[2]
+            request_row=next((r for r in headers if r[0]==transport and not r[5]),None)
+            if req.get("COMPLETE","").strip() or cfg.sid!="DEV" or request_row is None:
+                result={"TYPE":"E","MESSAGE":"Request not eligible for release"}
+            elif task:
+                task_row=next((r for r in headers if r[0]==task and r[5]==transport),None)
+                if task_row is None or status(request_row) not in ("D","L"):
+                    result={"TYPE":"E","MESSAGE":"Task not eligible for release"}
+                else:
+                    if status(task_row)!="R":
+                        released.append(task)
+                        state.setdefault("release_log",[]).append(dict(request=transport,task=task,at=datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")))
+                        cfg.write_state(state)
+                    result={"TYPE":"S","MESSAGE":"Task released"}
+            elif status(request_row) not in ("D","L","R") or any(status(r)!="R" for r in headers if r[5]==transport):
+                result={"TYPE":"E","MESSAGE":"Request not eligible for release"}
+            else:
+                if status(request_row)!="R":
                     released.append(transport)
                     desc=next((r[2] for r in LAB_TABLES["E07T"][1]+state.get("catalog",{}).get("E07T",[]) if r[0]==transport),"Transport request")
                     state["queues"].setdefault("QAS",[]).append(dict(TRKORR=transport,TARCLI="200",AS4TEXT=desc))
+                    state.setdefault("release_log",[]).append(dict(request=transport,task="",at=datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")))
                     cfg.write_state(state)
-            result={"TYPE":"S","MESSAGE":"Released"}
+                result={"TYPE":"S","MESSAGE":"Released"}
         return RfcServer({})._build_response(DESCRIPTORS[name],{"RETURN":result})
     if name=="RFC_READ_TABLE":
         req=RfcServer._deserialize_request(tlv,DESCRIPTORS[name])

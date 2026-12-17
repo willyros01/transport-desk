@@ -6,7 +6,7 @@ import socket
 import sys
 import saprfclib
 from saprfclib import exceptions as rfc_errors
-from rfc_catalog import catalog, detail, route_inventory, release
+from rfc_catalog import catalog, detail, route_inventory, release, release_task
 
 from rfc_catalog import ID
 from rfc_import import import_request, import_requests, imported, logs, add_queue
@@ -67,6 +67,8 @@ def execute(cfg, request):
             return dict(reply,operation=op,request=detail(conn,request["transportId"]))
         if op=="RELEASE":
             return dict(reply,operation=op,request=release(conn,request["transportId"],cfg["sid"]))
+        if op=="RELEASE_TASK":
+            return dict(reply,operation=op,task=release_task(conn,request["transportId"],request["taskId"],cfg["sid"]))
         if op=="IMPORT":
             if request["target"]!=cfg["sid"]+"/"+cfg["client"]:
                 raise ValueError("RFC_IMPORT_TARGET_NOT_LOCAL")
@@ -123,7 +125,7 @@ def execute(cfg, request):
     finally:
         conn.close()
 
-KNOWN={"RFC_WRONG_SYSTEM","STANDARD_RFC_OPERATION_NOT_VALIDATED","RFC_IMPORT_TARGET_NOT_LOCAL","RFC_IMPORT_NOT_IN_QUEUE","RFC_IMPORT_EXISTING_HISTORY","RFC_IMPORT_UNCERTAIN","RFC_QUEUE_ADD_REJECTED","RFC_QUEUE_ADD_UNCERTAIN"}
+KNOWN={"RFC_RELEASE_PRECONDITIONS","RFC_RELEASE_REJECTED","RFC_RELEASE_UNCERTAIN","RFC_RELEASE_NOT_AUTHORIZED","RFC_RELEASE_LOCKED","RFC_REQUEST_NOT_FOUND","RFC_WRONG_SYSTEM","STANDARD_RFC_OPERATION_NOT_VALIDATED","RFC_IMPORT_TARGET_NOT_LOCAL","RFC_IMPORT_NOT_IN_QUEUE","RFC_IMPORT_EXISTING_HISTORY","RFC_IMPORT_UNCERTAIN","RFC_QUEUE_ADD_REJECTED","RFC_QUEUE_ADD_UNCERTAIN"}
 
 def classify(exc):
     """Turn a failure into a plain category. Never echo credentials or raw SAP text."""
