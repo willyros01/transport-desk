@@ -310,6 +310,15 @@
             <label class="f">Client secret<input name="clientSecret" type="password" autocomplete="off"></label>
             <label class="f">Production MFA value (optional)<input name="prdAcr" spellcheck="false"></label>
           </div>
+          <details class="more" id="sso-ca"><summary>Sign-in service certificate (CA file, optional)</summary>
+            <p id="sso-ca-current" class="meta"></p>
+            <div class="g2">
+              <label class="f">CA file (.crt, .pem, .cer)<input name="caFile" type="file" accept=".crt,.pem,.cer,application/x-x509-ca-cert,application/x-pem-file"></label>
+              <label class="f">or paste it<textarea name="caPem" rows="2" spellcheck="false" autocapitalize="off" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
+            </div>
+            <label class="check" id="sso-ca-remove" hidden><input name="removeCa" type="checkbox"><span>Remove the certificate</span></label>
+            <p class="note">Only if your sign-in service uses a company certificate that this server does not trust yet. TD trusts it for company sign-in only.</p>
+          </details>
           <p id="sso-callback" class="meta"></p>
           <div class="actions"><button id="sso-save">Save and test</button></div>
           <p id="sso-status" class="status" role="status"></p>

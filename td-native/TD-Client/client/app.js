@@ -666,6 +666,9 @@ function paintPeople() {
   const f = $('#sso-form').elements;
   for (const key of ['type', 'issuer', 'tenant', 'clientId', 'prdAcr']) prefill(f[key], sso[key] || (key === 'type' ? 'oidc' : ''));
   showSsoFields();
+  const ca = sso.ca;
+  put($('#sso-ca-current'), ca ? 'Trusted: ' + ca.subject + ', valid until ' + new Date(ca.notAfter).toLocaleDateString() + '.' : sso.caMissing ? 'The saved certificate file is missing. Choose it again.' : 'None. The server trusts the sign-in service through its operating system.');
+  show($('#sso-ca-remove'), Boolean(ca));
   put($('#sso-callback'), 'Register this sign-in return address with your provider: ' + location.origin + '/auth/callback');
   if (view === 'setup' && shown === 1) {
     const checks = people.checks;
@@ -892,8 +895,12 @@ $('#sso-form').addEventListener('submit', event => {
   event.preventDefault();
   const form = event.currentTarget;
   busy($('#sso-save'), $('#sso-status'), 'Saving and testing company sign-in…', async () => {
-    await api('/api/admin/sso-setup', Object.fromEntries(new FormData(form)));
-    form.elements.clientSecret.value = '';
+    const data = Object.fromEntries(new FormData(form)), file = form.elements.caFile.files?.[0];
+    delete data.caFile;
+    if (file) data.caPem = await file.text();
+    data.removeCa = form.elements.removeCa.checked;
+    await api('/api/admin/sso-setup', data);
+    form.elements.clientSecret.value = ''; form.elements.caFile.value = ''; form.elements.caPem.value = ''; form.elements.removeCa.checked = false;
     const confirmation = 'Company sign-in saved and connection verified.';
     say($('#sso-status'), confirmation, 'ok');
     await loadPeople().catch(() => say($('#sso-status'), confirmation + ' Reload the page to refresh People.', 'ok'));

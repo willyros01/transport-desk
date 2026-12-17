@@ -187,7 +187,8 @@ function createPeople({commission, mail, publicOrigin}) {
     const removed = users.filter(user => !user.enabled && !user.requestedEnabled)
       .map(user => ({id:user.id, name:user.name, email:user.email, linkedSso:Boolean(user.ssoLink)}));
     return {mode, linkable, removed, sso: {configured: settings.configured, managed: settings.managed, type: settings.type, issuer: settings.issuer || '', tenant: settings.tenant || '', clientId: settings.clientId || '',
-      prdAcr: settings.prdAcr || '', provider: plain.signInProvider(settings.issuer) || 'Company sign-in', host, button: plain.signInLabel(settings.issuer)},
+      prdAcr: settings.prdAcr || '', provider: plain.signInProvider(settings.issuer) || 'Company sign-in', host, button: plain.signInLabel(settings.issuer),
+      ...(({ca, caMissing}) => ({ca, caMissing}))(require('./sso-config.cjs').publicSettings())},
     missingRoutes: people.filter(person => {
       const user = users.find(u => u.id === person.id);
       return routes().some(route => {

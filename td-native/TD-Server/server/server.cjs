@@ -44,11 +44,11 @@ async function rawBody(request, limit) {
   return Buffer.concat(parts);
 }
 
-async function body(request) {
+async function body(request, limit = 8192) {
   if (!/^application\/json(?:;|$)/i.test(request.headers['content-type'] || '')) {
     throw model.error(415, 'Send application/json.');
   }
-  const source = await rawBody(request, 8192);
+  const source = await rawBody(request, limit);
   try {
     const data = JSON.parse(source.toString('utf8'));
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
@@ -471,7 +471,8 @@ async function start() {
       if (method === 'POST' && !worker && request.headers.origin !== publicOrigin) {
         throw model.error(403, 'The request origin was rejected.');
       }
-      const data = method === 'POST' ? await body(request) : null;
+      // Certificate files (0.5.7: sign-in service CA, certificate for people's devices) need a larger body.
+      const data = method === 'POST' ? await body(request, ['/api/admin/sso-setup', '/api/admin/device-certificate'].includes(route) ? 65536 : 8192) : null;
       if (method === 'POST' && route === '/auth/first-start') return json(response, 201, await auth.firstStart(request, response, data));
       licensing.assertActivated();
       if (method === 'POST' && ['/api/batch-review', '/api/batch-review/submit'].includes(route)) {

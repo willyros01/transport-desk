@@ -92,7 +92,7 @@ async function createAuth(origin, accounts) {
       attempt.result = (async () => {
         try {
           oidc ??= await import('openid-client');
-          const config = await oidc.discovery(new URL(settings.issuer), settings.clientId, settings.clientSecret, undefined, {timeout: 2});
+          const config = await oidc.discovery(new URL(settings.issuer), settings.clientId, settings.clientSecret, undefined, await provider.discoveryOptions(settings, 2));
           oidc.enableNonRepudiationChecks(config);
           return config;
         } catch { return null; }
