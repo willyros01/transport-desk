@@ -799,7 +799,12 @@ function openPersonEditor(person) {
   $('#person-editor-title').textContent = 'Edit ' + person.name;
   form.dataset.id = person.id;
   form.elements.email.value = person.email;
-  form.elements.email.readOnly = person.self;
+  form.elements.email.readOnly = false;
+  // Company sign-in people: the email may differ from the login; one tap sets it back to the login address.
+  const back = $('#edit-person-login');
+  back.dataset.login = person.login || '';
+  put(back, person.login ? 'Use sign-in address (' + person.login + ')' : '');
+  show(back, Boolean(person.login) && person.login.toLowerCase() !== String(person.email).toLowerCase());
   form.elements.sapUserId.value = person.sapUserId;
   show($('#edit-person-sap'), !emailOnly);
   for (const input of form.querySelectorAll('[name=roles]')) {
@@ -811,6 +816,11 @@ function openPersonEditor(person) {
   $('#person-editor').showModal();
 }
 $('#edit-person-close').addEventListener('click', () => $('#person-editor').close());
+$('#edit-person-login').addEventListener('click', event => {
+  const field = $('#edit-person').elements.email;
+  field.value = event.currentTarget.dataset.login; field.dataset.touched = '1';
+  show(event.currentTarget, false);
+});
 $('#edit-person').addEventListener('submit', event => {
   event.preventDefault();
   const form = event.currentTarget;

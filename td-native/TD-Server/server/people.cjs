@@ -138,8 +138,12 @@ function createPeople({commission, mail, publicOrigin}) {
     const allowed = user.authType === 'email' ? ['Approver'] : ['Administrator', 'Requester', 'Approver', 'Mover'];
     if (!Array.isArray(selected) || !selected.length || selected.some(role => !allowed.includes(role)))
       throw error(400, 'Select valid roles for this person.');
-    if (user.id === actor.id && (!selected.includes('Administrator') || text(input.email) !== user.email))
-      throw error(409, 'Ask another administrator to change your own email or administrator role.');
+    // 0.5.7: an administrator may change any person's email, also their own and also one that came from the
+    // company login (and set it back). Only removing one's own administrator role needs another administrator.
+    if (user.id === actor.id && !selected.includes('Administrator'))
+      throw error(409, 'Ask another administrator to remove your own administrator role.');
+    const email = text(input.email);
+    if (!access.addressOk(email)) throw error(400, 'Enter a valid email address (for example name@company.com).');
     const rolesToGrant = {Requester:'requester', Approver:'approver-td', Mover:'mover'};
     const previous = roleNames(user);
     let permissions = Object.fromEntries(Object.entries(user.permissions).map(([route, values]) => [route,
@@ -147,7 +151,7 @@ function createPeople({commission, mail, publicOrigin}) {
     for (const role of selected) {
       if (rolesToGrant[role] && !previous.includes(role)) permissions = grant(permissions, rolesToGrant[role]);
     }
-    await update(user, {email:text(input.email), sapUserId:text(input.sapUserId), admin:selected.includes('Administrator'), permissions}, actor);
+    await update(user, {email, sapUserId:text(input.sapUserId), admin:selected.includes('Administrator'), permissions}, actor);
     return settled(list(actor, mode));
   }
   async function restore({id}, actor, mode) {

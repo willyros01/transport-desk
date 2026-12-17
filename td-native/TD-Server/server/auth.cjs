@@ -31,12 +31,13 @@ async function createAuth(origin, accounts) {
       source, providerRevision: source === 'sso' ? provider.settings().revision : '', authTime: claims.auth_time, acr: claims.acr, expires: Date.now() + 8 * 3600_000});
     setCookie(response, 'td_session', id, 8 * 3600); setCookie(response, 'td_sso_paused', '', 0);
   }
-  // Only the initiating session follows a self-service role addition.
+  // Only the initiating session follows a self-service role addition or email change (the email is where TD
+  // sends mail, not an identity: sign-in uses the user ID, password or company login).
   function followRoleChange(request, previous) {
     const current = sessions.get(cookie(request, 'td_session'));
     const next = accounts().find(u => u.id === previous.id);
     if (current?.userId === previous.id && current.userRevision === previous.revision &&
-        next?.enabled && next.admin && next.authType === previous.authType && next.email === previous.email &&
+        next?.enabled && next.admin && next.authType === previous.authType &&
         next.login === previous.login && next.subject === previous.subject) current.userRevision = next.revision;
   }
   function logout(request, response) { sessions.delete(cookie(request, 'td_session')); setCookie(response, 'td_session', '', 0); setCookie(response, 'td_sso_paused', '1', 8 * 3600); }
