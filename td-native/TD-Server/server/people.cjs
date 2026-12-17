@@ -16,12 +16,18 @@ const text = value => typeof value === 'string' ? value.trim() : '';
 const idFrom = value => String(value || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 30) || 'person';
 const isApprover = user => Object.values(user.permissions || {}).flat().some(value => !['request', 'import'].includes(value));
 
+const registry = () => require('./landscapes.cjs');
+const landscapeIdOf = route => route.landscapeId || registry().firstId();
+
 function createPeople({commission, mail, publicOrigin}) {
   const routes = () => landscape.routes.filter(route => commission.routeEnabled(route.id));
+  // 0.5.7: roles are set per landscape. `landscapeId` limits a grant to that landscape's routes; without it every
+  // enabled route gets the role (one landscape: exactly 0.5.6.5).
+  const routesOf = landscapeId => routes().filter(route => !landscapeId || landscapeIdOf(route) === landscapeId);
   // Every enabled route: what this role adds to a person's permissions.
-  function grant(permissions = {}, role) {
+  function grant(permissions = {}, role, landscapeId) {
     const out = {...permissions};
-    for (const route of routes()) {
+    for (const route of routesOf(landscapeId)) {
       const values = new Set(out[route.id] || []);
       if (role === 'requester') values.add('request');
       if (role === 'mover') values.add('import');
@@ -40,7 +46,8 @@ function createPeople({commission, mail, publicOrigin}) {
   // Saves a person from their current record plus changes (saveUser checks every rule again).
   function update(user, changes, actor) {
     return access.saveUser({id: user.id, name: user.name, email: user.email, authType: user.authType, login: user.login || '', sapUserId: user.sapUserId || '',
-      enabled: user.requestedEnabled ?? user.enabled, admin: user.admin === true, permissions: user.permissions || {}, approvalChannel: user.approvalChannel, ...changes}, actor);
+      enabled: user.requestedEnabled ?? user.enabled, admin: user.admin === true, permissions: user.permissions || {}, approvalChannel: user.approvalChannel,
+      landscapeSapUsers: user.landscapeSapUsers || {}, landscapeChannels: user.landscapeChannels || {}, ...changes}, actor);
   }
   // A link for a person who already has a password is a reset: the old password works until the link is used.
   function sendLink(user, reset = false) {
@@ -79,7 +86,9 @@ function createPeople({commission, mail, publicOrigin}) {
   async function add(input, actor, mode = configuredMode()) {
     const role = input.role;
     if (!ROLES.includes(role)) throw error(400, 'Choose a role.');
-    if (!routes().length && role !== 'admin') throw error(409, 'Confirm the transport routes on "Connect to SAP" first.');
+    // With several landscapes a role is given in one landscape (default: the first landscape).
+    const landscapeId = registry().several() ? registry().get(typeof input.landscapeId === 'string' && input.landscapeId ? input.landscapeId : undefined).id : undefined;
+    if (!routesOf(landscapeId).length && role !== 'admin') throw error(409, 'Confirm the transport routes on "Connect to SAP" first.');
     const who = identity(input, role);
     if (role === 'requester' && !who.sapUserId) throw error(400, 'Enter the SAP user of the requester: TD lists only the transports this SAP user created.');
     const users = access.accounts();
@@ -88,9 +97,19 @@ function createPeople({commission, mail, publicOrigin}) {
         user.email.toLowerCase() === who.email.toLowerCase()))
       throw error(409, 'That email belongs to an existing person. Open their Actions to edit their profile or approval method.');
     if (existing && existing.authType !== who.authType) throw error(409, who.id + ' already exists with another sign-in. Use another login.');
+    const landscapeChannels = {...(existing?.landscapeChannels || {})};
+    let approvalChannel = role === 'approver-td' && !(existing && isApprover(existing)) ? 'email' : existing?.approvalChannel;
+    if (landscapeId && !registry().isFirst(landscapeId) && role.startsWith('approver') && existing && isApprover(existing)) {
+      // Already an approver elsewhere: the channel of this landscape is chosen on its own (email, as for a new approver).
+      approvalChannel = existing.approvalChannel;
+      if (!isApproverIn(existing, landscapeId)) landscapeChannels[landscapeId] = 'email';
+    }
+    // The person's SAP user in a landscape other than the first can differ from their main SAP user.
+    const landscapeSapUsers = {...(existing?.landscapeSapUsers || {})};
+    if (landscapeId && !registry().isFirst(landscapeId) && text(input.landscapeSapUser)) landscapeSapUsers[landscapeId] = text(input.landscapeSapUser).toUpperCase();
     const user = await access.saveUser({...who, name: existing?.name || who.name, sapUserId: who.sapUserId || existing?.sapUserId || '', enabled: true,
-      admin: existing?.admin === true || role === 'admin', permissions: role === 'admin' ? existing?.permissions || {} : grant(existing?.permissions, role),
-      approvalChannel: role === 'approver-td' && !(existing && isApprover(existing)) ? 'email' : existing?.approvalChannel, invite: true}, actor);
+      admin: existing?.admin === true || role === 'admin', permissions: role === 'admin' ? existing?.permissions || {} : grant(existing?.permissions, role, landscapeId),
+      approvalChannel, landscapeChannels, landscapeSapUsers, invite: true}, actor);
     const invitationQueued = user.authType === 'local' && !existing?.enabled && !identities.hasPassword(user.id);
     if (invitationQueued) sendLink(user);
     return settled({added: user.id, invitationQueued, ...list(actor, mode)});
@@ -99,8 +118,12 @@ function createPeople({commission, mail, publicOrigin}) {
     const target = person(input.id);
     if (!actor.admin || !list(actor, mode).missingRoutes.includes(target.id)) throw error(409, 'Refresh People and check the assigned roles.');
     let permissions = target.permissions;
-    if (Object.values(permissions).some(values => values.includes('request'))) permissions = grant(permissions, 'requester');
-    if (isApprover(target)) permissions = grant(permissions, 'approver-td');
+    // Only within the landscapes where the person already has the role.
+    for (const id of landscapeIds()) {
+      const values = routesOf(id).flatMap(route => permissions[route.id] || []);
+      if (values.includes('request')) permissions = grant(permissions, 'requester', id);
+      if (values.some(value => !['request', 'import'].includes(value))) permissions = grant(permissions, 'approver-td', id);
+    }
     await update(target, {permissions}, actor);
     return settled({...list(actor, mode), added:target.id});
   }
@@ -109,11 +132,45 @@ function createPeople({commission, mail, publicOrigin}) {
     if (!user) throw error(404, 'That person no longer exists.');
     return user;
   }
-  async function setChannel({id, channel}, actor, mode = configuredMode()) {
+  async function setChannel({id, channel, landscapeId}, actor, mode = configuredMode()) {
     const user = person(id);
-    if (!['email', 'td'].includes(channel)) throw error(400, 'Choose Email or In TD.');
+    if (!access.CHANNELS.includes(channel)) throw error(400, 'Choose Email or In TD.');
+    if (landscapeId && !registry().isFirst(landscapeId)) {
+      registry().get(landscapeId);
+      if (user.authType === 'email' || !isApproverIn(user, landscapeId)) throw error(409, user.name + ' is no approver in ' + registry().nameOf(landscapeId) + '.');
+      await update(user, {landscapeChannels: {...(user.landscapeChannels || {}), [landscapeId]: channel}}, actor);
+      return settled(list(actor, mode));
+    }
     if (user.authType === 'email' || !isApprover(user)) throw error(409, user.name + ' has no TD account as approver.');
     await update(user, {approvalChannel: channel}, actor);
+    return settled(list(actor, mode));
+  }
+  // Roles of one person in one landscape: Requester, Approver (with its channel), Mover, or nothing; optional SAP user.
+  async function setLandscapeRoles(input, actor, mode = configuredMode()) {
+    const user = person(input.id), landscapeId = registry().get(input.landscapeId).id, first = registry().isFirst(landscapeId);
+    const roles = Array.isArray(input.roles) ? input.roles : null;
+    const allowed = user.authType === 'email' ? ['Approver'] : ['Requester', 'Approver', 'Mover'];
+    if (!roles || roles.some(role => !allowed.includes(role))) throw error(400, 'Select valid roles for this landscape.');
+    if (!routesOf(landscapeId).length && roles.length) throw error(409, 'Confirm the transport routes of ' + registry().nameOf(landscapeId) + ' first.');
+    const permissions = {...user.permissions};
+    for (const route of landscape.routes.filter(route => landscapeIdOf(route) === landscapeId)) delete permissions[route.id];
+    let next = permissions;
+    if (roles.includes('Requester')) next = grant(next, 'requester', landscapeId);
+    if (roles.includes('Approver')) next = grant(next, 'approver-td', landscapeId);
+    if (roles.includes('Mover')) next = grant(next, 'mover', landscapeId);
+    const changes = {permissions: next};
+    if (input.channel !== undefined && roles.includes('Approver') && user.authType !== 'email') {
+      if (!access.CHANNELS.includes(input.channel)) throw error(400, 'Choose Email or In TD.');
+      if (first) changes.approvalChannel = input.channel;
+      else changes.landscapeChannels = {...(user.landscapeChannels || {}), [landscapeId]: input.channel};
+    } else if (!first && roles.includes('Approver') && !isApproverIn(user, landscapeId) && user.authType !== 'email')
+      changes.landscapeChannels = {...(user.landscapeChannels || {}), [landscapeId]: 'email'};
+    if (!first && input.sapUserId !== undefined) {
+      const value = text(input.sapUserId).toUpperCase(), others = {...(user.landscapeSapUsers || {})};
+      if (value) others[landscapeId] = value; else delete others[landscapeId];
+      changes.landscapeSapUsers = others;
+    }
+    await update(user, changes, actor);
     return settled(list(actor, mode));
   }
   async function remove({id}, actor, mode = configuredMode()) {
@@ -126,6 +183,18 @@ function createPeople({commission, mail, publicOrigin}) {
     if (user.authType !== 'local') throw error(409, user.name + ' signs in with company sign-in or by email; there is no TD password to set.');
     sendLink(user, identities.hasPassword(user.id));
     return settled(list(actor, mode));
+  }
+  const landscapeIds = () => registry().list().map(item => item.id);
+  const isApproverIn = (user, landscapeId) => landscape.routes.some(route => landscapeIdOf(route) === landscapeId && (user.permissions?.[route.id] || []).some(value => !['request', 'import'].includes(value)));
+  // Short role tags per landscape: "ERP: Requester", "BW: Approver (email)", "BW: Mover".
+  function landscapeRoles(user) {
+    return registry().list().map(item => {
+      const values = landscape.routes.filter(route => landscapeIdOf(route) === item.id).flatMap(route => user.permissions?.[route.id] || []);
+      const roles = [values.includes('request') && 'Requester', values.some(value => !['request', 'import'].includes(value)) && 'Approver', values.includes('import') && 'Mover'].filter(Boolean);
+      const channel = access.channel(user, item.id);
+      return {landscapeId: item.id, name: item.name, roles, channel, sapUserId: access.sapUserFor(user, item.id), ownSapUser: Boolean(user.landscapeSapUsers?.[item.id]),
+        tags: roles.map(role => item.name + ': ' + role + (role === 'Approver' ? ' (' + (channel === 'td' ? 'in TD' : channel) + ')' : ''))};
+    });
   }
   const roleNames = user => {
     const values = Object.values(user.permissions || {}).flat();
@@ -142,10 +211,12 @@ function createPeople({commission, mail, publicOrigin}) {
       throw error(409, 'Ask another administrator to change your own email or administrator role.');
     const rolesToGrant = {Requester:'requester', Approver:'approver-td', Mover:'mover'};
     const previous = roleNames(user);
+    // With several landscapes, a role added here is given in the first landscape; per-landscape roles are set in
+    // the person's landscape rows (setLandscapeRoles).
     let permissions = Object.fromEntries(Object.entries(user.permissions).map(([route, values]) => [route,
       values.filter(value => selected.includes(value === 'request' ? 'Requester' : value === 'import' ? 'Mover' : 'Approver'))]));
     for (const role of selected) {
-      if (rolesToGrant[role] && !previous.includes(role)) permissions = grant(permissions, rolesToGrant[role]);
+      if (rolesToGrant[role] && !previous.includes(role)) permissions = grant(permissions, rolesToGrant[role], registry().several() ? registry().firstId() : undefined);
     }
     await update(user, {email:text(input.email), sapUserId:text(input.sapUserId), admin:selected.includes('Administrator'), permissions}, actor);
     return settled(list(actor, mode));
@@ -173,8 +244,10 @@ function createPeople({commission, mail, publicOrigin}) {
       (user.authType === 'email' || (mode === 'sso'
         ? (user.authType === 'sso' && user.ssoIssuer === settings.issuer) || (user.ssoLink && user.ssoLink.ssoIssuer === settings.issuer)
         : user.authType === 'local'))).map(user => {
+      const perLandscape = landscapeRoles(user);
       return {id: user.id, name: user.name, email: user.email, login: mode === 'sso' ? user.ssoLink?.login || user.login || '' : '', authType: user.authType, sapUserId: user.sapUserId || '', self: user.id === actor?.id,
         roles: roleNames(user), linkedSso: Boolean(user.ssoLink),
+        ...(registry().several() ? {landscapes: perLandscape, tags: [...(user.admin ? ['Administrator'] : []), ...perLandscape.flatMap(item => item.tags)]} : {}),
         channel: access.channel(user), pendingSignIn: mode === 'sso' && (user.ssoLink ? !user.ssoLink.subject : user.authType === 'sso' && !user.enabled),
         passwordSet: user.authType !== 'local' || identities.hasPassword(user.id), linkPending: links.pending(user.id)};
     });
@@ -186,14 +259,20 @@ function createPeople({commission, mail, publicOrigin}) {
       prdAcr: settings.prdAcr || '', provider: plain.signInProvider(settings.issuer) || 'Company sign-in', host, button: plain.signInLabel(settings.issuer)},
     missingRoutes: people.filter(person => {
       const user = users.find(u => u.id === person.id);
-      return routes().some(route => {
-        const values = user.permissions?.[route.id] || [];
-        return (person.roles.includes('Requester') && !values.includes('request')) ||
-          (person.roles.includes('Approver') && route.approvers.some(role => !values.includes(role)));
+      // Per landscape: a role the person has in a landscape is missing on one of that landscape's enabled routes.
+      return landscapeIds().some(id => {
+        const own = routesOf(id).flatMap(route => user.permissions?.[route.id] || []);
+        const several = registry().several();
+        const requester = several ? own.includes('request') : person.roles.includes('Requester'), approver = several ? own.some(value => !['request', 'import'].includes(value)) : person.roles.includes('Approver');
+        return routesOf(id).some(route => {
+          const values = user.permissions?.[route.id] || [];
+          return (requester && !values.includes('request')) || (approver && route.approvers.some(role => !values.includes(role)));
+        });
       });
     }).map(person => person.id),
-    people, checks: commission.peopleChecks(), policy: access.approvalPolicy()};
+    people, checks: commission.peopleChecks(), policy: access.approvalPolicy(),
+    ...(registry().several() ? {landscapes: registry().list().map(item => ({id: item.id, name: item.name, typeLabel: item.typeLabel, ready: routesOf(item.id).length > 0}))} : {})};
   }
-  return {extend, list, add, setChannel, remove, resend, linkSso, unlinkSso, editProfile, restore};
+  return {extend, list, add, setChannel, setLandscapeRoles, remove, resend, linkSso, unlinkSso, editProfile, restore};
 }
 module.exports = {createPeople};

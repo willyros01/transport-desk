@@ -1,9 +1,17 @@
 'use strict';
 // Plain words for people: routes, times, return codes and the status of a request through its life.
 
+// 0.5.7: with more than one landscape every route and system is named with its landscape ("BW · BWD/100 → BWQ/200");
+// with one landscape nothing changes.
+const registry = () => require('./landscapes.cjs');
+function landscapeName(where) {
+  try { return registry().several() ? registry().nameOf(require('./model.cjs').landscapeIdOf(where)) : ''; } catch { return ''; }
+}
+function systemLabel(target, where = target) { const name = landscapeName(where); return name ? name + ' · ' + target : target; }
 function routeLabel(route) {
   if (!route) return '';
-  return route.from + ' → ' + route.to + (route.forceOnly ? ' (forced return)' : '');
+  const name = landscapeName(route);
+  return (name ? name + ' · ' : '') + route.from + ' → ' + route.to + (route.forceOnly ? ' (forced return)' : '');
 }
 
 // Route ids are internal. Show the route as DEV/100 → QAS/200 wherever a person reads it.
@@ -27,9 +35,11 @@ function codeMeaning(code) {
 }
 
 function resultText(attempt) {
-  if (attempt.code === 0) return 'Imported into ' + attempt.to + ' (' + codeMeaning(0) + ')';
-  if (attempt.code === 4) return 'Imported into ' + attempt.to + ' with warnings (return code 4)';
-  return 'Failed in ' + attempt.to + ' (' + codeMeaning(attempt.code) + ')';
+  const to = attempt.landscapeId ? systemLabel(attempt.to, attempt.landscapeId) : systemLabel(attempt.to);
+  if (attempt.afterImport?.status === 'failed') return attempt.afterImport.text;
+  if (attempt.code === 0) return 'Imported into ' + to + ' (' + codeMeaning(0) + ')';
+  if (attempt.code === 4) return 'Imported into ' + to + ' with warnings (return code 4)';
+  return 'Failed in ' + to + ' (' + codeMeaning(attempt.code) + ')';
 }
 
 function names(list) {
@@ -54,10 +64,11 @@ function clock(value, now = Date.now()) {
  * withdrawn, rejected, imported, warnings, failed, uncertain, importing, waiting, scheduled, due.
  */
 function requestStatus(record, {attempt, operation, approverNames = [], nextRunAt, now = Date.now()} = {}) {
-  const to = record.route.to;
+  const to = systemLabel(record.route.to, record);
   if (attempt) {
     const status = attempt.code === 0 ? 'imported' : attempt.code === 4 ? 'warnings' : 'failed';
-    return {status, statusText: (status === 'failed' ? 'Failed' : 'Imported') + ' · Return code ' + attempt.code, statusAt: attempt.at,
+    if (attempt.afterImport?.status === 'failed') return {status, statusText: 'Failed · Return code ' + attempt.code, statusAt: attempt.at, statusDetail: attempt.afterImport.text + ' TD does not repeat a failed import by itself.', afterImport: attempt.afterImport};
+    return {status, statusText: (status === 'failed' ? 'Failed' : status === 'warnings' ? 'Imported with warnings' : 'Imported') + ' · Return code ' + attempt.code, statusAt: attempt.at,
       statusDetail: status === 'failed' ? 'Ask SAP Basis to check the import log of ' + record.transportId + ' in ' + to + '. TD does not repeat a failed import by itself.' :
         'Imported into ' + to + ' ' + when(attempt.at) + ' (' + codeMeaning(attempt.code) + ').'};
   }
@@ -98,4 +109,4 @@ function signInLabel(issuer) {
   return provider ? 'Sign in with ' + provider : 'Sign in with your company account';
 }
 
-module.exports = {routeLabel, routeName, when, clock, codeMeaning, resultText, requestStatus, names, nameFrom, signInProvider, signInLabel};
+module.exports = {routeLabel, systemLabel, landscapeName, routeName, when, clock, codeMeaning, resultText, requestStatus, names, nameFrom, signInProvider, signInLabel};

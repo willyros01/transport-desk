@@ -6,6 +6,8 @@ const normalize=value=>typeof value==='string'?value.trim().toUpperCase():'';
 const valid=value=>/^[A-Z0-9_./-]{1,12}$/.test(value);
 function exceptions(){return fs.existsSync(file)?read(file):[];}
 function match(user,transport,overrides=exceptions()){
+ // 0.5.7: the requester's SAP user in the transport's landscape (defaults to the main SAP user).
+ if(user&&transport?.landscapeId&&user.landscapeSapUsers)user={...user,sapUserId:require('./access.cjs').sapUserFor(user,transport.landscapeId)};
  if(!user?.enabled||user.authType==='email'||!transport||!valid(normalize(user.sapUserId)))return false;
  const owner=normalize(transport.owner);
  if(!valid(owner))return false;

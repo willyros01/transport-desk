@@ -5,9 +5,13 @@ const {promisify}=require('node:util');
 const vault=require('./vault.cjs');
 const {error}=require('./model.cjs');
 const exec=promisify(execFile);
-function configuration(){return vault.open().sapConnection||{};}
-function publicSettings(){const value=configuration();const {password,...fields}=value;return {...fields,hasPassword:Boolean(password)};}
-function save(input){
+// 0.5.7: one connection per landscape. The first landscape keeps the 0.5.6.5 vault slot "sapConnection".
+const landscapes=()=>require('./landscapes.cjs');
+function configuration(landscapeId){if(landscapes().isFirst(landscapeId))return vault.open().sapConnection||{};return vault.open().landscapeConnections?.[landscapeId]||{};}
+function store(value,landscapeId,vaultValue=vault.open()){if(landscapes().isFirst(landscapeId))vaultValue.sapConnection=value;else{vaultValue.landscapeConnections||={};vaultValue.landscapeConnections[landscapeId]=value;}vault.save(vaultValue);}
+function forget(landscapeId){if(landscapes().isFirst(landscapeId))return;const value=vault.open();if(value.landscapeConnections){delete value.landscapeConnections[landscapeId];vault.save(value);}}
+function publicSettings(landscapeId){const value=configuration(landscapeId);const {password,...fields}=value;return {...fields,hasPassword:Boolean(password)};}
+function save(input,landscapeId){
  const clean=k=>typeof input[k]==='string'?input[k].trim():'';
  const fields=Object.fromEntries(['sid','host','sysnr','client','user','port','jar','nativeDir','sncPartner','sncName','sncLib','gatewayService','programId'].map(k=>[k,clean(k)]));
  fields.sid=fields.sid.toUpperCase();
@@ -15,22 +19,22 @@ function save(input){
  if(input.connectionType&&input.connectionType!=='application')throw error(400,'Only direct application-server RFC is supported.');
  fields.connectionType='application';
  if(!/^[A-Z][A-Z0-9]{2}$/.test(fields.sid)||!/^[a-z0-9.-]+$/i.test(fields.host)||!/^\d{3}$/.test(fields.client)||(fields.connectionType==='application'&&(!/^\d{2}$/.test(fields.sysnr)||!fields.user||fields.user.length>40))||(fields.connectionType==='registered'&&(!/^[a-zA-Z0-9_]{1,32}$/.test(fields.gatewayService)||!/^[A-Za-z0-9_.-]{1,64}$/.test(fields.programId)))||Object.values(fields).some(v=>/[\x00-\x1f]/.test(v)))throw error(400,'Enter the actual SAP SID, host, two-digit system number, three-digit client and technical user.');
- const previous=configuration(),same=previous.host===fields.host&&previous.sysnr===fields.sysnr&&previous.client===fields.client&&previous.user===fields.user;
+ const previous=configuration(landscapeId),same=previous.host===fields.host&&previous.sysnr===fields.sysnr&&previous.client===fields.client&&previous.user===fields.user;
  fields.password=typeof input.password==='string'&&input.password?input.password:same?previous.password:'';
  if((fields.connectionType==='application'&&!fields.password)||fields.password.length>256)throw error(400,'Enter the SAP connection password. Blank retains a password only for the same SAP logon.');
  fields.snc=input.snc===true;
  if(fields.connectionType==='registered'&&!fields.snc)throw error(400,'Registered RFC connections require approved SNC identity protection.');
  if(fields.snc&&(!fields.sncPartner||!fields.sncLib))throw error(400,'SNC needs the partner name and SAP cryptographic-library path supplied by Basis.');
  if(same&&previous.sid===fields.sid&&previous.port===fields.port){fields.routeMappings=previous.routeMappings||[];fields.destinations=previous.destinations||{};}
- const value=vault.open();value.sapConnection=fields;vault.save(value);return publicSettings();
+ store(fields,landscapeId);return publicSettings(landscapeId);
 }
-async function call(request,{as,timeoutMs}={}){
+async function call(request,{as,timeoutMs,landscapeId}={}){
  if(request.operation==='LANDSCAPE'){
-  const cfg=configuration();
-  return {landscape:require('./route-discovery.cjs').landscape(await call({operation:'DISCOVER'}),cfg.routeMappings,cfg.sid,cfg.client)};
+  const cfg=configuration(landscapeId);
+  return {landscape:require('./route-discovery.cjs').landscape(await call({operation:'DISCOVER'},{landscapeId}),cfg.routeMappings,cfg.sid,cfg.client)};
  }
  require('./sap-contract.cjs').input(request);
- let cfg=configuration();
+ let cfg=configuration(landscapeId);
  if(as)cfg={...cfg,...as};
  if(request.target&&['IMPORT','IMPORT_BATCH','IMPORTED','LOG','QUEUE','CAPABILITIES','ADD_QUEUE'].includes(request.operation)&&request.target!==cfg.sid+'/'+cfg.client){
   const dest=cfg.destinations?.[request.target];
@@ -56,7 +60,7 @@ async function call(request,{as,timeoutMs}={}){
 }
 // Plain, safe SAP failure text: names the system, address, user and function; never a password.
 function address(cfg){return cfg.host+':'+(cfg.port||('33'+String(cfg.sysnr||'00').padStart(2,'0')));}
-function lab(cfg){return ['127.0.0.1','localhost'].includes(String(cfg.host).toLowerCase())&&['3300','3301','3302'].includes(String(cfg.port||('33'+cfg.sysnr)));}
+function lab(cfg){return ['127.0.0.1','localhost'].includes(String(cfg.host).toLowerCase())&&['3300','3301','3302','3303','3304','3305'].includes(String(cfg.port||('33'+cfg.sysnr)));}
 function plainMessage(code,cfg,detail={},request={}){
  const system=cfg.sid+'/'+cfg.client,where=address(cfg),fn=detail.function||'the requested function';
  switch(code){
@@ -83,9 +87,9 @@ function plainMessage(code,cfg,detail={},request={}){
 function plainError(code,cfg,detail={},request={}){
  return Object.assign(error(502,plainMessage(code,cfg,detail,request)),{code,plain:true,notDispatched:detail.dispatched===false,sapError:{code,system:cfg.sid+'/'+cfg.client,address:address(cfg),user:cfg.user,function:detail.function||''}});
 }
-async function saveMappings(input,destinationInput=[]){
- const cfg=configuration(),discovery=await call({operation:'DISCOVER'});
- if(JSON.stringify(cfg)!==JSON.stringify(configuration()))throw error(409,'Connection changed during discovery.');
+async function saveMappings(input,destinationInput=[],landscapeId){
+ const cfg=configuration(landscapeId),discovery=await call({operation:'DISCOVER'},{landscapeId});
+ if(JSON.stringify(cfg)!==JSON.stringify(configuration(landscapeId)))throw error(409,'Connection changed during discovery.');
  if(input.some(m=>!m||typeof m.key!=='string'||m.key.length>100))throw error(400,'Invalid route selection.');
  const mappings=input.map(m=>({key:m.key,sourceClient:m.sourceClient,targetClient:m.targetClient,isProduction:m.isProduction,allowReturn:m.allowReturn===true}));
  const layout=require('./route-discovery.cjs').landscape(discovery,mappings,cfg.sid,cfg.client);
@@ -97,10 +101,10 @@ async function saveMappings(input,destinationInput=[]){
   if(cfg.snc&&(!v.sncPartner||typeof v.sncPartner!=='string'))throw error(400,'Confirm the SNC partner for '+target);
   destinations[target]={sid,client,host:v.host,sysnr:v.sysnr,port:v.port||'',sncPartner:v.sncPartner||''};
  }
- const value=vault.open();value.sapConnection={...cfg,routeMappings:mappings,destinations};vault.save(value);
+ store({...cfg,routeMappings:mappings,destinations},landscapeId);
  return layout;
 }
-const ping=()=>call({operation:'PING'});
+const ping=landscapeId=>call({operation:'PING'},{landscapeId});
 // Logs on to another SAP system of the landscape with the same RFC user (setup only); SAP must answer as sid/client.
-const probe=(system,timeoutMs=15000)=>call({operation:'PING'},{as:{sid:system.sid,client:system.client,host:system.host,sysnr:system.sysnr,port:system.port||'',...(system.sncPartner?{sncPartner:system.sncPartner}:{})},timeoutMs});
-module.exports={configuration,publicSettings,save,ping,probe,call,saveMappings,plainMessage};
+const probe=(system,timeoutMs=15000,landscapeId)=>call({operation:'PING'},{as:{sid:system.sid,client:system.client,host:system.host,sysnr:system.sysnr,port:system.port||'',...(system.sncPartner?{sncPartner:system.sncPartner}:{})},timeoutMs,landscapeId});
+module.exports={configuration,publicSettings,save,ping,probe,call,saveMappings,plainMessage,forget};

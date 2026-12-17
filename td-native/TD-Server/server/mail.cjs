@@ -152,7 +152,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
   }
   // Approval emails go only to approvers set to "Email" (email-only approvers always are).
   function eligible(user, record, message, users) {
-    return record && user && mayApprove(user, record) && channel(user) === 'email' && user.email === message.to &&
+    return record && user && mayApprove(user, record) && channel(user, record) === 'email' && user.email === message.to &&
       uniqueAddress(user, users) && record.route.approvers[record.approvals.length] === message.role && emailAllowed(record);
   }
   function records() {
@@ -167,7 +167,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
     for (const record of requests()) {
       if (pendingOverlap.has(record.id) || !emailAllowed(record)) continue;
       const role = record.route.approvers[record.approvals.length];
-      for (const user of users.filter(item => uniqueAddress(item, users) && channel(item) === 'email' && mayApprove(item, record))) {
+      for (const user of users.filter(item => uniqueAddress(item, users) && channel(item, record) === 'email' && mayApprove(item, record))) {
         const id = createHash('sha256').update(JSON.stringify([version, record.id, role, user.id, user.email, 'reply'])).digest('hex');
         const file = path.join(directory, id + '.json');
         const send = mailService && !invalidDemoAddress(user.email);
@@ -292,7 +292,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
       if (record.rejection) decisions.push({entry: record.rejection, index: 'rejection', decision: 'rejected'});
       for (const {entry, index, decision} of decisions) {
         const approver = reachable(entry.actorId);
-        if (!approver || channel(approver) !== 'email') continue;
+        if (!approver || channel(approver, record) !== 'email') continue;
         const next = decision === 'rejected' ? (batched.has(record.id) ?
         'Nothing will be imported for this request. The requester receives the outcomes together when the batch is decided.' :
         'The requester will be notified. Nothing will be imported.') :
@@ -309,7 +309,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
       const participants = new Map();
       for (const invitation of invitations.get(record.id) || []) {
         const user = reachable(invitation.userId);
-        if (user && user.email === invitation.to && channel(user) === 'email' &&
+        if (user && user.email === invitation.to && channel(user, record) === 'email' &&
             user.permissions[record.route.id]?.includes(invitation.role)) participants.set(user.id, user);
       }
       const extra = (user, event, text, audience, sequence) => {
@@ -550,7 +550,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
       const current = batchMessage(item, manifest);
       const approver = current && users.find(user => user.id === current.message.userId);
       if (!current || !approver?.enabled || approver.email !== manifest.recipient ||
-          channel(approver) !== 'email' || !uniqueAddress(approver, users)) throw invalid();
+          channel(approver, current.record) !== 'email' || !uniqueAddress(approver, users)) throw invalid();
       if (sessionUser && sessionUser.id !== approver.id)
         throw error(403, 'This invitation belongs to a different approver. Open it in a private window.');
       return {item, ...current, approver};
@@ -630,7 +630,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
         const current = batchMessage(item, manifest);
         if (!current) return false;
         const user = users.find(person => person.id === current.message.userId);
-        return user?.enabled && (channel(user) === 'td' || eligible(user, current.record, current.message, users));
+        return user?.enabled && (channel(user, current.record) === 'td' || eligible(user, current.record, current.message, users));
       })) return;
       write(receiptFile, {receipt, manifestId: manifest.id, selected, problems, done: false});
     }
@@ -655,7 +655,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
       if (!wasRecorded) {
         const current = batchMessage(item, manifest);
         const user = users.find(person => person.id === saved.userId);
-        if (current && user?.enabled && channel(user) === 'td') {
+        if (current && user?.enabled && channel(user, current.record) === 'td') {
           queueDirect({key: 'in-td-batch:' + manifest.id, to: [saved.to], audience: 'Reply refused', subject: 'You approve in Transport Desk',
             text: 'Your email reply was not used. You approve transports in Transport Desk, under My Approvals: ' + publicOrigin});
           continue;
@@ -700,7 +700,9 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
     if (message.version !== version || message.to.toLowerCase() !== reply.from) return;
     const users = accounts(), user = users.find(item => item.id === message.userId);
     // An approver who now approves in TD gets a plain answer instead of a silent drop; nothing is decided by email.
-    if (user?.enabled && channel(user) === 'td') {
+    // 0.5.7: the channel of the request's landscape (the first landscape: the person's 0.5.6.5 channel).
+    const requestOf = id => { try { return getRequest(id).record; } catch { return null; } };
+    if (user?.enabled && channel(user, requestOf(message.requestId)) === 'td') {
       queueDirect({key: 'in-td:' + message.id, to: [message.to], audience: 'Reply refused', subject: 'You approve in Transport Desk',
         text: 'Your email reply was not used. You approve transports in Transport Desk, under My Approvals: ' + publicOrigin + '\n\nYour administrator set your approvals to "In TD", so TD no longer sends you approval emails and does not accept decisions by email.'});
       return;

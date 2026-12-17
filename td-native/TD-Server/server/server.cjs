@@ -15,6 +15,8 @@ const override = require('./override.cjs');
 const licensing = require('./licensing.cjs');
 const {createCommission} = require('./commission.cjs');
 const plain = require('./plain.cjs');
+const landscapes = require('./landscapes.cjs');
+const connectors = require('./connectors/index.cjs');
 const port = Number(process.env.TD_SERVER_PORT || 8766);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid TD_SERVER_PORT.');
 const address = 'https://127.0.0.1:' + port;
@@ -108,40 +110,55 @@ async function start() {
   if (renewal?.company) companyCertificateWarning(renewal);
 
 
-  async function callDev(operation, fields = {}) {
+  function plainFailure(error) {
+    // Plain SAP errors already name the system and address; keep internal codes out of the text.
+    const message = error.plain ? error.message : (error.code ? error.code + ' · ' : '') + error.message;
+    return Object.assign(model.error(502, message), {code: error.code, notDispatched: error.notDispatched === true, sapError: error.sapError});
+  }
+  // Operation-style call; the connector of the landscape that owns the target or transport answers it.
+  async function callDev(operation, fields = {}, landscapeId) {
     try {
-      return await rfc.call({operation, ...fields});
-    } catch (error) {
-      // Plain SAP errors already name the system and address; keep internal codes out of the text.
-      const message = error.plain ? error.message : (error.code ? error.code + ' · ' : '') + error.message;
-      throw Object.assign(model.error(502, message), {code: error.code, notDispatched: error.notDispatched === true, sapError: error.sapError});
-    }
+      return await rfc.call({operation, ...fields}, landscapeId ? {landscapeId} : undefined);
+    } catch (error) { throw plainFailure(error); }
   }
 
+  // Every landscape is read with its own connector. With one landscape this is exactly 0.5.6.5; with several, a
+  // landscape that does not answer shows its systems as offline and the others go on working.
   let refreshInFlight=null, lastRefresh=0;
   async function refreshBackend(force=true) {
     if(refreshInFlight)return refreshInFlight;
     if(!force&&Date.now()-lastRefresh<5000)return;
-    const identity=backendIdentity();
+    const identity=allIdentities();
     refreshInFlight=(async()=>{
-    const {landscape} = await callDev('LANDSCAPE');
-    const {requests: catalog} = await callDev('CATALOG');
-    const prior = model.snapshot(), queues = {}, systemStatus = {};
-    await Promise.all(landscape.systems.map(async target => {
-      try { const result = await callDev('QUEUE', {target}); queues[target] = result.queue.map(record => record.id); systemStatus[target] = {online: true}; }
-      catch (failure) { queues[target] = prior.queues[target] || []; systemStatus[target] = {online: false, error: failure.message}; }
-    }));
-    if(identity!==backendIdentity())throw model.error(409,'The backend changed during discovery. Refresh the configured connection.');
-    model.syncBackend({landscape, catalog, queues, systemStatus, requiresAssignment: true});
+    const all = landscapes.list().filter((item, index) => index === 0 || require('./sap-connection.cjs').configuration(item.id).routeMappings?.length || connectors.forLandscape(item).setup !== 'abap-rfc');
+    const failures = [];
+    for (const item of all) {
+      try {
+        const connector = connectors.forLandscape(item), ask = async task => { try { return await task(); } catch (error) { throw plainFailure(error); } };
+        const landscape = await ask(() => connector.layout(item));
+        const catalog = await ask(() => connector.catalog(item));
+        const prior = model.snapshot(), queues = {}, systemStatus = {};
+        await Promise.all(landscape.systems.map(async target => {
+          try { const queue = await ask(() => connector.queue(item, target)); queues[target] = queue.map(record => record.id); systemStatus[target] = {online: true}; }
+          catch (failure) { queues[target] = prior.queues[target] || []; systemStatus[target] = {online: false, error: failure.message}; }
+        }));
+        if(identity!==allIdentities())throw model.error(409,'The backend changed during discovery. Refresh the configured connection.');
+        model.syncBackend({landscapeId: item.id, landscape, catalog, queues, systemStatus, requiresAssignment: true});
+      } catch (failure) { failures.push([item, failure]); }
+    }
+    if (failures.length === all.length) throw failures[0][1];
+    for (const [item, failure] of failures) model.markOffline(item.id, failure.message);
     lastRefresh=Date.now();
     })();
     try{return await refreshInFlight;}finally{refreshInFlight=null;}
   }
 
-  function backendIdentity() {
-    const cfg=require('./sap-connection.cjs').configuration();
+  // The SAP connection an import operation was prepared for (per landscape; the first landscape as in 0.5.6.5).
+  function backendIdentity(landscapeId) {
+    const cfg=require('./sap-connection.cjs').configuration(landscapeId);
     return require('node:crypto').createHash('sha256').update(JSON.stringify({sid:cfg.sid,host:cfg.host,sysnr:cfg.sysnr,client:cfg.client,port:cfg.port,destinations:cfg.destinations,user:cfg.user,snc:cfg.snc,sncPartner:cfg.sncPartner})).digest('hex');
   }
+  const allIdentities = () => landscapes.list().map(item => backendIdentity(item.id)).join(':');
 
   // Approved, due, not yet imported and not withdrawn: what the next scheduler run will import.
   function approved(record) {
@@ -175,19 +192,19 @@ async function start() {
   // Import several approved transports for ONE target in one CTS call, in approval order. Each operation is
   // recorded Prepared → Dispatching before the call; anything uncertain becomes Unknown and is never sent again.
   async function importBatch(target, records, trigger, actor) {
-    const results = [], toSend = [];
+    const results = [], toSend = [], landscapeId = model.landscapeIdOf(target);
     for (const record of records) {
       try {
         checkStillValid(record);
-        let operation = model.operationFor(record.id) || model.beginOperation(record.id, backendIdentity());
-        if (operation.backendIdentity !== backendIdentity()) throw model.error(409, record.transportId + ': this operation belongs to a different or older SAP connection. Reconcile its original SAP operation before changing the connection.');
+        let operation = model.operationFor(record.id) || model.beginOperation(record.id, backendIdentity(landscapeId));
+        if (operation.backendIdentity !== backendIdentity(landscapeId)) throw model.error(409, record.transportId + ': this operation belongs to a different or older SAP connection. Reconcile its original SAP operation before changing the connection.');
         if (operation.status === 'EvidenceReceived') { results.push(finish(record, operation, trigger)); continue; }
         if (operation.status !== 'Prepared') throw model.error(409, record.transportId + ': the import result is uncertain. Check it in SAP; TD never sends it again automatically.');
         toSend.push({record, operation});
       } catch (failure) { results.push({transportId: record.transportId, requestId: record.id, error: failure.message}); }
     }
     if (!toSend.length) return results;
-    const batchId = randomUUID(), at = new Date().toISOString(), technicalUser = require('./sap-connection.cjs').configuration().user;
+    const batchId = randomUUID(), at = new Date().toISOString(), technicalUser = require('./sap-connection.cjs').configuration(landscapeId).user;
     for (const [index, item] of toSend.entries()) {
       item.operation = model.updateOperation(item.operation.operationId, {status: 'Dispatching', batchId, batchOrder: index, batchSize: toSend.length,
         initiator: actor ? actor.name + ' (' + actor.id + ')' : 'Transport Desk scheduler', technicalUser, dispatchAt: at, lastError: null});
@@ -195,7 +212,7 @@ async function start() {
     mail.tick();
     let evidence;
     try {
-      evidence = await callDev('IMPORT_BATCH', {target, transportIds: toSend.map(item => item.record.transportId), operationIds: toSend.map(item => item.operation.operationId)});
+      evidence = await callDev('IMPORT_BATCH', {target, transportIds: toSend.map(item => item.record.transportId), operationIds: toSend.map(item => item.operation.operationId)}, landscapeId);
     } catch (failure) {
       for (const item of toSend) {
         // Only when the SAP bridge proves the import call never started may the operation be tried again.
@@ -218,9 +235,13 @@ async function start() {
     return results;
   }
   function finish(record, operation, trigger) {
-    const evidence = operation.evidence;
+    const evidence = operation.evidence, landscape = landscapes.get(landscapes.list().some(item => item.id === model.landscapeIdOf(record)) ? model.landscapeIdOf(record) : undefined);
+    const connector = connectors.forLandscape(landscape);
+    // Type-specific plain explanation (BW after-import step), from the import evidence SAP returned.
+    const explained = connector.afterImport?.(landscape, {code: evidence.code, to: operation.target, evidenceSteps: evidence.steps, message: evidence.message}) || null;
     const job = {operationId: operation.operationId, transportId: operation.transportId, target: operation.target, jobId: operation.operationId, status: 'Completed', code: evidence.code,
-      finishedAt: new Date().toISOString(), steps: evidence.steps.map(row => ({message: row.TRSTEP + ' ' + row.TRTIME + ' ' + row.TARSYSTEM, code: Number(row.RETCODE)}))};
+      finishedAt: new Date().toISOString(), steps: evidence.steps.map(row => (connector.stepText || (r => ({message: r.TRSTEP + ' ' + r.TRTIME + ' ' + r.TARSYSTEM, code: Number(r.RETCODE)})))(row)),
+      ...(landscapes.several() ? {landscapeId: landscape.id} : {}), ...(explained ? {afterImport: explained, message: evidence.message || ''} : {})};
     const attempt = model.finishOperation(record.id, job, trigger, rfc.mode);
     return {...attempt, batchOrder: evidence.batchOrder, batchSize: evidence.batchSize};
   }
@@ -513,7 +534,10 @@ async function start() {
       if (route.startsWith('/api/setup/')) {
         if (!user.admin) throw model.error(403, 'Administrator access required.');
         // Setup screens (0.5.6.5): every Save tests at once; the gates are kept in commission.cjs.
-        if (method === 'GET' && route === '/api/setup/details') return json(response, 200, await setupSteps.details(user));
+        if (method === 'GET' && route === '/api/setup/details') return json(response, 200, await setupSteps.details(user, url.searchParams.get('landscape') || undefined));
+        if (method === 'POST' && route === '/api/setup/landscapes') { const result = setupSteps.addLandscape(data, user); commission.navigate(0, user); return json(response, 200, {...result, status: commission.status()}); }
+        if (method === 'POST' && route === '/api/setup/landscapes/remove') return json(response, 200, setupSteps.removeLandscape(data, user));
+        if (method === 'POST' && route === '/api/setup/landscapes/rename') return json(response, 200, setupSteps.renameLandscape(data, user));
         if (method === 'POST' && route === '/api/setup/wizard') return json(response, 200, commission.navigate(data.to, user));
         if (method === 'POST' && route === '/api/setup/connect') return json(response, 200, await setupSteps.connect(data, user));
         if (method === 'POST' && route === '/api/setup/routes') return json(response, 200, await setupSteps.confirmRoutes(data, user));
@@ -646,6 +670,11 @@ async function start() {
             const updated = await people.setChannel(data, user, mode);
             if (data.id === user.id) auth.followRoleChange(request, user);
             return json(response, 200, {...updated, changed:data.id});
+          }
+          if (route === '/api/admin/people/landscape-roles') {
+            const updated = await people.setLandscapeRoles(data, user, mode);
+            if (data.id === user.id) auth.followRoleChange(request, user);
+            return json(response, 200, {...updated, changed: data.id});
           }
           if (route === '/api/admin/people/edit') {
             const updated = await people.editProfile(data, user, mode);

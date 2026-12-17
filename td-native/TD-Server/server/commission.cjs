@@ -7,6 +7,7 @@ const {storeRoot, read, write, error, landscape} = require('./model.cjs');
 const access = require('./access.cjs');
 const vault = require('./vault.cjs');
 const plain = require('./plain.cjs');
+const landscapes = require('./landscapes.cjs');
 const file = path.join(storeRoot, 'commissioning.json');
 const alertsFile = path.join(storeRoot, 'lock-alerts.json');
 const fingerprintVersion = 2;
@@ -36,7 +37,13 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     const pick = (value, keys) => Object.fromEntries(keys.map(key => [key, value?.[key] ?? null]));
     const sso = require('./sso-config.cjs').settings();
     const {connected, managed, savedCredentials, ...mailbox} = mail.settings();
+    // 0.5.7: the landscape list and each further landscape's connection. Left out for the 0.5.6.5 default (one
+    // landscape "ERP"), so an upgrade keeps the confirmed setup and never pauses operations.
+    const several = landscapes.decisions();
+    const sapOf = id => { const cfg = require('./sap-connection.cjs').configuration(id);
+      return {...pick(cfg, ['sid', 'host', 'sysnr', 'client', 'port', 'user', 'connectionType', 'snc', 'sncPartner', 'sncName', 'sncLib', 'gatewayService', 'programId']), routeMappings: cfg.routeMappings || [], destinations: cfg.destinations || {}}; };
     return {
+      ...(several ? {landscapes: several.map(item => landscapes.isFirst(item.id) ? item : {...item, sap: sapOf(item.id)})} : {}),
       ownershipPolicy: 'sap-owner-v1',
       sap: {...pick(sap, ['sid', 'host', 'sysnr', 'client', 'port', 'user', 'connectionType', 'snc', 'sncPartner', 'sncName', 'sncLib', 'gatewayService', 'programId']),
         routeMappings: sap.routeMappings || [], destinations: sap.destinations || {}},
@@ -54,7 +61,9 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
   function governingUsers() {
     const decisive = permissions => Object.fromEntries(Object.entries(permissions || {}).map(([route, values]) => [route, values.filter(value => value !== 'request')]).filter(([, values]) => values.length));
     return access.accounts().map(user => ({id: user.id, admin: user.admin === true, enabled: (user.requestedEnabled ?? user.enabled) === true, authType: user.authType,
-      email: String(user.email || '').toLowerCase(), sapUserId: user.sapUserId || '', channel: access.channel(user), permissions: decisive(user.permissions)}))
+      email: String(user.email || '').toLowerCase(), sapUserId: user.sapUserId || '', channel: access.channel(user), permissions: decisive(user.permissions),
+      // 0.5.7 per-landscape channel (not the first landscape); only present when set, so 0.5.6.5 people hash as before.
+      ...(user.landscapeChannels && Object.keys(user.landscapeChannels).length ? {channels: user.landscapeChannels} : {})}))
       .filter(user => user.admin || Object.keys(user.permissions).length).sort((a, b) => a.id.localeCompare(b.id));
   }
   const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -108,6 +117,18 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     if (!before) return ['The setup was confirmed by an older version of TD and has changed since.'];
     const out = [];
     const same = key => JSON.stringify(before[key]) === JSON.stringify(after[key]);
+    if (!same('landscapes')) {
+      const names = list => (list || [{id: landscapes.first().id, name: landscapes.first().name}]);
+      const old = names(before.landscapes), now = names(after.landscapes), what = [];
+      for (const item of now) {
+        const was = old.find(entry => entry.id === item.id);
+        if (!was) what.push(item.name + ' was added');
+        else if (was.name !== item.name || was.type !== item.type) what.push(was.name + ' was renamed or changed type');
+        else if (JSON.stringify(was.sap) !== JSON.stringify(item.sap)) what.push('the SAP connection or routes of ' + item.name + ' changed');
+      }
+      for (const item of old) if (!now.some(entry => entry.id === item.id)) what.push(item.name + ' was removed');
+      out.push('The SAP landscapes changed (' + (what.join(', ') || 'details changed') + ').');
+    }
     if (!same('sap')) {
       const fields = ['sid', 'host', 'sysnr', 'client', 'port', 'user', 'snc', 'sncPartner', 'sncName', 'sncLib'].filter(key => JSON.stringify(before.sap?.[key]) !== JSON.stringify(after.sap?.[key]));
       const names = {sid: 'system ID', host: 'host', sysnr: 'system number', client: 'client', port: 'port', user: 'RFC user', snc: 'SNC setting', sncPartner: 'SNC partner', sncName: 'SNC name', sncLib: 'SNC library'};
@@ -180,35 +201,60 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
   }
 
   // The SAP connection as set up (no password): a verified connection stays verified until one of these changes.
-  function sapIdentity() {
-    const sap = require('./sap-connection.cjs').configuration();
+  function sapIdentity(landscapeId) {
+    const sap = require('./sap-connection.cjs').configuration(landscapeId);
     return hash(['sid', 'host', 'sysnr', 'client', 'port', 'user', 'snc', 'sncPartner', 'sncName', 'sncLib', 'routeMappings', 'destinations'].map(key => sap[key] ?? null));
   }
   // Routes and approval rules confirmed in the single route review of "Connect to SAP" (W1). Called only after
   // every chosen SAP system answered and its route mappings were saved.
-  function confirmRoutes({routeIds, approvalRequired: chosen = {}}, actor) {
+  // 0.5.7: per landscape. The routes and approval rules of the other landscapes are kept as they are.
+  function confirmRoutes({routeIds, approvalRequired: chosen = {}}, actor, landscapeId) {
     if (!actor?.admin) throw error(403, 'Administrator access required.');
     const state = load();
     if (state.wizardStep !== 0) throw error(409, 'Open "Connect to SAP" first.');
-    if (!Array.isArray(routeIds) || !routeIds.length || routeIds.some(id => !landscape.routes.some(route => route.id === id))) throw error(400, 'Choose at least one route.');
-    const approvalRequired = {};
+    const id = landscapeId || landscapes.firstId(), mine = route => (route.landscapeId || landscapes.firstId()) === id;
+    if (!Array.isArray(routeIds) || !routeIds.length || routeIds.some(routeId => !landscape.routes.some(route => route.id === routeId && mine(route)))) throw error(400, 'Choose at least one route.');
+    const approvalRequired = {}, before = state.settings.approvalRequired || {};
     for (const route of landscape.routes) {
+      if (!mine(route)) { if (before[route.id] !== undefined) approvalRequired[route.id] = before[route.id]; continue; }
       const required = chosen[route.id] ?? true;
       if (typeof required !== 'boolean') throw error(400, 'Choose whether approval is required for each route.');
       if (route.forceOnly && !required) throw error(400, 'A forced return always needs approval by an independent approver.');
       approvalRequired[route.id] = required;
     }
-    state.settings = {routes: [...new Set(routeIds)], approvalRequired, emailRequired: true};
-    state.sapVerified = sapIdentity(); state.sapVerifiedAt = new Date().toISOString();
+    const others = (state.settings.routes || []).filter(routeId => landscape.routes.some(route => route.id === routeId && !mine(route)));
+    state.settings = {routes: [...new Set([...others, ...routeIds])], approvalRequired, emailRequired: true};
+    if (landscapes.isFirst(id)) { state.sapVerified = sapIdentity(); state.sapVerifiedAt = new Date().toISOString(); }
+    else { state.landscapeVerified = {...state.landscapeVerified, [id]: sapIdentity(id)}; }
     state.checks = []; state.validatedFingerprint = null; state.changedBy = actor.id; state.changedAt = new Date().toISOString();
     state.wizardStep = 1;
     write(file, state); require('./model.cjs').refreshWorkflow(); watch(); return status();
   }
   // What a "Save" on Connect to SAP found (systems and routes to review). No password is kept here.
-  function saveReview(review) { const state = load(); state.sapReview = review; state.sapVerified = null; write(file, state); }
+  function saveReview(review, landscapeId) {
+    const state = load();
+    if (landscapes.isFirst(landscapeId)) { state.sapReview = review; state.sapVerified = null; }
+    else { state.sapReviews = {...state.sapReviews, [landscapeId]: review}; if (state.landscapeVerified) delete state.landscapeVerified[landscapeId]; }
+    write(file, state);
+  }
+  // A landscape removed in Setup: its review, verification and routes leave the setup state.
+  function forgetLandscape(landscapeId) {
+    const state = load();
+    if (state.sapReviews) delete state.sapReviews[landscapeId];
+    if (state.landscapeVerified) delete state.landscapeVerified[landscapeId];
+    const gone = new Set(landscape.routes.filter(route => route.landscapeId === landscapeId).map(route => route.id));
+    state.settings.routes = (state.settings.routes || []).filter(id => !gone.has(id));
+    state.settings.approvalRequired = Object.fromEntries(Object.entries(state.settings.approvalRequired || {}).filter(([id]) => !gone.has(id)));
+    write(file, state); watch();
+  }
+  // Every landscape is connected, its routes confirmed for the connection as it is now.
+  function landscapeReady(id, state = load()) {
+    if (landscapes.isFirst(id)) return Boolean(state.sapVerified && state.sapVerified === sapIdentity());
+    return Boolean(state.landscapeVerified?.[id] && state.landscapeVerified[id] === sapIdentity(id) && (state.settings.routes || []).some(routeId => landscape.routes.some(route => route.id === routeId && route.landscapeId === id)));
+  }
   function sapReady(state = load()) {
     const enabled = state.settings.routes || [];
-    return Boolean(state.sapVerified && state.sapVerified === sapIdentity() && enabled.length && enabled.every(id => landscape.routes.some(route => route.id === id)));
+    return Boolean(landscapes.list().every(item => landscapeReady(item.id, state)) && enabled.length && enabled.every(id => landscape.routes.some(route => route.id === id)));
   }
   const enabledRoutes = (state = load()) => landscape.routes.filter(route => state.settings.routes?.includes(route.id));
   // People gate: a named administrator, and for every enabled route a requester with an SAP user and an
@@ -270,6 +316,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
   async function sapProblem(routes) {
     try {
       await backend.call({operation: 'PING'});
+      for (const item of landscapes.list().slice(1)) if (routes.some(route => route.landscapeId === item.id)) await backend.call({operation: 'PING'}, {landscapeId: item.id});
       for (const target of new Set(routes.flatMap(route => [route.from, route.to]))) await backend.call({operation: 'QUEUE', target});
       return null;
     } catch (failure) { return failure.message; }
@@ -325,7 +372,8 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
   // run in delivery order (DEV -> QAS, then QAS -> PRD), each recorded as a proof for the current setup.
   let proving = false, proofRun = null;
   function deliveryOrder(routes) {
-    const depth = new Map(landscape.systems.filter(system => system.split('/')[0] === landscape.entry).map(system => [system, 0]));
+    const entries = new Set([landscape.entry, ...landscapes.list().map(item => require('./model.cjs').landscapePart(item.id)?.entry).filter(Boolean)]);
+    const depth = new Map(landscape.systems.filter(system => entries.has(system.split('/')[0])).map(system => [system, 0]));
     for (let changed = true; changed;) {
       changed = false;
       for (const route of landscape.routes) if (!route.forceOnly && depth.has(route.from) && !depth.has(route.to)) { depth.set(route.to, depth.get(route.from) + 1); changed = true; }
@@ -335,13 +383,14 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
   }
   // A test import proves one route for one SAP connection: it stays valid until that route or the SAP connection
   // changes, so a change elsewhere (people, mailbox) never asks for the test imports again.
-  const routeKey = route => hash([sapIdentity(), route.id, route.from, route.to, Boolean(route.forceOnly)]);
+  const routeKey = route => hash([sapIdentity(landscapes.isFirst(route.landscapeId) ? undefined : route.landscapeId), route.id, route.from, route.to, Boolean(route.forceOnly)]);
   const proven = (state, route) => Boolean(state.proofs?.some(p => p.routeId === route.id && p.routeKey === routeKey(route) && p.code < 8));
   // A released transport waiting in the target queue of the first route still to prove (lab: DEVK900101).
   // The administrator's own released transports come first.
   function proofProposal(actor) {
     const state = load(), ordered = deliveryOrder(enabledRoutes(state));
-    const pending = ordered.filter(route => !proven(state, route));
+    // One test transport proves the routes of one landscape; the next landscape's routes are proposed afterwards.
+    const unproven = ordered.filter(route => !proven(state, route)), pending = unproven.filter(route => route.landscapeId === unproven[0]?.landscapeId);
     const out = {routes: ordered.map(route => ({id: route.id, label: plain.routeLabel(route), to: route.to, proven: proven(state, route)})), pending: pending.map(route => route.id), transports: [], transportId: ''};
     if (!pending.length) return out;
     const snapshot = require('./model.cjs').snapshot(), first = pending[0];
@@ -490,7 +539,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
   }
   const watcher = setInterval(watch, envMs('TD_LOCK_WATCH_MS', 5000));
   watcher.unref?.();
-  return {status, validate, prove, provePlan, proofProposal, complete, navigate, next, confirmRoutes, saveReview, peopleChecks, wizard,
+  return {status, validate, prove, provePlan, proofProposal, complete, navigate, next, confirmRoutes, saveReview, forgetLandscape, landscapeReady, peopleChecks, wizard,
     startup: startupAttempt, operational, assertOperational, lockReason, watch, decisions,
     routeEnabled: id => load().settings.routes?.includes(id) === true};
 }

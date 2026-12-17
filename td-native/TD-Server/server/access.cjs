@@ -21,7 +21,26 @@ function accounts() { return read(accessFile).users; }
 function bootstrapRequired() { return !accounts().some(user => user.admin && user.enabled); }
 function permitted(user, route, permission) { return Boolean(user?.enabled && user.permissions[route]?.includes(permission)); }
 // Approvers decide either by email or in TD, never both. Email-only approvers have no TD account.
-function channel(user) { return user?.authType === 'email' ? 'email' : user?.approvalChannel === 'email' ? 'email' : 'td'; }
+// 0.5.7: the channel is set per landscape. `where` is a landscape id, a request or a route; without it (or for the
+// first landscape) the person's 0.5.6.5 channel applies. Channel values are a string enum ('email', 'td'; more later).
+const landscapeOf = where => !where ? null : typeof where === 'string' ? where : require('./model.cjs').landscapeIdOf(where);
+function channel(user, where) {
+  if (user?.authType === 'email') return 'email';
+  const id = landscapeOf(where), own = id && !require('./landscapes.cjs').isFirst(id) ? user?.landscapeChannels?.[id] : null;
+  const value = own || user?.approvalChannel;
+  return value === 'email' ? 'email' : typeof value === 'string' && value && value !== 'td' && CHANNELS.includes(value) ? value : 'td';
+}
+const CHANNELS = ['email', 'td'];
+// The person's SAP user in a landscape: its own SAP user ID there, else the main SAP user ID.
+function sapUserFor(user, where) {
+  const id = landscapeOf(where);
+  return (id && user?.landscapeSapUsers?.[id]) || user?.sapUserId || '';
+}
+// The landscapes in which a person has any role (administrators: all).
+function landscapesOf(user) {
+  const ids = new Set(landscape.routes.filter(route => (user?.permissions?.[route.id] || []).length).map(route => route.landscapeId));
+  return require('./landscapes.cjs').list().map(item => item.id).filter(id => user?.admin || ids.has(id));
+}
 // Eligible for the current approval step (independent of the channel).
 function mayApprove(user, record) {
   const next = record.route.approvers[record.approvals.length];
@@ -29,7 +48,7 @@ function mayApprove(user, record) {
     user.id !== record.requesterId && !record.approvals.some(item => item.actorId === user.id);
 }
 // May decide in TD (My Approvals): only approvers set to "In TD".
-function canReview(user, record) { return channel(user) === 'td' && mayApprove(user, record); }
+function canReview(user, record) { return channel(user, record) === 'td' && mayApprove(user, record); }
 function canSee(user, record) {
   return user.admin || record.requesterId === user.id || ['import', ...record.route.approvers].some(role => permitted(user, record.route.id, role));
 }
@@ -131,7 +150,17 @@ async function saveUser(input, actor, {bootstrap = false} = {}) {
   if (JSON.stringify(read(accessFile))!==JSON.stringify(state)) throw error(409, "Accounts changed during verification. Retry the edit.");
   const enabled = authType === 'sso' && verified.verification === 'pending-sso' ? false : input.enabled;
   const approvalChannel = authType === 'email' ? 'email' : input.approvalChannel === 'email' ? 'email' : input.approvalChannel === 'td' ? 'td' : existing?.approvalChannel || 'td';
+  // Per landscape (not the first): SAP user ID and approval channel. Empty values are left out.
+  const known = new Set(require('./landscapes.cjs').list().map(item => item.id));
+  const perLandscape = (value, check, fallback = {}) => {
+    const source = value === undefined ? fallback : value;
+    if (!source || typeof source !== 'object' || Array.isArray(source)) throw error(400, 'Choose valid per-landscape settings.');
+    return Object.fromEntries(Object.entries(source).filter(([key, item]) => known.has(key) && !require('./landscapes.cjs').isFirst(key) && item).map(([key, item]) => [key, check(item, key)]));
+  };
+  const landscapeSapUsers = perLandscape(input.landscapeSapUsers, item => { const v = ownership.normalize(item); if (!ownership.valid(v) || authType === 'email') throw error(400, 'Enter a valid SAP user ID (1–12 characters) for each landscape.'); return v; }, existing?.landscapeSapUsers);
+  const landscapeChannels = authType === 'email' ? {} : perLandscape(input.landscapeChannels, item => { if (!CHANNELS.includes(item)) throw error(400, 'Choose Email or In TD.'); return item; }, existing?.landscapeChannels);
   const user = {id, sapUserId, name: verified.name || name, authType, emailOnly: authType === 'email', approvalChannel,
+    ...(Object.keys(landscapeSapUsers).length ? {landscapeSapUsers} : {}), ...(Object.keys(landscapeChannels).length ? {landscapeChannels} : {}),
     ...verified, ...(existing?.ssoLink ? {ssoLink: existing.ssoLink} : {}), email, requestedEnabled: input.enabled, enabled, permissions, admin: input.admin,
     revision: require('node:crypto').randomUUID(), updatedBy: actor?.id || 'first-administrator', updatedAt: new Date().toISOString()};
   if (bootstrap && (existing || !input.admin || !input.enabled || authType !== 'local' || !bootstrapRequired())) throw error(409, 'First setup creates one enabled local administrator. Add verified company identities after signing in.');
@@ -167,6 +196,6 @@ function resolveSso(claims) {
   if (typeof claims.name === 'string' && claims.name.length <= 80) user.name = claims.name;
   user.revision = require('node:crypto').randomUUID(); write(accessFile, state); return user;
 }
-module.exports = {initializeAccess, accounts, addressOk, bootstrapRequired, permitted, channel, mayApprove, canReview, canSee, configuration, saveUser,
+module.exports = {initializeAccess, accounts, addressOk, bootstrapRequired, permitted, channel, sapUserFor, landscapesOf, CHANNELS, mayApprove, canReview, canSee, configuration, saveUser,
   approvalPolicy, saveApprovalPolicy, emailSettings, resolveSso, linkSso, unlinkSso};
 Object.defineProperty(module.exports, 'routeIds', {get: () => landscape.routes.map(route => route.id)});

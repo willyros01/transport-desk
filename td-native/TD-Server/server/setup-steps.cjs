@@ -20,7 +20,7 @@ function createSetupSteps({commission, refreshBackend, mail}) {
   // Where another SAP system of the landscape answers. Saved addresses are tried first; on this computer (127.0.0.1) the usual system numbers are tried too. A system only counts when it
   // answers as the expected SID and client, so a guess can never connect TD to the wrong system. On a company
   // network TD does not guess (a guessed logon could count against the RFC user's failed-logon limit).
-  async function locate(system, cfg, known = []) {
+  async function locate(system, cfg, known = [], landscapeId) {
     const target = system.sid + '/' + system.client;
     if (!clientOk(system.client)) return {...system, host: system.host || cfg.host, sysnr: system.sysnr || '', port: system.port || '', reachable: false, needs: 'client',
       message: 'Enter the client of ' + system.sid + ' (three digits).'};
@@ -34,7 +34,7 @@ function createSetupSteps({commission, refreshBackend, mail}) {
     }
     if (!tries.length) return {...system, host: system.host || cfg.host, sysnr: system.sysnr || '', port: system.port || '', reachable: false, needs: 'address',
       message: 'Enter the address of SAP system ' + target + '.'};
-    const results = await Promise.all(tries.map(item => sap().probe({...system, ...item}, 12000).then(() => true, failure => failure.message)));
+    const results = await Promise.all(tries.map(item => sap().probe({...system, ...item}, 12000, landscapeId).then(() => true, failure => failure.message)));
     const found = results.findIndex(result => result === true);
     if (found >= 0) return {...system, host: tries[found].host, sysnr: pad2(tries[found].sysnr), port: String(tries[found].port || ''), reachable: true, needs: '', message: ''};
     const explicit = known.length ? results[0] : 'TD could not find SAP system ' + target + ' on ' + cfg.host + '. Enter its address.';
@@ -52,19 +52,31 @@ function createSetupSteps({commission, refreshBackend, mail}) {
     });
   }
 
+  // 0.5.7: input.landscapeId chooses the landscape (default: the first landscape, as in 0.5.6.5).
+  const landscapeOf = input => { const id = typeof input?.landscapeId === 'string' && input.landscapeId ? input.landscapeId : undefined; return landscapes().get(id).id; };
+  const landscapes = () => require('./landscapes.cjs');
+  const reviewOf = id => landscapes().isFirst(id) ? commission.status().sapReview : commission.status().sapReviews?.[id];
   async function connect(input, actor) {
     requireAdmin(actor); requireScreen(0, 'Connect to SAP');
+    const landscapeId = landscapeOf(input), connector = require('./connectors/index.cjs').forLandscape(landscapes().get(landscapeId));
+    if (connector.setup !== 'abap-rfc') throw error(409, 'This landscape type is set up with its own connection screen.');
     const fields = Object.fromEntries(['sid', 'host', 'sysnr', 'client', 'port', 'user', 'password', 'sncPartner', 'sncName', 'sncLib'].map(key => [key, typeof input[key] === 'string' ? input[key].trim() : '']));
     fields.sid = fields.sid.toUpperCase(); fields.snc = input.snc === true;
     if (/^\d$/.test(fields.sysnr)) fields.sysnr = pad2(fields.sysnr);
-    sap().save(fields);
-    commission.saveReview(null); // a changed connection is tested again and its routes reviewed again
-    try { await sap().ping(); }
+    // Landscapes never share SAP systems: each has its own transport domain.
+    for (const other of landscapes().list()) if (other.id !== landscapeId && sap().configuration(other.id).sid === fields.sid)
+      throw error(409, 'SAP system ' + fields.sid + ' already belongs to landscape ' + other.name + '. Enter the first system of this landscape (for example its development system).');
+    sap().save(fields, landscapeId);
+    commission.saveReview(null, landscapeId); // a changed connection is tested again and its routes reviewed again
+    try { await sap().ping(landscapeId); }
     catch (failure) { throw error(failure.status === 400 ? 400 : 502, failure.message); }
-    const found = await sap().call({operation: 'DISCOVER'});
+    const found = await sap().call({operation: 'DISCOVER'}, {landscapeId});
     const candidates = require('./route-discovery.cjs').candidates(found);
     if (!candidates.length) throw error(409, 'SAP answered, but no transport routes were found in its transport management (STMS). Ask SAP Basis to check the transport routes.');
-    const cfg = sap().configuration();
+    const taken = new Map(landscapes().list().filter(other => other.id !== landscapeId).flatMap(other => (require('./model.cjs').landscapePart(other.id)?.systems || []).map(system => [system.split('/')[0], other.name])));
+    const shared = [...new Set(candidates.flatMap(item => [item.from, item.to]))].find(sid => taken.has(sid));
+    if (shared) throw error(409, 'SAP system ' + shared + ' already belongs to landscape ' + taken.get(shared) + '. Each landscape needs its own SAP systems (its own transport domain).');
+    const cfg = sap().configuration(landscapeId);
     const clientsOf = sid => sid === cfg.sid ? [cfg.client] : [...new Set([
       ...candidates.filter(item => item.from === sid && item.sourceClient).map(item => item.sourceClient),
       ...candidates.filter(item => item.to === sid && item.targetClient).map(item => item.targetClient),
@@ -75,19 +87,20 @@ function createSetupSteps({commission, refreshBackend, mail}) {
       const clients = clientsOf(sid);
       return (clients.length ? clients : ['']).map(client => {
         const known = [cfg.destinations?.[sid + '/' + client]].filter(Boolean);
-        return locate({key: sid + (client ? '/' + client : ''), sid, client}, cfg, known);
+        return locate({key: sid + (client ? '/' + client : ''), sid, client}, cfg, known, landscapeId);
       });
     }));
-    const review = {entry: cfg.sid + '/' + cfg.client, systems, routes, at: new Date().toISOString()};
-    commission.saveReview(review);
-    return {review, connection: sap().publicSettings()};
+    const review = {entry: cfg.sid + '/' + cfg.client, systems, routes, at: new Date().toISOString(), landscapeId};
+    commission.saveReview(review, landscapeId);
+    return {review, connection: sap().publicSettings(landscapeId), landscapeId};
   }
 
   async function confirmRoutes(input, actor) {
     requireAdmin(actor); requireScreen(0, 'Connect to SAP');
-    const review = commission.status().sapReview;
+    const landscapeId = landscapeOf(input);
+    const review = reviewOf(landscapeId);
     if (!review) throw error(409, 'Save the SAP connection first.');
-    const cfg = sap().configuration();
+    const cfg = sap().configuration(landscapeId);
     const choice = new Map((Array.isArray(input.routes) ? input.routes : []).map(item => [item?.key, item]));
     const typed = new Map((Array.isArray(input.systems) ? input.systems : []).map(item => [item?.key, item]));
     const text = value => typeof value === 'string' ? value.trim() : '';
@@ -106,36 +119,37 @@ function createSetupSteps({commission, refreshBackend, mail}) {
         sourceClient: route.sourceClient || systemOf(route.from)?.client || '', targetClient: route.targetClient || systemOf(route.to)?.client || ''};
     });
     const used = routes.filter(route => route.use);
-    const keep = ok => { commission.saveReview({...review, systems: systems.map(({changed, ...item}) => item), routes: routes.map(route => ({...route}))}); return ok; };
+    const keep = ok => { commission.saveReview({...review, systems: systems.map(({changed, ...item}) => item), routes: routes.map(route => ({...route}))}, landscapeId); return ok; };
     if (!used.length) throw error(400, 'Choose at least one route.');
     const needed = systems.filter(system => used.some(route => route.from === system.sid || route.to === system.sid));
     const checked = await Promise.all(needed.map(system => {
       if (!clientOk(system.client)) return {...system, reachable: false, needs: 'client', message: 'Enter the client of ' + system.sid + ' (three digits).'};
-      if (!system.host || !/^\d{2}$/.test(system.sysnr)) return locate(system, cfg, []);
-      return sap().probe(system, 15000).then(() => ({...system, reachable: true, needs: '', message: ''}), failure => ({...system, reachable: false, needs: 'address', message: failure.message}));
+      if (!system.host || !/^\d{2}$/.test(system.sysnr)) return locate(system, cfg, [], landscapeId);
+      return sap().probe(system, 15000, landscapeId).then(() => ({...system, reachable: true, needs: '', message: ''}), failure => ({...system, reachable: false, needs: 'address', message: failure.message}));
     }));
     for (const item of checked) Object.assign(systems.find(system => system.key === item.key), item);
     const failing = checked.filter(item => !item.reachable);
     if (failing.length) {
       keep();
-      return {ok: false, message: failing.map(item => item.message).join(' '), review: commission.status().sapReview};
+      return {ok: false, message: failing.map(item => item.message).join(' '), review: reviewOf(landscapeId)};
     }
     const missingClient = used.find(route => !clientOk(route.sourceClient) || !clientOk(route.targetClient));
     if (missingClient) throw error(400, 'Enter the clients for ' + missingClient.from + ' → ' + missingClient.to + '.');
     keep();
     const mappings = used.map(route => ({key: route.key, sourceClient: route.sourceClient, targetClient: route.targetClient, isProduction: route.production === true, allowReturn: route.allowReturn === true}));
     const destinations = needed.map(system => ({target: system.sid + '/' + system.client, host: system.host, sysnr: system.sysnr, port: system.port || '', sncPartner: ''}));
-    await sap().saveMappings(mappings, destinations);
+    await sap().saveMappings(mappings, destinations, landscapeId);
     await refreshBackend();
-    const capabilities = await sap().call({operation: 'CAPABILITIES'});
-    if (!capabilities.checks?.LANDSCAPE || !capabilities.checks?.CATALOG || !capabilities.checks?.QUEUE || !landscape.routes.length)
+    const capabilities = await sap().call({operation: 'CAPABILITIES'}, {landscapeId});
+    const mine = landscape.routes.filter(route => route.landscapeId === landscapeId);
+    if (!capabilities.checks?.LANDSCAPE || !capabilities.checks?.CATALOG || !capabilities.checks?.QUEUE || !mine.length)
       throw error(409, 'SAP answered, but TD cannot read the transport landscape, catalog or import queues with user ' + cfg.user + '. Ask SAP Basis to check the RFC authorizations.' + (capabilities.pending?.length ? ' Missing: ' + capabilities.pending.join(', ') + '.' : ''));
     const approvalRequired = {};
-    for (const route of landscape.routes) {
+    for (const route of mine) {
       const base = used.find(item => route.from === item.from + '/' + item.sourceClient && route.to === item.to + '/' + item.targetClient);
       approvalRequired[route.id] = route.forceOnly ? true : base ? base.approval !== false : true;
     }
-    return {ok: true, status: commission.confirmRoutes({routeIds: landscape.routes.map(route => route.id), approvalRequired}, actor)};
+    return {ok: true, status: commission.confirmRoutes({routeIds: mine.map(route => route.id), approvalRequired}, actor, landscapeId)};
   }
 
   // ---- People ---------------------------------------------------------------------------------------------
@@ -179,9 +193,24 @@ function createSetupSteps({commission, refreshBackend, mail}) {
   }
 
   // ---- What each screen shows ----------------------------------------------------------------------------
-  async function details(actor) {
+  // Setup list of landscapes: name, type, systems in delivery order, connected or not.
+  function landscapeList() {
+    const status = commission.status();
+    return landscapes().list().map(item => {
+      const part = require('./model.cjs').landscapePart(item.id), cfg = sap().configuration(item.id);
+      const routes = (part?.routes || []).filter(route => commission.routeEnabled(route.id) && !route.forceOnly);
+      const chain = [part?.systems.find(system => system.startsWith(part.entry + '/'))].filter(Boolean);
+      for (let next; (next = routes.find(route => route.from === chain.at(-1) && !chain.includes(route.to)));) chain.push(next.to);
+      return {id: item.id, name: item.name, type: item.type, typeLabel: item.typeLabel, first: landscapes().isFirst(item.id),
+        systems: chain.map(system => system.split('/')[0]), production: routes.filter(route => route.isProduction).map(route => route.to.split('/')[0]),
+        connected: commission.landscapeReady(item.id), host: cfg.host || '', entry: cfg.sid ? cfg.sid + '/' + cfg.client : '',
+        reviewed: Boolean(landscapes().isFirst(item.id) ? status.sapReview : status.sapReviews?.[item.id])};
+    });
+  }
+  async function details(actor, landscapeId) {
     requireAdmin(actor);
-    const out = {connection: sap().publicSettings(), review: commission.status().sapReview || null,
+    const id = landscapes().list().some(item => item.id === landscapeId) ? landscapeId : landscapes().firstId();
+    const out = {landscapeId: id, landscapes: landscapeList(), types: landscapes().types(), connection: sap().publicSettings(id), review: reviewOf(id) || null,
       mail: {settings: mail.settings(), verification: mail.verification(), inboxError: mail.incoming()?.error || null}};
     if (commission.wizard().step === 3) {
       try { await refreshBackend(false); } catch {}
@@ -190,6 +219,30 @@ function createSetupSteps({commission, refreshBackend, mail}) {
     return out;
   }
 
-  return {connect, confirmRoutes, people, saveMail, sendTest, mailStatus, details};
+  // Add, rename or remove a landscape (Setup "Connect to SAP"). Each is a setup decision: operations pause until
+  // an administrator confirms the setup again (only real changes; opening the list never pauses anything).
+  function addLandscape(input, actor) {
+    requireAdmin(actor);
+    const record = landscapes().add(input, actor);
+    commission.watch();
+    return {added: record.id, landscapes: landscapeList(), status: commission.status()};
+  }
+  function removeLandscape(input, actor) {
+    requireAdmin(actor);
+    const id = landscapeOf(input);
+    landscapes().remove(id, actor);
+    commission.forgetLandscape(id);
+    require('./model.cjs').dropLandscape(id);
+    sap().forget(id);
+    commission.watch();
+    return {removed: id, landscapes: landscapeList(), status: commission.status()};
+  }
+  function renameLandscape(input, actor) {
+    requireAdmin(actor);
+    landscapes().rename(landscapeOf(input), input, actor);
+    commission.watch();
+    return {landscapes: landscapeList(), status: commission.status()};
+  }
+  return {connect, confirmRoutes, people, saveMail, sendTest, mailStatus, details, landscapeList, addLandscape, removeLandscape, renameLandscape};
 }
 module.exports = {createSetupSteps};

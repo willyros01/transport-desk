@@ -8,7 +8,26 @@ const requestDir = path.resolve(process.env.TRANSPORT_DESK_REQUEST_DIR || path.j
 const requestsDir = path.join(requestDir, 'requests');
 const tmsFile = path.join(requestDir, 'dummy-tms.json');
 
+// 0.5.7: several landscapes. `landscape` stays the one object every module reads: the union of all landscapes
+// (entry = the first landscape's entry system; systems and routes of every landscape, each route tagged with its
+// landscapeId). With one landscape it is exactly the 0.5.6.5 landscape. Each landscape's own part is in `parts`.
 const landscape = {entry:null,systems:[],routes:[]};
+const parts = {};
+const registry = () => require('./landscapes.cjs');
+function tag(layout, landscapeId) {
+  return {...layout, routes: (layout.routes || []).map(route => ({...route, landscapeId}))};
+}
+function rebuild() {
+  const order = registry().list().map(item => item.id);
+  for (const id of Object.keys(parts)) if (!order.includes(id)) delete parts[id];
+  const present = order.filter(id => parts[id]);
+  const firstPart = parts[order[0]];
+  landscape.entry = firstPart ? firstPart.entry : present.length ? parts[present[0]].entry : null;
+  landscape.systems = present.length === 1 ? parts[present[0]].systems : present.flatMap(id => parts[id].systems);
+  landscape.routes = present.flatMap(id => parts[id].routes);
+  applyWorkflow(landscape);
+  for (const id of present) parts[id].routes = landscape.routes.filter(route => route.landscapeId === id);
+}
 function applyWorkflow(layout) {
   const file = path.join(requestDir, 'commissioning.json');
   const policy = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).settings?.approvalRequired || {} : {};
@@ -23,11 +42,13 @@ const samples = [
   {id: 'DEVK900102', description: 'Sales configuration update'},
   {id: 'DEVK900103', description: 'Dictionary activation test'}
 ];
+let migrateOnInitialize = false;
 if (fs.existsSync(tmsFile)) {
   const existing = JSON.parse(fs.readFileSync(tmsFile, 'utf8'));
-  if (existing.landscape) Object.assign(landscape, existing.landscape);
+  if (existing.landscapes) for (const [id, layout] of Object.entries(existing.landscapes)) parts[id] = tag(layout, id);
+  else if (existing.landscape) { parts[registry().firstId()] = tag(existing.landscape, registry().firstId()); migrateOnInitialize = true; }
 }
-applyWorkflow(landscape);
+rebuild();
 
 function error(status, message) {
   return Object.assign(new Error(message), {status});
@@ -47,6 +68,31 @@ function initialize() {
       catalog: [], operations: [], attempts: []
     });
   }
+  registry().list();
+  // Upgrade from 0.5.6.5 (backup already taken by landscapes.cjs): the one landscape becomes the first landscape.
+  if (migrateOnInitialize) {
+    const state = read(tmsFile), first = registry().firstId();
+    state.landscapes = {[first]: parts[first]};
+    for (const item of state.catalog || []) item.landscapeId ||= first;
+    write(tmsFile, state); migrateOnInitialize = false;
+  }
+}
+// Which landscape a request, route, target system or transport belongs to (old records: the first landscape).
+function landscapeIdOf(item) {
+  const first = registry().firstId();
+  if (!item) return first;
+  if (typeof item === 'string') {
+    if (/^[A-Z][A-Z0-9]{2}\/\d{3}$/.test(item)) return Object.keys(parts).find(id => parts[id].systems.includes(item)) || first;
+    return landscape.routes.find(route => route.id === item)?.landscapeId || first;
+  }
+  const route = item.route || item;
+  return route.landscapeId || landscape.routes.find(entry => entry.id === route.id)?.landscapeId ||
+    (route.to ? landscapeIdOf(route.to) : first);
+}
+function landscapeSystems() { return Object.fromEntries(Object.entries(parts).map(([id, part]) => [id, part.systems])); }
+function landscapePart(id) { return parts[id] || null; }
+function catalogLandscape(transportId) {
+  try { return read(tmsFile).catalog?.find(item => item.id === transportId)?.landscapeId; } catch { return undefined; }
 }
 
 function requests() {
@@ -69,6 +115,8 @@ function submit(input, requester, scopes, requestBatch) {
   }
   if (!scopes.includes(route.id)) throw error(403, 'You cannot request this route.');
   const transport = read(tmsFile).catalog?.find(item => item.id === input.transportId);
+  // The requester's SAP user in this landscape (defaults to their main SAP user).
+  requester = {...requester, sapUserId: require('./access.cjs').sapUserFor(requester, route.landscapeId)};
   if (!require('./ownership.cjs').match(requester, transport)) throw error(403, 'Only the mapped SAP transport owner or an explicitly authorized exception requester may submit this transport.');
   if (!['Released','Released (protected)'].includes(transport.status)) throw error(409,'Release the transport in SAP before submitting.');
   if (read(tmsFile).systemStatus?.[route.to]?.online!==true) throw error(409,'Destination queue is unavailable; retry after reconnection.');
@@ -141,7 +189,7 @@ function importRequest(id, trigger, code, connectionMode) {
   const {transportId, route} = record;
   const at = new Date().toISOString();
   const result = code === 0 ? 'Imported' : code === 4 ? 'Imported with warnings' : 'Failed';
-  const attempt = {requestId: id, transportId, from: route.from, to: route.to, entry: landscape.entry, connectionMode, trigger, at, code, result,
+  const attempt = {requestId: id, transportId, from: route.from, to: route.to, entry: parts[landscapeIdOf(record)]?.entry ?? landscape.entry, connectionMode, trigger, at, code, result,
     steps: [
       {at, message: 'DEV returned a simulated import result (' + connectionMode + ').', code: 0},
       {at, message: 'TMS checked the route and target import queue.', code: 0},
@@ -165,23 +213,47 @@ function snapshot() {
     ...state, requests: requests()};
 }
 
-function syncBackend({landscape: next, catalog, queues, systemStatus, requiresAssignment = true}) {
+function syncBackend({landscapeId, landscape: next, catalog, queues, systemStatus, requiresAssignment = true}) {
   const state = read(tmsFile);
+  landscapeId ||= registry().firstId();
   if (!next || !Array.isArray(next.systems) || !Array.isArray(next.routes) || !Array.isArray(catalog)) throw error(502, 'The backend returned an invalid landscape.');
   const expected = new Set(next.systems);
   if (next.systems.some(s => !/^[A-Z][A-Z0-9]{2}\/\d{3}$/.test(s)) || next.routes.some(r => !expected.has(r.from) || !expected.has(r.to) || !Array.isArray(r.approvers))) throw error(502, 'The backend landscape contains invalid systems or routes.');
-  next = applyWorkflow(next);
+  // Landscapes never share an SAP system: each has its own transport domain.
+  const clash = Object.entries(parts).find(([id, part]) => id !== landscapeId && part.systems.some(system => expected.has(system)));
+  if (clash) throw error(409, 'SAP system ' + clash[1].systems.find(system => expected.has(system)) + ' already belongs to landscape ' + registry().nameOf(clash[0]) + '. Each landscape needs its own SAP systems.');
+  const previous = parts[landscapeId]?.systems || [];
+  parts[landscapeId] = tag(next, landscapeId); rebuild();
   // SAP's catalog read gives no release time, so TD keeps when it first saw each transport released.
   const seen = state.releasedSeen || {}, now = new Date().toISOString();
   for (const item of catalog) if (/^Released/.test(item.status || '') && !seen[item.id]) seen[item.id] = now;
   state.releasedSeen = seen;
-  state.landscape = next; state.catalog = catalog.map(item => ({...item, requiresAssignment, ...(seen[item.id] ? {releasedAt: seen[item.id]} : {})}));
-  state.queues = queues; state.systemStatus = systemStatus;
-  write(tmsFile, state); Object.assign(landscape, next);
+  const first = registry().firstId(), mine = item => (item.landscapeId || first) === landscapeId;
+  state.landscape = {...landscape}; state.landscapes = {...parts};
+  state.catalog = [...(state.catalog || []).filter(item => !mine(item)), ...catalog.map(item => ({...item, landscapeId, requiresAssignment, ...(seen[item.id] ? {releasedAt: seen[item.id]} : {})}))];
+  const keep = (map = {}) => Object.fromEntries(Object.entries(map).filter(([system]) => !previous.includes(system) && !expected.has(system) && Object.values(parts).some(part => part.systems.includes(system))));
+  state.queues = {...keep(state.queues), ...queues}; state.systemStatus = {...keep(state.systemStatus), ...systemStatus};
+  write(tmsFile, state);
+}
+// A landscape that did not answer: its systems show as offline; its last known queues stay.
+function markOffline(landscapeId, message) {
+  const part = parts[landscapeId]; if (!part) return;
+  const state = read(tmsFile); state.systemStatus ||= {};
+  for (const system of part.systems) state.systemStatus[system] = {online: false, error: message};
+  write(tmsFile, state);
+}
+// A removed landscape: its systems, routes, queues and catalog leave TD; its history stays in the requests.
+function dropLandscape(landscapeId) {
+  const part = parts[landscapeId]; delete parts[landscapeId]; rebuild();
+  const state = read(tmsFile), systems = part?.systems || [];
+  state.landscapes = {...parts}; state.landscape = {...landscape};
+  state.catalog = (state.catalog || []).filter(item => item.landscapeId !== landscapeId);
+  for (const key of ['queues', 'systemStatus']) state[key] = Object.fromEntries(Object.entries(state[key] || {}).filter(([system]) => !systems.includes(system)));
+  write(tmsFile, state);
 }
 function refreshWorkflow() {
-  applyWorkflow(landscape);
-  const state = read(tmsFile); state.landscape = landscape; write(tmsFile, state);
+  rebuild();
+  const state = read(tmsFile); state.landscape = {...landscape}; state.landscapes = {...parts}; write(tmsFile, state);
 }
 function operationFor(requestId) { return read(tmsFile).operations?.find(item => item.requestId === requestId); }
 function beginOperation(requestId, backendIdentity) {
@@ -202,14 +274,15 @@ function finishOperation(requestId, job, trigger, connectionMode) {
   const operation = state.operations?.find(item => item.requestId === requestId);
   if (!operation || operation.operationId !== job.operationId || job.transportId !== record.transportId || job.target !== record.route.to || job.status !== 'Completed' || (!Number.isInteger(job.code) || job.code < 0 || job.code > 9999) || !Array.isArray(job.steps)) throw error(502, 'The backend returned an inconsistent operation result.');
   const attempt = {requestId, operationId: operation.operationId, transportId: record.transportId, from: record.route.from, to: record.route.to,
-    entry: landscape.entry, connectionMode, trigger, at: job.finishedAt, code: job.code,
+    entry: parts[landscapeIdOf(record)]?.entry ?? landscape.entry, ...(job.landscapeId ? {landscapeId: job.landscapeId} : {}), ...(job.message ? {message: job.message} : {}), ...(job.afterImport ? {afterImport: job.afterImport} : {}), connectionMode, trigger, at: job.finishedAt, code: job.code,
     result: job.code === 0 ? 'Imported' : job.code === 4 ? 'Imported with warnings' : 'Failed', steps: job.steps};
   state.attempts.push(attempt); Object.assign(operation, {status: 'Completed', code: job.code, jobId: job.jobId}); write(tmsFile, state); return attempt;
 }
 
 module.exports = {initialize, requests, getRequest, submit, decide, prepareImport, importRequest, snapshot, error,
   storeRoot: requestDir, landscape, read, write};
-Object.assign(module.exports, {syncBackend, operationFor, beginOperation, updateOperation, finishOperation, refreshWorkflow});
+Object.assign(module.exports, {syncBackend, operationFor, beginOperation, updateOperation, finishOperation, refreshWorkflow,
+  landscapeIdOf, landscapeSystems, landscapePart, catalogLandscape, markOffline, dropLandscape, rebuild});
 module.exports.cancel=cancel;
 // Informational fields only (object count, overlap warnings); never approvals, route or schedule.
 function annotate(id, fields) {
