@@ -58,7 +58,10 @@ function createGraphMail(config, processReply) {
       body: JSON.stringify({message: {
         subject: message.subject, body: {contentType: 'HTML', content: message.html},
         toRecipients: [{emailAddress: {address: message.to}}],
-        replyTo: [{emailAddress: {address: message.replyTo}}]
+        replyTo: [{emailAddress: {address: message.replyTo}}],
+        // Microsoft Graph fileAttachment (base64 contentBytes), e.g. TD's root certificate in a first email.
+        ...(message.attachments?.length ? {attachments: message.attachments.map(item => ({'@odata.type': '#microsoft.graph.fileAttachment',
+          name: item.filename, contentType: item.contentType, contentBytes: Buffer.from(item.content).toString('base64')}))} : {})
       }, saveToSentItems: true})});
     if (response.status !== 202) throw new Error('Microsoft Graph did not accept the message.');
   }

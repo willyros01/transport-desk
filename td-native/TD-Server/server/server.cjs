@@ -700,6 +700,9 @@ async function start() {
       if (method === 'POST' && route === '/api/admin/sap-setup') return json(response, 200, require('./sap-connection.cjs').save(data));
       if (method === 'POST' && route === '/api/admin/test-sap') return json(response, 200, await require('./sap-connection.cjs').ping());
       if (method === 'POST' && route === '/api/admin/override-token') return json(response, 200, override.configure(data, user));
+      // 0.5.7 operations setting (never pauses operations): the certificate people install on their devices.
+      if (method === 'GET' && route === '/api/admin/device-certificate') return json(response, 200, require('./device-cert.cjs').status());
+      if (method === 'POST' && route === '/api/admin/device-certificate') return json(response, 200, data.remove === true ? require('./device-cert.cjs').removeUpload() : require('./device-cert.cjs').upload(data.pem));
       if (method === 'POST' && route === '/api/admin/microsoft-start') return json(response,200,await require('./microsoft-quick.cjs').begin(user.id,data));
       if (method === 'POST' && route === '/api/admin/microsoft-finish') return json(response,200,await require('./microsoft-quick.cjs').finish(user.id,input=>mail.saveSettings(input,true)));
       if (method === 'POST' && route === '/api/admin/mail-setup') return json(response, 200, mail.saveSettings(data));

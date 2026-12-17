@@ -45,10 +45,16 @@ function createPeople({commission, mail, publicOrigin}) {
   // A link for a person who already has a password is a reset: the old password works until the link is used.
   function sendLink(user, reset = false) {
     const link = links.issue(user.id);
-    mail.queueDirect({key: 'password-link:' + link.token, to: [user.email], audience: 'Set-password link', subject: reset ? 'Transport Desk: reset your password' : 'Transport Desk: set your password',
+    mail.queueDirect({key: 'password-link:' + link.token, to: [user.email], audience: 'Set-password link', deviceCertificate: true, subject: reset ? 'Transport Desk: reset your password' : 'Transport Desk: set your password',
       text: 'Hello ' + user.name + ',\n\n' + (reset ? 'Your administrator sent you a link to choose a new Transport Desk password.' : 'You have a Transport Desk account.') + ' Your user ID is ' + user.id + ' (your SAP login name).\n\n' +
         'Set your password with this link. It works once and expires on ' + plain.when(link.expiresAt) + ':\n' + publicOrigin + '/?set-password=' + link.token +
         '\n\nAfterwards you sign in at ' + publicOrigin + ' with your user ID and your password.'});
+  }
+  // Company sign-in (0.5.7): a short welcome with TD's address when the person is added (their first email).
+  function sendWelcome(user) {
+    mail.queueDirect({key: 'welcome:' + user.id + ':' + (user.login || user.email), to: [user.email], audience: 'Welcome', deviceCertificate: true,
+      subject: 'Transport Desk: your access', text: 'Hello ' + user.name + ',\n\nYou have a Transport Desk account. Open ' + publicOrigin +
+        ' and tap the company sign-in button. Sign in with your company login ' + (user.login || user.email) + '; there is no separate TD password.'});
   }
   const settled = result => { commission.watch(); mail.tick(); return result; };
 
@@ -93,6 +99,7 @@ function createPeople({commission, mail, publicOrigin}) {
       approvalChannel: role === 'approver-td' && !(existing && isApprover(existing)) ? 'email' : existing?.approvalChannel, invite: true}, actor);
     const invitationQueued = user.authType === 'local' && !existing?.enabled && !identities.hasPassword(user.id);
     if (invitationQueued) sendLink(user);
+    if (user.authType === 'sso' && !existing) sendWelcome(user);
     return settled({added: user.id, invitationQueued, ...list(actor, mode)});
   }
   async function extend(input, actor, mode = configuredMode()) {

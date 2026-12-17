@@ -1403,7 +1403,28 @@ $('#setup-more').addEventListener('toggle', async event => {
   const routes = $('#add-queue-form').elements.routeId;
   routes.replaceChildren(...config.routes.filter(route => setup.settings?.routes?.includes(route.id)).map(route => new Option(route.from + ' → ' + route.to + (route.forceOnly ? ' (forced return)' : ''), route.id)));
   paintOutbox(config);
+  paintDeviceCert(await api('/api/admin/device-certificate').catch(() => null));
 });
+// The certificate attached to people's first emails (TD Client on this computer, else the uploaded file).
+function paintDeviceCert(state) {
+  if (!state) return;
+  put($('#device-cert-status'), state.text);
+  show($('#device-cert-remove'), state.uploaded);
+}
+$('#device-cert-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.currentTarget, file = form.elements.file.files?.[0];
+  busy(sendButton(form), form.querySelector('.status'), 'Saving…', async () => {
+    if (!file) throw Error('Choose the root certificate file (root.crt) first.');
+    paintDeviceCert(await api('/api/admin/device-certificate', {pem: await file.text()}));
+    form.elements.file.value = '';
+    say(form.querySelector('.status'), 'Saved. The next first emails carry this certificate.', 'ok');
+  });
+});
+$('#device-cert-remove').addEventListener('click', event => busy(event.currentTarget, $('#device-cert-form .status'), 'Removing…', async () => {
+  paintDeviceCert(await api('/api/admin/device-certificate', {remove: true}));
+  say($('#device-cert-form .status'), 'Removed.', 'ok');
+}));
 function paintOutbox(config) {
   const incoming = config.incoming;
   say($('#outbox-status'), !incoming ? 'No mailbox yet.' : incoming.error || (incoming.lastChecked ? 'Inbox last checked ' + whenShort(incoming.lastChecked, true) + '.' : ''), incoming?.error ? 'error' : '');

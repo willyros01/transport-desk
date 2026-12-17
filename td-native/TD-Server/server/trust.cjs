@@ -126,4 +126,4 @@ function isTrustError(failure) {
   for (let item = failure, depth = 0; item && depth < 6; item = item.cause, depth++) if (TRUST_CODES.has(item.code)) return true;
   return false;
 }
-module.exports = {check, describe, save, load, remove, fetchFor, httpsOptions, isTrustError, names: ['sso-issuer']};
+module.exports = {check, describe, save, load, remove, fetchFor, httpsOptions, isTrustError, names: ['sso-issuer', 'devices']};
