@@ -173,6 +173,8 @@ async function simulatorSso() {
     show($('ssoSecrets'), false);
     $('ssoClientSecret').value = '';
     $('ssoOtp').value = '';
+    $('ssoQr').replaceChildren();
+    show($('ssoQrBox'), false);
     setText($('ssoReveal'), 'Show setup secrets');
   }
   function paintAccount() {
@@ -225,6 +227,10 @@ async function simulatorSso() {
     const secrets = await invoke('sso-secret', {email: $('ssoAccount').value});
     $('ssoClientSecret').value = secrets.clientSecret;
     $('ssoOtp').value = secrets.otp;
+    // Scannable code for the authenticator app (standard otpauth:// key URI), drawn here without any network.
+    $('ssoQr').replaceChildren(...(secrets.otpUri && window.TDQR ? [window.TDQR.svg(secrets.otpUri, document)] : []));
+    $('ssoQr').dataset.uri = secrets.otpUri || '';
+    show($('ssoQrBox'), Boolean(secrets.otpUri));
     show($('ssoSecrets'), true);
     setText($('ssoReveal'), 'Hide setup secrets');
   });
