@@ -14,8 +14,8 @@ modification and enhancement starts from it. Nothing else counts as a baseline.
 
 **What the baseline is.**
 
-- Baseline commit: 7d57d0228c3c82d9c6b4668ff86cdabe5d3f87b9 (branch td-baseline-0565,
-  tag td-0.5.6.5-baseline). It is the published code: 15 installers were built from
+- Baseline commit: 7d57d0228c3c82d9c6b4668ff86cdabe5d3f87b9 (branch td-baseline-0565).
+  It is the published code: 15 installers were built from
   7521e03b7109830ee10674536ec212d073d17fc0 (run 49160199564), and the Mac Universal Server
   was replaced from 7d57d02 (run 49178670804, batch approval email fix), which adds one
   commit on top of 7521e03.
