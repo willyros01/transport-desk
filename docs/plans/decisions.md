@@ -29,8 +29,9 @@ as a baseline.
 d96f6c8, branch td-next-release, owner key a6bf9d1be9cfe61229a296c9, branch
 td-057-candidate). Their work comes in only if Willy asks for it.
 
-**Note.** On Cuberoot only the Mac Universal Server carries the batch Review page today;
-the other installers there are 7521e03 (and 7d57d02 for the Mac Server is superseded).
+**Note.** Cuberoot does not have the Review page yet: its Mac Universal Server is still
+7d57d02 (run 49178670804) and its other installers are 7521e03. The Review page Mac Server
+is only in GitHub run 49200802958 (kept until 22 Dec 2026).
 
 ---
 
