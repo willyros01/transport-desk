@@ -122,6 +122,9 @@ const pass = text => console.log('PASS ' + text);
     assert.equal(jiraTab.url(), 'https://127.0.0.1:8791/browse/LAB-101');
     assert.match(await jiraTab.locator('h1').textContent(), /Pricing report update/);
     await jiraTab.close();
+    // The normal screen (the list was opened with Show all above): a fresh load shows the usual first rows.
+    await alice.reload(); await alice.locator('#transports[data-ready="1"]').waitFor();
+    await alice.locator('#request-rows .ticket-ref a').first().waitFor();
     await fitsEverySize(alice, 'Requester with a ticket field and a ticket link', ipad.viewport);
     pass('the ticket shows as a link on the requester screen and opens the right Jira page in a new tab; the screen fits an iPad and a phone');
     await sleep(3000);
