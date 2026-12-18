@@ -154,27 +154,26 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
 
     let approvalMail, patMail;
     const batch = recipient => lab.waitForMail(recipient, message => message.subject?.startsWith('Review 3 transports [Ref TD-REPLY-BATCH-'), 30000);
-    function batchSubject(mail, transportId, verb) {
+    function transportBlock(mail, transportId) {
       const block = String(mail.text).split('Transport: ' + transportId)[1]?.split('\nTransport: ')[0];
       assert(block, 'the consolidated email includes ' + transportId);
-      const url = block.split(/\r?\n/).find(line => line.startsWith(verb + ': mailto:'))?.slice(verb.length + 2);
-      assert(url, verb + ' link exists for ' + transportId);
-      return new URL(url).searchParams.get('subject');
+      return block;
     }
     await flow('Approvers receive one consolidated email that fits a phone', async () => {
       approvalMail = await batch(approverEmail);
       patMail = await batch('pat@example.test');
       for (const [recipient, mail] of [[approverEmail, approvalMail], ['pat@example.test', patMail]]) {
         assert.equal(lab.mailTo(recipient, m => m.subject?.startsWith('Review 3 transports')).length, 1);
-        assert.equal(new Set([tA,tB,tD].flatMap(id => ['Approve','Reject'].map(verb => batchSubject(mail,id,verb)))).size, 6);
+        for (const id of [tA, tB, tD]) transportBlock(mail, id);
+        assert(/https:\/\/\S+\/api\/batch-review#[a-f0-9.]+/.test(String(mail.text)), 'the email has one Review link for the whole batch');
       }
       const body = String(approvalMail.text);
-      for (const line of ['asks to import a transport into QAS/200', 'Route: ' + devRoute.from + ' → ' + devRoute.to, 'Owner: ALICE', 'Reason: Fix for incident INC-4471', 'Contents: ', 'Imports: ', 'Reply once for the batch.'])
+      for (const line of ['asks to import a transport into QAS/200', 'Route: ' + devRoute.from + ' → ' + devRoute.to, 'Owner: ALICE', 'Reason: Fix for incident INC-4471', 'Contents: ', 'Imports: ', 'Open the review, choose Approve or Reject beside each transport, then click Send decisions once.'])
         assert(body.includes(line), 'the approval email says: ' + line + '\n' + body);
       const email = await open(phone);
       await email.setContent(approvalMail.html);
       assert.deepEqual(await layoutProblems(email, false), [], 'the approval email fits a phone without sideways scrolling');
-      fs.mkdirSync(early, {recursive: true}); await email.screenshot({path: path.join(early, 'everyday-02-approval-email-phone.png'), fullPage: true}); captions.push('everyday-02-approval-email-phone.png: One consolidated approval email with separate actions for each transport.');
+      fs.mkdirSync(early, {recursive: true}); await email.screenshot({path: path.join(early, 'everyday-02-approval-email-phone.png'), fullPage: true}); captions.push('everyday-02-approval-email-phone.png: One consolidated approval email with one Review button for the whole batch.');
       await email.context().close();
     });
 
@@ -216,7 +215,7 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
     });
 
     await flow('An In TD approver gets no emails; an email reply from them is refused with a plain answer', async () => {
-      assert.equal(await lab.incoming(batchSubject(patMail, tA, 'Approve'), 'pat@example.test', 'APPROVE'), 202);
+      assert.equal(await lab.incoming('Re: ' + patMail.subject, 'pat@example.test', tA + ' APPROVE'), 202);
       const answer = await lab.waitForMail('pat@example.test', message => message.subject === 'You approve in Transport Desk', 20000);
       assert(answer.text.includes('My Approvals'), 'the answer says where to approve');
       assert.equal((await ok(admin, '/api/dev')).requests.find(record => record.id === ids.tA).approvals.length, 0, 'nothing was decided by the refused reply');
@@ -252,7 +251,7 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       await text(alice, '#request-rows', 'Approved · imports ', 20000);
       const receipt = await lab.waitForMail(approverEmail, message => message.subject === 'Transport Desk: batch decisions recorded');
       assert(receipt.text.includes(tB + ' — Approved') && receipt.text.includes(tD + ' — Rejected'));
-      assert(!receipt.text.includes(tA), 'invalid and quoted decisions stay pending');
+      assert(!receipt.text.includes(tA + ' — Approved') && !receipt.text.includes(tA + ' — Rejected'), 'invalid and quoted decisions stay pending');
       assert.equal(await lab.incoming(subject, approverEmail, decisions), 202);
       const state = (await ok(admin, '/api/dev')).requests;
       assert.equal(state.find(record => record.id === ids.tA).approvals.length, 0);
