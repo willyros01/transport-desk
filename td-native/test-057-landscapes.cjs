@@ -153,7 +153,9 @@ const step = text => console.log(text);
     assert.deepEqual(tags('KEN'), ['BW: Mover'], 'KEN: ' + tags('KEN'));
     const bwApproverId = withKen.people.find(p => p.email === bwApprover).id;
     assert.deepEqual(tags(bwApproverId), ['BW: Approver (email)'], 'BW approver: ' + tags(bwApproverId));
-    await admin.locator('#people-rows').getByText('BW: Approver (email)').waitFor();
+    // The People were added through the API: a fresh load of the setup screen shows them with their tags.
+    await admin.reload();
+    await admin.locator('#people-rows').getByText('BW: Approver (email)').waitFor({timeout: 30000});
     assert((await ok(admin, '/api/setup/people', {})).ok, 'every BW route has a requester and an independent approver');
     await waitFor('Email is confirmed and Finish opens', async () => (await ok(admin, '/api/setup/mail-check', {})).verification.verified, 60000, 1000);
     await ok(admin, '/api/setup/validate', {});
