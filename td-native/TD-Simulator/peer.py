@@ -241,6 +241,8 @@ def dispatch(tlv, state, cfg):
         codes=["008"]*len(items);message="Not eligible for import"
         completed = False
         after_import_error = ""
+        # One tp call: every step row of this call carries its start time and the RFC user (SLOG/ALOG files).
+        tp_start = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
         with cfg.lock:
             state=cfg.read_state();queue=state["queues"].get(cfg.sid,[])
             if req["SYSTEM"].strip()==cfg.sid and req["CLIENT"].strip()==cfg.client and items:
@@ -276,6 +278,7 @@ def dispatch(tlv, state, cfg):
                                 "TRKORR": rid, "TRCLI": cfg.client, "TRSTEP": step,
                                 "RETCODE": rc, "TARSYSTEM": cfg.sid,
                                 "TRTIME": datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S"),
+                                "TPSTART": tp_start, "TPUSER": getattr(cfg, "user", "") or "TDLAB",
                             }
                             if note:
                                 row["lab_note"] = note

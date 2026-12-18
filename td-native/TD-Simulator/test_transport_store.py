@@ -15,24 +15,35 @@ with tempfile.TemporaryDirectory() as tmp:
         rid=create(peers[0],"ALICE","Test transport","K")
         co,data=store.files(rid);assert not co.exists()
         release(peers[0],"ALICE",rid);assert store.validate(rid)
-        assert any(x["TRKORR"]==rid for x in json.loads((root/"buffer"/"QAS").read_text()))
+        buffer_ids=lambda sid:[line.split()[0] for line in (root/"buffer"/sid).read_text().splitlines()[3:] if line.strip()]
+        assert rid in buffer_ids("QAS")
+        assert (root/"data"/("R"+rid[4:]+".DEV")).read_bytes().startswith(b"R3TRANS"), "data file is binary like R3trans"
+        assert "TRKORR   "+rid in co.read_text()
         for peer in peers[1:]:
             conn=saprfclib.connect(ashost="127.0.0.1",sysnr=peer.sysnr,client=peer.client,user="TDLAB",passwd="test-only-pass",lang="EN",port=peer.server_address[1])
             result=conn.call("CTS_API_IMPORT_CHANGE_REQUEST",SYSTEM=peer.sid,CLIENT=peer.client,REQUESTS=[{"REQUEST":rid,"RETCODE":""}])
             assert result["RETCODE"]=="000",result
             conn.close()
-        rows=json.loads((root/"log"/co.name).read_text())
-        assert [(r["TARSYSTEM"],r["TRSTEP"]) for r in rows]==[(sid,step) for sid in ("QAS","PRD") for step in "PLIG"]
-        text=(root/"log"/(rid+".txt")).read_text()
-        assert "R3TR PROG" in text and "QAS/200" in text and "PRD/300" in text and "Main import" in text
-        assert not any(x["TRKORR"]==rid for x in json.loads((root/"buffer"/"PRD").read_text()))
+        alog="".join(p.read_text() for p in (root/"log").glob("ALOG*"))
+        steps=[(line.split()[1],line.split()[2]) for line in alog.splitlines() if line.startswith(rid+" ")]
+        assert steps==[("DEV.100","E")]+[(sid,step) for sid in ("QAS.200","PRD.300") for step in "PLIG"],steps
+        line=[l for l in alog.splitlines() if l.startswith(rid+" QAS.200 I ")][0].split()
+        assert line[3]=="0000" and len(line[4])==14 and line[5]=="ALICE" and line[6]=="TDLAB" and len(line)==9,line
+        main=(root/"log"/("DEVI"+rid[4:]+".QAS")).read_text()
+        assert main.startswith("1 ETP199X####") and "1 ETP154 MAIN IMPORT" in main and '1 ETP101 transport order     : "'+rid+'"' in main
+        assert '1 ETP111 exit code           : "0"' in main and "ETW674Xstart import of" in main and "End of Transport (0000)." in main
+        assert (root/"log"/("DEVE"+rid[4:]+".DEV")).read_text().count("1 ETP150 MAIN EXPORT")==2
+        slog="".join(p.read_text() for p in (root/"log").glob("SLOG*.PRD"))
+        assert "START imp single PRD " in slog and "START MAIN IMPORT PRD I " in slog and "STOP imp single PRD 0000 " in slog, slog
+        assert not list((root/"log").glob("*.txt")) and not (root/"log"/co.name).exists(), "no simulator-only files in log"
+        assert rid not in buffer_ids("PRD")
         TransportStore(root).sync(peers[0].read_state(),__import__("peer").LAB_TABLES)
         assert store.validate(rid)
         unsafe=Path(tmp)/"real";unsafe.mkdir();(unsafe/"data").mkdir()
         try:TransportStore(unsafe)
         except ValueError:pass
         else:raise AssertionError("accepted real SAP directory")
-        print("PASS release, RFC QAS/PRD import, physical files, queues, logs, restart and real-SAP guard")
+        print("PASS release, RFC QAS/PRD import, cofile, binary data file, buffers, ALOG, SLOG and step logs in SAP layout, restart and real-SAP guard")
         warning = create(peers[0], "ALICE", "QAS warning", "K", "warning", True)
         failure = create(peers[0], "ALICE", "QAS XPRA failure", "K", "failure")
         for request in (warning, failure):

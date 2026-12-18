@@ -17,13 +17,13 @@ with tempfile.TemporaryDirectory() as tmp:
   result=peer.dispatch(dict(SYSTEM=sid,CLIENT=client,REQUESTS=[dict(REQUEST=rid)]),state,cfg)
   assert result["RETCODE"]=="000"
   assert ''.join(r['TRSTEP'] for r in state['logs'] if r['TARSYSTEM']==sid)=='PLHAITRG'
- text=(root/'log'/(rid+'.txt')).read_text()
- assert 'PRD/300' in text and 'QAS/200' in text and 'ZTEST' in text
  for sid in ("QAS", "PRD"):
   xpra=(root/'log'/f'DEVR123456.{sid}').read_text()
-  assert 'XPRA execution' in xpra and 'R3TR XPRA ZTEST' in xpra and 'Return code 0000' in xpra
+  assert '1 ETP162 EXECUTION OF REPORTS AFTER PUT' in xpra and 'R3TR XPRA ZTEST' in xpra and 'exit code           : "0"' in xpra and f'system              : "{sid}"' in xpra
   main=(root/'log'/f'DEVI123456.{sid}').read_text()
-  assert 'Main import' in main and 'XPRA execution' not in main
+  assert '1 ETP154 MAIN IMPORT' in main and 'R3TRPROGZTEST' in main and 'EXECUTION OF REPORTS' not in main
+ alog=''.join(p.read_text() for p in (root/'log').glob('ALOG*'))
+ assert [l.split()[2] for l in alog.splitlines() if l.startswith(rid+' QAS.200 ')]==list('PLHAITRG')
  assert peer.import_phases([("R3TR","PROG","ZREPORT")])==list("PLIG")
  assert peer.import_phases([("R3TR","TABU","ZSETTINGS")])==list("PLIT")
  print('PASS two target imports, object-specific phase history, text file')
@@ -56,5 +56,10 @@ with tempfile.TemporaryDirectory() as tmp:
     assert warning in {r["TRKORR"] for r in state["queues"]["PRD"]}
     assert failure not in {r["TRKORR"] for r in state["queues"]["PRD"]}
     assert failure in {r["TRKORR"] for r in state["queues"]["QAS"]}
-    assert "Remaining phases were skipped." in (root/"log"/f"{failure}.txt").read_text()
+    xpra = (root/"log"/f"DEVR{failure[4:]}.QAS").read_text()
+    assert "2EETP000 Error: simulated XPRA could not update required configuration. Remaining phases were skipped." in xpra and 'exit code           : "8"' in xpra
+    slog = "".join(p.read_text() for p in (root/"log").glob("SLOG*.QAS"))
+    assert f"ERROR {failure} QAS.200 R 0008 " in slog and "STOP imp single QAS 0008 " in slog, slog
+    warn = (root/"log"/f"DEVI{warning[4:]}.QAS").read_text()
+    assert "2WETW000 Warning: target object already exists." in warn and "End of Transport (0004)." in warn
     print("PASS RC 4 continues, RC 8 stops at XPRA and stays in QAS")
