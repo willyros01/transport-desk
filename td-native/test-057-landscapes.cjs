@@ -42,6 +42,13 @@ const step = text => console.log(text);
       await page.locator('#set-password-save').click();
       await page.locator('#transports[data-ready="1"]').waitFor({state: 'visible', timeout: 30000});
     };
+    // A change to a person's roles or SAP user ends their TD session (as in 0.5.6.5): they sign in again.
+    const signInAgain = async (page, user, password) => {
+      await page.goto(origin);
+      await page.locator('#local-sign-in [name=user]').fill(user); await page.locator('#local-sign-in [name=password]').fill(password);
+      await page.locator('#sign-in-button').click();
+      await page.locator('#transports[data-ready="1"]').waitFor({state: 'visible', timeout: 30000});
+    };
     const usedMails = new Set();   // each approval email is answered once: a later request waits for its own email
     const approveByEmail = async (address, transportId) => {
       const mail = await lab.waitForMail(address, message => !usedMails.has(message) && message.subject?.includes(transportId) && /TD-REPLY APPROVE/.test(decodeURIComponent(String(message.text))));
@@ -244,6 +251,7 @@ const step = text => console.log(text);
     step('08 BW after-import failure (missing source system mapping in BWQ) shows the plain BW message with the import-log extract; return code 4 is "imported with warnings"');
     // ALICE's SAP user in BW is set per landscape: first CAROL (owner of BWDK900003), then DAN (owner of BWDK900004).
     await ok(admin, '/api/admin/people/landscape-roles', {id: 'ALICE', landscapeId: 'bw', roles: ['Requester'], sapUserId: 'CAROL'});
+    await signInAgain(alice, 'alice', passwords.ALICE);
     assert((await ok(admin, '/api/setup')).operational, 'a requester\'s SAP user per landscape never pauses operations');
     const offered = (await ok(alice, '/api/dev')).releasedMine.filter(item => item.landscapeId === 'bw').map(item => item.transportId);
     assert.deepEqual(offered, ['BWDK900003'], 'with SAP user CAROL in BW, ALICE is offered CAROL\'s BW transport: ' + offered);
@@ -251,6 +259,7 @@ const step = text => console.log(text);
     const failing = await ok(alice, '/api/requests', {routeId: bwFirst.id, transportId: 'BWDK900003', reason: 'Finance provider'});
     await approveByEmail(bwApprover, 'BWDK900003');
     await ok(admin, '/api/admin/people/landscape-roles', {id: 'ALICE', landscapeId: 'bw', roles: ['Requester'], sapUserId: 'DAN'});
+    await signInAgain(alice, 'alice', passwords.ALICE);
     const warning = await ok(alice, '/api/requests', {routeId: bwFirst.id, transportId: 'BWDK900004', reason: 'Inventory cube'});
     await approveByEmail(bwApprover, 'BWDK900004');
     await waitFor('both approved into BWQ', async () => (await ok(ken, '/api/dev')).importQueues.find(q => q.target === 'BWQ/200')?.transports.length === 2);
@@ -269,6 +278,7 @@ const step = text => console.log(text);
     assert.equal(warned.statusText, 'Imported with warnings · Return code 4');
     await ken.setViewportSize(phone.viewport); assert.deepEqual(await layoutProblems(ken, false), [], 'the mover screen with the BW message on a phone'); await ken.setViewportSize(ipad.viewport);
     await ok(admin, '/api/admin/people/landscape-roles', {id: 'ALICE', landscapeId: 'bw', roles: ['Requester'], sapUserId: ''});
+    await signInAgain(alice, 'alice', passwords.ALICE);
 
     // ---------------------------------------------------------------------------------------------------------
     step('09 Reports and emails name the landscape');
