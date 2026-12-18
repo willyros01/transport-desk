@@ -246,6 +246,12 @@ const pass = text => console.log('PASS ' + text);
     await sleep(2000);
     assert.equal(lab.mailTo('carol@lab.test').length, 0, 'the ticket approver gets no emails');
     assert.equal(lab.mailTo('pat@example.test', message => message.subject?.startsWith('Approve ' + t3)).length, 0, 'PAT approves in the ticket: no approval email for this request');
+    // A change of PAT's approval channel ends PAT's session (as for any role change): PAT signs in again.
+    await pat.goto(origin);
+    await pat.locator('#local-sign-in [name=user]').fill('PAT');
+    await pat.locator('#local-sign-in [name=password]').fill(passwords.PAT);
+    await pat.locator('#sign-in-button').click();
+    await pat.locator('#transports[data-ready="1"]').waitFor({state: 'visible', timeout: 30000});
     const patDev = await ok(pat, '/api/dev'), patCard = patDev.requests.find(item => item.id === r3.id);
     assert.equal(patCard.canReview, false); assert.equal(patCard.ticketWaiting, true);
     await pat.reload(); await pat.locator('#approval-cards .card', {hasText: t3}).waitFor();
