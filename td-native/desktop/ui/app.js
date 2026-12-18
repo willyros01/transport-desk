@@ -143,7 +143,7 @@ function showSim(s) {
       const port = Number(row.dataset.port), state = s.bw.systems?.find(x => x.port === port)?.state;
       const [color, text] = !s.bw.enabled ? ['', 'off'] : PORT_WORDS[state] || (state === 'refused' ? ['red', s.running ? 'not answering' : 'stopped'] : ['', '']);
       setLight(row.firstElementChild, color);
-      setText(row.lastElementChild, 'port ' + port + (text ? ' · ' + text : ''));
+      setText(row.lastElementChild, row.dataset.sid + ' ' + port); row.title = 'port ' + port + (text ? ' · ' + text : '');
     }
   }
   if (s.passwordSet !== undefined) {

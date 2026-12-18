@@ -56,3 +56,5 @@ input:not([type=checkbox]),textarea,select{display:block;width:100%;margin-top:.
 .ticketline .btn2{min-height:2.4rem;padding:.35rem .9rem}
 .copyrow{display:flex;align-items:flex-end;gap:.5rem}.copyrow label{flex:1;margin:.3rem 0}.copyrow .btn2{min-height:2.75rem;margin-bottom:.3rem}
 .qr{margin:.5rem 0;display:inline-grid;gap:.25rem;justify-items:center}.qr svg{display:block;width:11rem;height:11rem;background:#fff;border:1px solid var(--line);border-radius:8px}.qr figcaption{color:var(--muted);font-size:.875rem}
+.labparts{display:grid;grid-template-columns:1fr 1fr;column-gap:1.5rem}@media(max-width:760px){.labparts{grid-template-columns:1fr}}
+.mini{display:inline-flex;flex-wrap:wrap;gap:.25rem .75rem;vertical-align:middle}.mini>span{display:inline-flex;align-items:center;gap:.3rem}.mini .meta{margin:0}
