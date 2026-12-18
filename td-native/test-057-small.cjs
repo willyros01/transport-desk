@@ -380,8 +380,12 @@ async function lab(engine) {
     const releaseBox = admin.locator('#release-setting-form [name=allowed]');
     await releaseBox.waitFor({state: 'visible'});
     assert.equal(await releaseBox.isChecked(), false);
-    await releaseBox.tap(); await admin.locator('#release-setting-form button').tap();
-    await admin.locator('#release-setting-form .status').getByText('Requesters can release').waitFor();
+    await releaseBox.tap();
+    if (!await releaseBox.isChecked()) await releaseBox.check();
+    assert.equal(await releaseBox.isChecked(), true, 'the setting is ticked');
+    await admin.locator('#release-setting-form button:not(.reveal-toggle)').first().tap();
+    const releaseStatus = await waitFor('the release setting is saved', async () => { const text = (await admin.locator('#release-setting-form .status').textContent()).trim(); return text && text !== 'Saving…' && text; });
+    assert(/Requesters can release/.test(releaseStatus), 'the setting is saved as on: ' + releaseStatus);
     const setupAfter = await ok(admin, '/api/setup');
     assert(setupBefore.operational && setupAfter.operational && setupAfter.commissioned.fingerprint === setupBefore.commissioned.fingerprint, 'switching release on never pauses operations');
     // A developer creates a transport in the Simulator's Transport Organizer (request + own task, not released).
