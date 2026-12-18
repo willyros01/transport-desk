@@ -44,7 +44,8 @@ function readQr(modules) {
   const format = (word ^ 0x5412) >>> 10, level = format >>> 3, mask = format & 7;
   assert.equal(level, 0, 'error correction level M');
   const fixed = Array.from({length: size}, () => new Array(size).fill(false)), mark = (x, y) => { if (x >= 0 && y >= 0 && x < size && y < size) fixed[y][x] = true; };
-  for (let i = 0; i < 9; i++) for (let j = 0; j < 9; j++) { mark(i, j); mark(size - 1 - i, j); mark(i, size - 1 - j); }
+  // Finder patterns with separators and format areas: 9x9 top-left, 8 wide x 9 high top-right, 9 wide x 8 high bottom-left.
+  for (let i = 0; i < 9; i++) for (let j = 0; j < 9; j++) { mark(i, j); if (i < 8) { mark(size - 1 - i, j); mark(j, size - 1 - i); } }
   for (let i = 0; i < size; i++) { mark(6, i); mark(i, 6); }
   const positions = ALIGN[version];
   for (const x of positions) for (const y of positions) {
