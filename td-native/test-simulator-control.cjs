@@ -20,7 +20,7 @@ try{
  assert(ready);assert.equal((await call('status',undefined,'wrong')).status,403);
  assert.equal((await (await call('generate',{count:100})).json()).generated,100);
  const trans=path.join(home,'trans');for(const dir of ['cofiles','data','log','buffer','bin'])assert(fs.statSync(path.join(trans,dir)).isDirectory());
- assert(fs.readdirSync(path.join(trans,'cofiles')).length>50);assert.equal(fs.readdirSync(path.join(trans,'cofiles')).length,fs.readdirSync(path.join(trans,'data')).length);assert(JSON.parse(fs.readFileSync(path.join(trans,'buffer','QAS'))).length>50);
+ assert(fs.readdirSync(path.join(trans,'cofiles')).length>50);assert.equal(fs.readdirSync(path.join(trans,'cofiles')).length,fs.readdirSync(path.join(trans,'data')).length);assert(fs.readFileSync(path.join(trans,'buffer','QAS'),'utf8').split('\n').filter(line=>/^[A-Z0-9]{3}K\d{6} /.test(line)).length>50);
  assert.equal((await call('generate',{count:501})).status,400);
  // Nothing hands out a password: the former lab hand-off is gone, even with the control token.
  assert.equal((await call('lab-credential',{})).status,404);
