@@ -290,13 +290,25 @@ function finishOperation(requestId, job, trigger, connectionMode) {
 
 module.exports = {initialize, requests, getRequest, submit, decide, prepareImport, importRequest, snapshot, error,
   storeRoot: requestDir, landscape, read, write};
+// 0.5.7.1: an approved request whose transport TD found already imported in SAP's import log of its target (TD did not
+// get the result back from that import call). Recorded once, like any other import result, with SAP's return code.
+function recordFound(requestId, {code, steps, message, trigger, connectionMode, landscapeId}) {
+  const state = read(tmsFile), {record} = getRequest(requestId);
+  const existing = state.attempts.find(item => item.requestId === requestId); if (existing) return existing;
+  if (!Number.isInteger(code) || code < 0 || !Array.isArray(steps)) throw error(500, 'Invalid import result.');
+  const attempt = {requestId, operationId: randomUUID(), transportId: record.transportId, from: record.route.from, to: record.route.to,
+    entry: parts[landscapeIdOf(record)]?.entry ?? landscape.entry, ...(landscapeId ? {landscapeId} : {}), ...(message ? {message} : {}), connectionMode, trigger,
+    at: new Date().toISOString(), code, result: code === 0 ? 'Imported' : code === 4 ? 'Imported with warnings' : 'Failed', steps};
+  state.attempts.push(attempt); write(tmsFile, state); return attempt;
+}
+module.exports.recordFound = recordFound;
 Object.assign(module.exports, {syncBackend, operationFor, beginOperation, updateOperation, finishOperation, refreshWorkflow,
   landscapeIdOf, landscapeSystems, landscapePart, catalogLandscape, markOffline, dropLandscape, rebuild});
 module.exports.cancel=cancel;
 // Informational fields only (object count, overlap warnings); never approvals, route or schedule.
 function annotate(id, fields) {
   const {file, record} = getRequest(id);
-  for (const key of Object.keys(fields)) if (!['objectCount', 'hanaContent', 'overlap', 'ticketCheck'].includes(key)) throw error(500, 'Unsupported request annotation.');
+  for (const key of Object.keys(fields)) if (!['objectCount', 'hanaContent', 'overlap', 'ticketCheck', 'queueMissing'].includes(key)) throw error(500, 'Unsupported request annotation.');
   Object.assign(record, fields); write(file, record); return record;
 }
 module.exports.annotate=annotate;

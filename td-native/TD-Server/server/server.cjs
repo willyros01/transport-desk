@@ -171,7 +171,7 @@ async function start() {
   function dueRequests(now = Date.now()) {
     const state = model.snapshot(), processed = new Set(state.attempts.map(item => item.requestId));
     const operations = new Map((state.operations || []).map(item => [item.requestId, item]));
-    return state.requests.filter(record => !pendingOverlap.has(record.id) && !processed.has(record.id) && approved(record) && Date.parse(record.runAt) <= now &&
+    return state.requests.filter(record => !pendingOverlap.has(record.id) && !processed.has(record.id) && approved(record) && !record.queueMissing && Date.parse(record.runAt) <= now &&
       (!operations.has(record.id) || ['Prepared', 'EvidenceReceived'].includes(operations.get(record.id).status)));
   }
   // When a request was approved (its last approval, an override, or its creation when no approval is needed).
@@ -256,6 +256,60 @@ async function start() {
     return work;
   }
 
+  // 0.5.7.1: TD compares SAP's import queues with its approved requests. An approved transport that is no longer in the
+  // import queue of its target is checked in SAP's import log of that target: imported there -> TD records SAP's
+  // result (TD did not get it back from that import call); not imported -> shown plainly as "not in the queue",
+  // left out of every import, and the administrators and movers are emailed once. Nothing is silent any more.
+  let lastReconcile = 0;
+  const importPeople = route => access.accounts().filter(user => user.enabled && user.email && user.authType !== 'email' && (user.admin || (route ? access.permitted(user, route.id, 'import') : model.landscape.routes.some(item => access.permitted(user, item.id, 'import'))))).map(user => user.email);
+  async function reconcileQueues(force = false) {
+    if (!commission.operational() || scheduler.running || (!force && Date.now() - lastReconcile < 60_000)) return;
+    lastReconcile = Date.now();
+    try { await refreshBackend(false); } catch { return; }   // SAP's queues as they are now (also when nobody has TD open)
+    const state = model.snapshot(), processed = new Set(state.attempts.map(item => item.requestId));
+    const busy = new Set((state.operations || []).filter(item => item.status !== 'Prepared').map(item => item.requestId));
+    const known = target => state.systemStatus?.[target]?.online === true && Array.isArray(state.queues?.[target]);
+    for (const record of state.requests.filter(item => item.queueMissing && known(item.route.to) && state.queues[item.route.to].includes(item.transportId)))
+      model.annotate(record.id, {queueMissing: null});   // back in the queue: importable again
+    const missing = state.requests.filter(record => approved(record) && !processed.has(record.id) && !busy.has(record.id) && !record.queueMissing &&
+      known(record.route.to) && !state.queues[record.route.to].includes(record.transportId));
+    const byTarget = new Map();
+    for (const record of missing) byTarget.set(record.route.to, [...(byTarget.get(record.route.to) || []), record]);
+    for (const [target, list] of byTarget) {
+      const landscapeId = model.landscapeIdOf(target), landscape = landscapes.get(landscapes.list().some(item => item.id === landscapeId) ? landscapeId : undefined);
+      const connector = connectors.forLandscape(landscape);
+      let imported;
+      try { imported = new Set((await callDev('IMPORTED', {target, transportIds: list.map(record => record.transportId)}, landscapeId)).imported); }
+      catch (failure) { console.error('TD could not check the import log of ' + target + ':', failure.message); continue; }
+      for (const record of list) {
+        if (imported.has(record.transportId)) {
+          let rows = [];
+          try { rows = (await callDev('LOG', {target, transportId: record.transportId, operationId: randomUUID()}, landscapeId)).rows || []; } catch {}
+          const codes = rows.map(row => Number(row.RETCODE)).filter(Number.isInteger), code = codes.length ? Math.max(...codes) : 0;
+          const step = connector.stepText || (row => ({message: row.TRSTEP + ' ' + row.TRTIME + ' ' + row.TARSYSTEM, code: Number(row.RETCODE)}));
+          model.recordFound(record.id, {code, steps: rows.map(step), connectionMode: rfc.mode, landscapeId: landscapes.several() ? landscape.id : undefined, trigger: 'Found imported in SAP import log',
+            message: record.transportId + ' was found imported in the import log of ' + target + ' (TD had not received the result of that import).'});
+        } else {
+          model.annotate(record.id, {queueMissing: {target, since: new Date().toISOString()}});
+          const where = plain.systemLabel(target, record);
+          mail.queueDirect({key: 'queue-missing:' + record.id, to: importPeople(record.route), audience: 'Import problem',
+            subject: 'Transport Desk: ' + record.transportId + ' is no longer in the ' + where + ' import queue',
+            text: record.transportId + (record.transportDescription ? ' (' + record.transportDescription + ')' : '') + ' was approved for ' + where + ', but it is no longer in the import queue of ' + where +
+              ' in SAP, and SAP\'s import log shows no import of it into ' + where + '.\nTD will not import it. Ask SAP Basis to check the transport in STMS (transport management) of ' + where.split(' · ').at(-1) +
+              '. When it is back in the import queue, TD offers it again by itself.\nRequested by: ' + record.requesterName + (record.ticket ? '\nTicket: ' + record.ticket : '')});
+        }
+      }
+      mail.tick();
+    }
+  }
+  // An import run that did not import everything (or could not run) is never silent: the screen shows it and the
+  // administrators and movers are emailed once per problem.
+  function reportRunProblem(text) {
+    scheduler.lastError = text; scheduler.lastErrorAt = new Date().toISOString();
+    mail.queueDirect({key: 'run-problem:' + require('node:crypto').createHash('sha256').update(text).digest('hex').slice(0, 16) + ':' + new Date().toISOString().slice(0, 10), to: importPeople(), audience: 'Import problem',
+      subject: 'Transport Desk: the scheduled import did not import everything', text: text + '\n\nOpen Transport Desk > Transports to see the reason next to each transport.'});
+    mail.tick();
+  }
   // Approved, due transports that waited past a scheduled run of their landscape without being imported (TD Server was
   // stopped, the computer asleep, or SAP did not answer): their landscapes are run now, at most every 5 minutes.
   let lastCatchUp = 0;
@@ -285,7 +339,7 @@ async function start() {
         commission.assertOperational();
         if (schedule.revision !== revision) return;
         const outcome = await importGroupsNow(importGroups(dueRequests().filter(record => runFor.includes(model.landscapeIdOf(record)))), trigger, undefined, revision);
-        scheduler.lastError = outcome.code ? outcome.output : null;
+        if (outcome.code) reportRunProblem(outcome.output); else { scheduler.lastError = null; scheduler.lastErrorAt = null; }
         return outcome;
       });
     } finally {
@@ -488,7 +542,7 @@ async function start() {
       transports: waiting.filter(record => record.route.to === target).map(record => ({
         requestId: record.id, transportId: record.transportId, description: record.transportDescription || '', requesterName: record.requesterName, ticket: record.ticket || '', ticketUrl: record.ticketUrl || '',
         routeLabel: record.routeLabel, approvedAt: approvedAt(record), approvedClock: plain.clock(approvedAt(record)), approvedBy: (record.override || record.approvals.at(-1))?.actorName || '',
-        due: Date.parse(record.runAt) <= Date.now(), runAtClock: plain.clock(record.runAt), status: record.status, statusText: record.statusText,
+        due: Date.parse(record.runAt) <= Date.now() && record.status !== 'missing', missing: record.status === 'missing', runAtClock: plain.clock(record.runAt), status: record.status, statusText: record.statusText,
         operation: operations.get(record.id)?.status || null}))}));
   }
   // What a requester may ask to import: their own released transports (owner = their SAP user) waiting in the
@@ -673,6 +727,7 @@ async function start() {
           attention: user.admin ? described.filter(record => ['failed', 'uncertain'].includes(record.status) && Date.now() - Date.parse(record.statusAt) < 86_400_000)
             .map(record => ({transportId: record.transportId, statusText: record.statusText, statusDetail: record.statusDetail, landscapeId: record.landscapeId})) : [],
           approvalPolicy: access.approvalPolicy(), overrideConfigured: override.configured(),
+          importProblem: scheduler.lastError && (user.admin || model.landscape.routes.some(item => access.permitted(user, item.id, 'import'))) ? {text: scheduler.lastError, at: scheduler.lastErrorAt} : null,
           // 0.5.7: the landscapes this person belongs to (administrators: all), for the landscape chips.
           tickets: ticketService.forRequests(), ticketAlert: ticketService.banner(user),
           landscapes: landscapes.several() ? landscapes.list().filter(item => access.landscapesOf(user).includes(item.id)).map(item => ({id: item.id, name: item.name})) : []
@@ -860,7 +915,8 @@ async function start() {
   web.once('error', error => { console.error(error.message); process.exit(1); });
   secureServer = web;
 
-  setInterval(() => runWorker().catch(failure => { scheduler.lastError = 'The import run failed: ' + failure.message; }), interval).unref();
+  setInterval(() => runWorker().catch(failure => reportRunProblem('The scheduled import run could not run: ' + failure.message)), interval).unref();
+  setInterval(() => reconcileQueues().catch(failure => console.error('Queue check failed:', failure.message)), 15_000).unref();
   // Once a day: renew the certificate if due (hot reload) and warn about an expiring company certificate.
   setInterval(() => renewCertificate().then(companyCertificateWarning), Number(process.env.TD_CERT_CHECK_MS || 86_400_000)).unref();
   web.requestTimeout = 30_000;

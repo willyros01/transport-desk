@@ -75,6 +75,9 @@ function requestStatus(record, options = {}) {
 }
 function baseStatus(record, {attempt, operation, approverNames = [], nextRunAt, now = Date.now()} = {}) {
   const to = systemLabel(record.route.to, record);
+  // 0.5.7.1: approved, but SAP no longer has the transport in the import queue of its target (and no import of it).
+  if (!attempt && record.queueMissing && !record.cancellation) return {status: 'missing', statusText: 'Not in the ' + to + ' import queue', statusAt: record.queueMissing.since,
+    statusDetail: 'SAP no longer has ' + record.transportId + ' in the import queue of ' + to + ', and its import log shows no import of it. TD will not import it: ask SAP Basis to check it in STMS. When it is back in the queue, TD offers it again by itself.'};
   if (attempt) {
     const status = attempt.code === 0 ? 'imported' : attempt.code === 4 ? 'warnings' : 'failed';
     if (attempt.afterImport?.status === 'failed') return {status, statusText: 'Failed · Return code ' + attempt.code, statusAt: attempt.at, statusDetail: attempt.afterImport.text + ' TD does not repeat a failed import by itself.', afterImport: attempt.afterImport};

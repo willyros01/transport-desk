@@ -274,6 +274,46 @@ const step = text => console.log(text);
     assert(failedRecord.statusDetail.startsWith('HANA deployment step failed in QAS'), failedRecord.statusDetail);
 
     // ---------------------------------------------------------------------------------------------------------
+    step('07c Approved transports that left the SAP import queue are never silent: one imported in SAP (found in its import log) is recorded with SAP\'s result; one that is simply gone is shown plainly, left out of every import, and the administrators and movers are emailed');
+    // Change SAP's state the way it would change outside a finished TD import (the lab state file, written atomically).
+    const sapState = change => { const value = JSON.parse(fs.readFileSync(lab.stateFile, 'utf8')); change(value); const temp = lab.stateFile + '.tmp'; fs.writeFileSync(temp, JSON.stringify(value)); fs.renameSync(temp, lab.stateFile); };
+    await signInAgain(alice, 'alice', passwords.ALICE);
+    const aliceErpNow = async () => (await ok(alice, '/api/dev')).releasedMine.filter(item => item.routeId === erpFirst.id).map(item => item.transportId);
+    for (let round = 0; round < 5 && (await aliceErpNow()).length < 2; round++) { await lab.call('generate', {count: 20}); await sleep(1500); }
+    const aliceErp = await aliceErpNow();
+    assert(aliceErp.length >= 2, 'ALICE has two released ERP transports waiting for QAS: ' + aliceErp);
+    const [gone, foundId] = aliceErp.slice(-2);
+    const goneRequest = await ok(alice, '/api/requests', {routeId: erpFirst.id, transportId: gone, reason: 'Queue check gone'});
+    await approveByEmail(approverEmail, gone);
+    const foundRequest = await ok(alice, '/api/requests', {routeId: erpFirst.id, transportId: foundId, reason: 'Queue check found'});
+    await approveByEmail(approverEmail, foundId);
+    await waitFor('both are approved and waiting for QAS', async () => { const q = (await ok(maria, '/api/dev')).importQueues.find(item => item.target === 'QAS/200'); return q && [goneRequest.id, foundRequest.id].every(id => q.transports.some(t => t.requestId === id)); });
+    const stamp = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
+    sapState(value => {
+      value.queues.QAS = value.queues.QAS.filter(row => ![gone, foundId].includes(row.TRKORR));
+      value.logs = [...(value.logs || []), ...['P', 'L', 'I', 'G'].map(code => ({TRKORR: foundId, TRCLI: '200', TRSTEP: code, RETCODE: '0000', TARSYSTEM: 'QAS', TRTIME: stamp}))];
+      value.queues.PRD = [...(value.queues.PRD || []), {TRKORR: foundId, TARCLI: '300', AS4TEXT: 'Queue check found'}];
+    });
+    const seen = await waitFor('TD finds both changes in SAP', async () => {
+      const view = await ok(maria, '/api/dev');
+      const goneRecord = view.requests.find(record => record.id === goneRequest.id), foundAttempt = view.attempts.find(item => item.requestId === foundRequest.id);
+      return goneRecord?.status === 'missing' && foundAttempt && {view, goneRecord, foundAttempt};
+    }, 150000, 2000);
+    assert.equal(seen.foundAttempt.code, 0, 'the transport imported in SAP is recorded with SAP\'s return code');
+    assert.equal(seen.foundAttempt.trigger, 'Found imported in SAP import log');
+    assert.equal(seen.goneRecord.statusText, 'Not in the QAS/200 import queue');
+    const goneRow = seen.view.importQueues.find(item => item.target === 'QAS/200')?.transports.find(t => t.requestId === goneRequest.id);
+    assert(goneRow && goneRow.missing && !goneRow.due, 'the gone transport is shown, but not offered for import');
+    const goneRefused = await api(maria, '/api/import', {target: 'QAS/200', requestIds: [goneRequest.id]});
+    assert.equal(goneRefused.status, 409, 'Import refuses the gone transport plainly');
+    for (const address of ['admin@example.test', 'maria@example.test'])
+      await lab.waitForMail(address, message => message.subject === 'Transport Desk: ' + gone + ' is no longer in the QAS/200 import queue', 30000);
+    assert.equal(lab.mailTo(approverEmail, message => message.subject?.includes('is no longer in the')).length, 0, 'only administrators and movers get it');
+    await maria.reload(); await maria.locator('#transports[data-ready="1"]').waitFor();
+    await maria.locator('#queues .row', {hasText: gone}).getByText('Not in the QAS/200 import queue').waitFor({timeout: 30000});
+    assert(await maria.locator('#queues .row', {hasText: gone}).locator('input').isDisabled(), 'its tick box cannot be ticked');
+
+    // ---------------------------------------------------------------------------------------------------------
     step('08 BW after-import failure (missing source system mapping in BWQ) shows the plain BW message with the import-log extract; return code 4 is "imported with warnings"');
     // ALICE's SAP user in BW is set per landscape: first CAROL (owner of BWDK900003), then DAN (owner of BWDK900004).
     await ok(admin, '/api/admin/people/landscape-roles', {id: 'ALICE', landscapeId: 'bw', roles: ['Requester'], sapUserId: 'CAROL'});

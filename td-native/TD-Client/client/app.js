@@ -397,8 +397,12 @@ function makeTransportLog(ownerRow) {
 
 // My Approvals: what, where, who, why and when; overlap warning; Reject needs a reason.
 function paintHistory(key) {
+  // 0.5.7.1: sorted by landscape, then system (delivery order), then newest first.
+  const order = list => value => { const at = list.indexOf(value); return at < 0 ? list.length : at; };
+  const landscapeAt = order((work.landscapes || []).map(item => item.id)), systemAt = order(work.importQueues.map(queue => queue.target));
+  const when = item => work.attempts.find(a => a.requestId === item.id)?.at || item.statusAt || item.createdAt;
   const panel = $('#'+key), records = work.requests.filter(item => item[key])
-    .sort((a,b) => (b.statusAt || b.createdAt).localeCompare(a.statusAt || a.createdAt));
+    .sort((a,b) => landscapeAt(a.landscapeId) - landscapeAt(b.landscapeId) || systemAt(a.route.to) - systemAt(b.route.to) || when(b).localeCompare(when(a)));
   show(panel,true);
   put(panel.querySelector('summary span'),String(records.length));
   const date = value => value ? new Date(value).toLocaleString() : '';
@@ -409,7 +413,7 @@ function paintHistory(key) {
   }, (row,r) => {
     const attempt = work.attempts.find(a => a.requestId === r.id);
     const operation = work.operations.find(o => o.requestId === r.id);
-    put(row.firstChild,[r.transportId,r.routeLabel,r.statusText,date(attempt?.at || r.statusAt)].join(' · '));
+    put(row.firstChild,[(r.landscape ? r.landscape + ' · ' : '') + r.route.to.split('/')[0], whenShort(attempt?.at || r.statusAt || r.createdAt, true), r.transportId, r.statusText].join(' · '));
     paintTicket(row.children[2], r.ticket, r.ticketUrl);
     const event = (label,e) => e && [label,e.actorName || e.actorId,date(e.at),e.via,e.reason].filter(Boolean).join(' · ');
     show(row.lastChild, Boolean(operation && ['imported', 'warnings', 'failed', 'uncertain'].includes(r.status)));
@@ -758,7 +762,7 @@ function updateQueue(card, queue, open) {
       if (item.ticket) { const holder = node('span', '', 'ticket-ref'); meta.append(' · ', holder); paintTicket(holder, item.ticket, item.ticketUrl, ''); }
     }
     const state = progress ? (progress.done ? progress : item.operation === 'Dispatching' || item.operation === 'EvidenceReceived' ? {text: 'Importing…', kind: 'run'} : {text: 'Waiting', kind: ''}) :
-      {text: item.due ? 'approved ' + whenShort(item.approvedAt) + (item.approvedBy ? ' by ' + item.approvedBy : '') : 'imports not before ' + whenShort(item.runAt), kind: 'meta'};
+      item.missing ? {text: item.statusText, kind: 'no'} : {text: item.due ? 'approved ' + whenShort(item.approvedAt) + (item.approvedBy ? ' by ' + item.approvedBy : '') : 'imports not before ' + whenShort(item.runAt), kind: 'meta'};
     put(right.children[0], state.text);
     right.children[0].className = state.kind === 'meta' ? 'meta' : 'st ' + state.kind;
     show(right.children[1], state.kind === 'run');
