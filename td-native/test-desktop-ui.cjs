@@ -102,8 +102,19 @@ function control(action, input = {}, where = payload) {
     console.log('PASS server window saves, starts and stops the service');
 
     // Willy's case: a failed start, then a successful save. The old red message must not stay.
-    const blocker = spawn(process.execPath, ['-e', 'require("node:net").createServer().listen(19766,"127.0.0.1",()=>console.log("ready"))'], {stdio: ['ignore', 'pipe', 'inherit']});
-    await new Promise(resolve => blocker.stdout.once('data', resolve));
+    // The port can still be held for a moment after Stop: start the blocker again until it listens (never wait
+    // forever), and name whoever holds the port if it stays busy.
+    let blocker;
+    for (let attempt = 1; ; attempt++) {
+      blocker = spawn(process.execPath, ['-e', 'require("node:net").createServer().listen(19766,"127.0.0.1",()=>console.log("ready"))'], {stdio: ['ignore', 'pipe', 'pipe']});
+      const listening = await new Promise(resolve => { blocker.stdout.once('data', () => resolve(true)); blocker.once('exit', () => resolve(false)); });
+      if (listening) break;
+      if (attempt === 20) {
+        let holder = ''; try { holder = require('node:child_process').execFileSync('sh', ['-c', 'ss -ltnp 2>/dev/null | grep ":19766 " || lsof -nP -iTCP:19766 -sTCP:LISTEN 2>/dev/null || true'], {encoding: 'utf8'}); } catch {}
+        throw new Error('Port 19766 stayed in use after TD Server was stopped: ' + (holder.trim() || 'holder not found'));
+      }
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
     try {
       await page.getByRole('button', {name: 'Start', exact: true}).click();
       await page.locator('#svcActions + .action-feedback.error').getByText('Port 19766 is in use by node (process ' + blocker.pid + ')', {exact: false}).waitFor();
