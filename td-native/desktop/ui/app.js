@@ -184,6 +184,8 @@ async function simulatorSso() {
     show($('ssoSecrets'), false);
     $('ssoClientSecret').value = '';
     $('ssoOtp').value = '';
+    $('ssoQr').replaceChildren();
+    show($('ssoQrBox'), false);
     setText($('ssoReveal'), 'Show setup secrets');
   }
   function paintAccount() {
@@ -236,6 +238,10 @@ async function simulatorSso() {
     const secrets = await invoke('sso-secret', {email: $('ssoAccount').value});
     $('ssoClientSecret').value = secrets.clientSecret;
     $('ssoOtp').value = secrets.otp;
+    // Scannable code for the authenticator app (standard otpauth:// key URI), drawn here without any network.
+    $('ssoQr').replaceChildren(...(secrets.otpUri && window.TDQR ? [window.TDQR.svg(secrets.otpUri, document)] : []));
+    $('ssoQr').dataset.uri = secrets.otpUri || '';
+    show($('ssoQrBox'), Boolean(secrets.otpUri));
     show($('ssoSecrets'), true);
     setText($('ssoReveal'), 'Hide setup secrets');
   });
@@ -244,8 +250,48 @@ async function simulatorSso() {
     if (!document.hidden) invoke('sso-status').then(status => paint(status)).catch(() => {});
   }, 2500);
 }
+// 0.5.7: lab ticket simulator (pretend Jira on 8791 and ServiceNow on 8792); the switch is remembered across restarts.
+async function simulatorTickets() {
+  let saved = null;
+  const toggle = $('ticketToggle'), select = $('ticketPerson');
+  function copyRow(label, value) {
+    const row = document.createElement('div'), field = document.createElement('label'), input = document.createElement('input'), copy = document.createElement('button');
+    row.className = 'copyrow'; field.textContent = label; input.readOnly = true; input.value = value; field.append(input);
+    copy.type = 'button'; copy.className = 'btn2'; copy.textContent = 'Copy';
+    copy.onclick = async () => { input.select(); try { await navigator.clipboard.writeText(value); copy.textContent = 'Copied'; } catch { copy.textContent = 'Selected'; } setTimeout(() => { copy.textContent = 'Copy'; }, 1500); };
+    row.append(field, copy); return row;
+  }
+  function paintPerson() {
+    const person = saved?.people?.find(item => item.serviceNowUser === select.value);
+    $('ticketCreds').replaceChildren(...(person ? [copyRow('Jira account email', person.jiraEmail), copyRow('Jira API token', person.jiraToken),
+      copyRow('ServiceNow user', person.serviceNowUser), copyRow('ServiceNow password', person.serviceNowPassword)] : []));
+  }
+  function paint(status, fill = false) {
+    saved = status;
+    const word = !status.enabled ? 'off' : status.answering ? 'answering' : 'starting…';
+    setText($('ticketWord'), 'Tickets · Jira 8791 · ServiceNow 8792 · ' + word);
+    setLight($('ticketLight'), !status.enabled ? '' : status.answering ? 'green' : 'orange');
+    setText(toggle, status.enabled ? 'Ticket simulator on' : 'Ticket simulator off'); toggle.setAttribute('aria-checked', String(status.enabled));
+    if (!fill || !status.configured) return;
+    $('ticketJiraLink').value = status.jiraLink; $('ticketSnLink').value = status.serviceNowLink; $('ticketCa').value = status.ca;
+    const previous = select.value;
+    select.replaceChildren(...status.people.map(person => new Option(person.name, person.serviceNowUser)));
+    if (status.people.some(person => person.serviceNowUser === previous)) select.value = previous;
+    paintPerson();
+  }
+  select.onchange = paintPerson;
+  toggle.onclick = async () => {
+    toggle.disabled = true;
+    try { paint(await invoke('tickets-switch', {enabled: !saved?.enabled}), true); }
+    catch (error) { setText($('ticketWord'), 'Tickets · ' + String(error).replace(/^Error: /, '')); }
+    finally { toggle.disabled = false; }
+  };
+  paint(await invoke('tickets-status'), true);
+  setInterval(() => { if (!document.hidden) invoke('tickets-status').then(status => paint(status)).catch(() => {}); }, 2500);
+}
 function simulatorWindow() {
   simulatorSso().catch(() => {});
+  simulatorTickets().catch(() => {});
   const group = $('simActions');
   refresh = () => simStatus().catch(error => { setText($('simMessage'), 'Could not check the simulator: ' + error); show($('simMessage'), true); });
   // The window shows what is really happening, also when nothing is pressed.

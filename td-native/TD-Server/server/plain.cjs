@@ -67,7 +67,13 @@ function clock(value, now = Date.now()) {
  * Returns {status, statusText, statusDetail, statusAt} where status is a short stable key for styling:
  * withdrawn, rejected, imported, warnings, failed, uncertain, importing, waiting, scheduled, due.
  */
-function requestStatus(record, {attempt, operation, approverNames = [], nextRunAt, now = Date.now()} = {}) {
+// 0.5.7: a request approved with the override token (Emergency import) says "Emergency" in its status.
+function requestStatus(record, options = {}) {
+  const status = baseStatus(record, options);
+  return record.override && !record.cancellation ? {...status, emergency: true, statusText: 'Emergency · ' + status.statusText,
+    statusDetail: status.statusDetail + ' Emergency import by ' + record.override.actorName + ' ' + when(record.override.at) + ': ' + record.override.reason} : status;
+}
+function baseStatus(record, {attempt, operation, approverNames = [], nextRunAt, now = Date.now()} = {}) {
   const to = systemLabel(record.route.to, record);
   if (attempt) {
     const status = attempt.code === 0 ? 'imported' : attempt.code === 4 ? 'warnings' : 'failed';

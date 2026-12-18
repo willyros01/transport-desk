@@ -52,7 +52,8 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
       policy: access.approvalPolicy(),
       users: governingUsers(),
       mail: mailbox,
-      sso: pick(sso, ['type', 'issuer', 'clientId', 'tenant', 'prdAcr']),
+      // The sign-in service CA file is an identity decision (like the issuer); absent, the decision is as in 0.5.6.5.
+      sso: {...pick(sso, ['type', 'issuer', 'clientId', 'tenant', 'prdAcr']), ...(sso.caHash ? {caHash: sso.caHash} : {})},
       origins: {publicOrigin, serverOrigin}, backend: backend.mode
     };
   }
@@ -149,7 +150,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
         if (old.admin !== now.admin) what.push(now.admin ? 'made administrator' : 'no longer administrator');
         if (old.email !== now.email) what.push('email changed');
         if (old.sapUserId !== now.sapUserId) what.push('SAP user changed');
-        if (old.channel !== now.channel) what.push('now approves ' + (now.channel === 'td' ? 'in TD' : 'by email'));
+        if (old.channel !== now.channel) what.push('now approves ' + (now.channel === 'td' ? 'in TD' : now.channel === 'ticket' ? 'in the ticket' : 'by email'));
         const routeIds = [...new Set([...Object.keys(old.permissions || {}), ...Object.keys(now.permissions || {})])]
           .filter(route => JSON.stringify(old.permissions?.[route] || []) !== JSON.stringify(now.permissions?.[route] || []));
         if (routeIds.length) what.push('roles changed for ' + routeIds.map(route => plain.routeName(route, routes)).join(', '));

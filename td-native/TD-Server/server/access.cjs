@@ -24,13 +24,15 @@ function permitted(user, route, permission) { return Boolean(user?.enabled && us
 // 0.5.7: the channel is set per landscape. `where` is a landscape id, a request or a route; without it (or for the
 // first landscape) the person's 0.5.6.5 channel applies. Channel values are a string enum ('email', 'td'; more later).
 const landscapeOf = where => !where ? null : typeof where === 'string' ? where : require('./model.cjs').landscapeIdOf(where);
+// "ticket" (0.5.7): the decision is taken only in the linked Jira issue or ServiceNow change.
 function channel(user, where) {
-  if (user?.authType === 'email') return 'email';
   const id = landscapeOf(where), own = id && !require('./landscapes.cjs').isFirst(id) ? user?.landscapeChannels?.[id] : null;
   const value = own || user?.approvalChannel;
-  return value === 'email' ? 'email' : typeof value === 'string' && value && value !== 'td' && CHANNELS.includes(value) ? value : 'td';
+  if (value === 'ticket') return 'ticket';
+  if (user?.authType === 'email') return 'email';
+  return value === 'email' ? 'email' : 'td';
 }
-const CHANNELS = ['email', 'td'];
+const CHANNELS = ['email', 'td', 'ticket'];
 // The person's SAP user in a landscape: its own SAP user ID there, else the main SAP user ID.
 function sapUserFor(user, where) {
   const id = landscapeOf(where);
@@ -149,7 +151,7 @@ async function saveUser(input, actor, {bootstrap = false} = {}) {
   }
   if (JSON.stringify(read(accessFile))!==JSON.stringify(state)) throw error(409, "Accounts changed during verification. Retry the edit.");
   const enabled = authType === 'sso' && verified.verification === 'pending-sso' ? false : input.enabled;
-  const approvalChannel = authType === 'email' ? 'email' : input.approvalChannel === 'email' ? 'email' : input.approvalChannel === 'td' ? 'td' : existing?.approvalChannel || 'td';
+  const approvalChannel = input.approvalChannel === 'ticket' ? 'ticket' : authType === 'email' ? 'email' : input.approvalChannel === 'email' ? 'email' : input.approvalChannel === 'td' ? 'td' : existing?.approvalChannel || 'td';
   // Per landscape (not the first): SAP user ID and approval channel. Empty values are left out.
   const known = new Set(require('./landscapes.cjs').list().map(item => item.id));
   const perLandscape = (value, check, fallback = {}) => {
@@ -158,10 +160,13 @@ async function saveUser(input, actor, {bootstrap = false} = {}) {
     return Object.fromEntries(Object.entries(source).filter(([key, item]) => known.has(key) && !require('./landscapes.cjs').isFirst(key) && item).map(([key, item]) => [key, check(item, key)]));
   };
   const landscapeSapUsers = perLandscape(input.landscapeSapUsers, item => { const v = ownership.normalize(item); if (!ownership.valid(v) || authType === 'email') throw error(400, 'Enter a valid SAP user ID (1–12 characters) for each landscape.'); return v; }, existing?.landscapeSapUsers);
-  const landscapeChannels = authType === 'email' ? {} : perLandscape(input.landscapeChannels, item => { if (!CHANNELS.includes(item)) throw error(400, 'Choose Email or In TD.'); return item; }, existing?.landscapeChannels);
+  const landscapeChannels = authType === 'email' ? {} : perLandscape(input.landscapeChannels, item => { if (!CHANNELS.includes(item)) throw error(400, 'Choose Email, In TD or Ticket.'); return item; }, existing?.landscapeChannels);
+  // 0.5.7: the login of this person in the ticket system (ServiceNow user name or Jira account email); empty = email.
+  const ticketLogin = typeof input.ticketLogin === 'string' ? input.ticketLogin.trim() : existing?.ticketLogin || '';
+  if (ticketLogin.length > 250 || /[\x00-\x1f\s]/.test(ticketLogin)) throw error(400, 'Enter the ticket login without spaces (up to 250 characters).');
   const user = {id, sapUserId, name: verified.name || name, authType, emailOnly: authType === 'email', approvalChannel,
     ...(Object.keys(landscapeSapUsers).length ? {landscapeSapUsers} : {}), ...(Object.keys(landscapeChannels).length ? {landscapeChannels} : {}),
-    ...verified, ...(existing?.ssoLink ? {ssoLink: existing.ssoLink} : {}), email, requestedEnabled: input.enabled, enabled, permissions, admin: input.admin,
+    ...verified, ...(existing?.ssoLink ? {ssoLink: existing.ssoLink} : {}), ...(ticketLogin ? {ticketLogin} : {}), email, requestedEnabled: input.enabled, enabled, permissions, admin: input.admin,
     revision: require('node:crypto').randomUUID(), updatedBy: actor?.id || 'first-administrator', updatedAt: new Date().toISOString()};
   if (bootstrap && (existing || !input.admin || !input.enabled || authType !== 'local' || !bootstrapRequired())) throw error(409, 'First setup creates one enabled local administrator. Add verified company identities after signing in.');
   if (authType === 'local' && input.password) identities.setPassword(id, input.password);

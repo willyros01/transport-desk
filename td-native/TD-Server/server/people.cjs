@@ -11,7 +11,9 @@ const identities = require('./identities.cjs');
 const links = require('./password-links.cjs');
 const plain = require('./plain.cjs');
 const ssoSettings = () => require('./sso-config.cjs').settings();
-const ROLES = ['requester', 'approver-email', 'approver-td', 'mover', 'admin'];
+const ROLES = ['requester', 'approver-email', 'approver-ticket', 'approver-td', 'mover', 'admin'];
+// 0.5.7: "Approver · ticket" approves only in the linked Jira issue or ServiceNow change (no TD account needed).
+const ticketRules = () => require('./ticket-approvals.cjs');
 const text = value => typeof value === 'string' ? value.trim() : '';
 const idFrom = value => String(value || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 30) || 'person';
 const isApprover = user => Object.values(user.permissions || {}).flat().some(value => !['request', 'import'].includes(value));
@@ -47,22 +49,28 @@ function createPeople({commission, mail, publicOrigin}) {
   function update(user, changes, actor) {
     return access.saveUser({id: user.id, name: user.name, email: user.email, authType: user.authType, login: user.login || '', sapUserId: user.sapUserId || '',
       enabled: user.requestedEnabled ?? user.enabled, admin: user.admin === true, permissions: user.permissions || {}, approvalChannel: user.approvalChannel,
-      landscapeSapUsers: user.landscapeSapUsers || {}, landscapeChannels: user.landscapeChannels || {}, ...changes}, actor);
+      landscapeSapUsers: user.landscapeSapUsers || {}, landscapeChannels: user.landscapeChannels || {}, ticketLogin: user.ticketLogin || '', ...changes}, actor);
   }
   // A link for a person who already has a password is a reset: the old password works until the link is used.
   function sendLink(user, reset = false) {
     const link = links.issue(user.id);
-    mail.queueDirect({key: 'password-link:' + link.token, to: [user.email], audience: 'Set-password link', subject: reset ? 'Transport Desk: reset your password' : 'Transport Desk: set your password',
+    mail.queueDirect({key: 'password-link:' + link.token, to: [user.email], audience: 'Set-password link', deviceCertificate: true, subject: reset ? 'Transport Desk: reset your password' : 'Transport Desk: set your password',
       text: 'Hello ' + user.name + ',\n\n' + (reset ? 'Your administrator sent you a link to choose a new Transport Desk password.' : 'You have a Transport Desk account.') + ' Your user ID is ' + user.id + ' (your SAP login name).\n\n' +
         'Set your password with this link. It works once and expires on ' + plain.when(link.expiresAt) + ':\n' + publicOrigin + '/?set-password=' + link.token +
         '\n\nAfterwards you sign in at ' + publicOrigin + ' with your user ID and your password.'});
+  }
+  // Company sign-in (0.5.7): a short welcome with TD's address when the person is added (their first email).
+  function sendWelcome(user) {
+    mail.queueDirect({key: 'welcome:' + user.id + ':' + (user.login || user.email), to: [user.email], audience: 'Welcome', deviceCertificate: true,
+      subject: 'Transport Desk: your access', text: 'Hello ' + user.name + ',\n\nYou have a Transport Desk account. Open ' + publicOrigin +
+        ' and tap the company sign-in button. Sign in with your company login ' + (user.login || user.email) + '; there is no separate TD password.'});
   }
   const settled = result => { commission.watch(); mail.tick(); return result; };
 
   /** Who the person is, from the add row: {role, login, sapUser, email}. */
   function identity(input, role) {
     const provider = ssoSettings();
-    if (role === 'approver-email') {
+    if (role === 'approver-email' || role === 'approver-ticket') {
       const email = text(input.email || input.login).toLowerCase();
       if (!access.addressOk(email)) throw error(400, 'Enter the approver\'s email address (for example name@company.com).');
       return {authType: 'email', email, id: freeId(idFrom(email.split('@')[0]), user => user.authType === 'email' && user.email.toLowerCase() === email), name: plain.nameFrom(email.split('@')[0])};
@@ -93,6 +101,7 @@ function createPeople({commission, mail, publicOrigin}) {
     if (role === 'requester' && !who.sapUserId) throw error(400, 'Enter the SAP user of the requester: TD lists only the transports this SAP user created.');
     const users = access.accounts();
     const existing = users.find(user => user.id === who.id);
+    if (role === 'approver-ticket') ticketRules().assertTicketChannel(grant(existing?.permissions, role));
     if (users.some(user => user.id !== who.id && (user.enabled || user.requestedEnabled) &&
         user.email.toLowerCase() === who.email.toLowerCase()))
       throw error(409, 'That email belongs to an existing person. Open their Actions to edit their profile or approval method.');
@@ -109,9 +118,12 @@ function createPeople({commission, mail, publicOrigin}) {
     if (landscapeId && !registry().isFirst(landscapeId) && text(input.landscapeSapUser)) landscapeSapUsers[landscapeId] = text(input.landscapeSapUser).toUpperCase();
     const user = await access.saveUser({...who, name: existing?.name || who.name, sapUserId: who.sapUserId || existing?.sapUserId || '', enabled: true,
       admin: existing?.admin === true || role === 'admin', permissions: role === 'admin' ? existing?.permissions || {} : grant(existing?.permissions, role, landscapeId),
-      approvalChannel, landscapeChannels, landscapeSapUsers, invite: true}, actor);
+      approvalChannel: role === 'approver-ticket' && (!landscapeId || registry().isFirst(landscapeId)) ? 'ticket' : approvalChannel,
+      landscapeChannels: role === 'approver-ticket' && landscapeId && !registry().isFirst(landscapeId) ? {...landscapeChannels, [landscapeId]: 'ticket'} : landscapeChannels,
+      landscapeSapUsers, invite: true}, actor);
     const invitationQueued = user.authType === 'local' && !existing?.enabled && !identities.hasPassword(user.id);
     if (invitationQueued) sendLink(user);
+    if (user.authType === 'sso' && !existing) sendWelcome(user);
     return settled({added: user.id, invitationQueued, ...list(actor, mode)});
   }
   async function extend(input, actor, mode = configuredMode()) {
@@ -134,14 +146,18 @@ function createPeople({commission, mail, publicOrigin}) {
   }
   async function setChannel({id, channel, landscapeId}, actor, mode = configuredMode()) {
     const user = person(id);
-    if (!access.CHANNELS.includes(channel)) throw error(400, 'Choose Email or In TD.');
+    if (!access.CHANNELS.includes(channel)) throw error(400, 'Choose Email, In TD or Ticket.');
     if (landscapeId && !registry().isFirst(landscapeId)) {
       registry().get(landscapeId);
-      if (user.authType === 'email' || !isApproverIn(user, landscapeId)) throw error(409, user.name + ' is no approver in ' + registry().nameOf(landscapeId) + '.');
+      if (!isApproverIn(user, landscapeId)) throw error(409, user.name + ' is no approver in ' + registry().nameOf(landscapeId) + '.');
+      if (user.authType === 'email' && channel === 'td') throw error(409, user.name + ' has no TD account as approver.');
+      if (channel === 'ticket') ticketRules().assertTicketChannel(user.permissions);
       await update(user, {landscapeChannels: {...(user.landscapeChannels || {}), [landscapeId]: channel}}, actor);
       return settled(list(actor, mode));
     }
-    if (user.authType === 'email' || !isApprover(user)) throw error(409, user.name + ' has no TD account as approver.');
+    if (!isApprover(user)) throw error(409, user.name + ' is not an approver.');
+    if (user.authType === 'email' && channel === 'td') throw error(409, user.name + ' has no TD account as approver.');
+    if (channel === 'ticket') ticketRules().assertTicketChannel(user.permissions);
     await update(user, {approvalChannel: channel}, actor);
     return settled(list(actor, mode));
   }
@@ -207,8 +223,12 @@ function createPeople({commission, mail, publicOrigin}) {
     const allowed = user.authType === 'email' ? ['Approver'] : ['Administrator', 'Requester', 'Approver', 'Mover'];
     if (!Array.isArray(selected) || !selected.length || selected.some(role => !allowed.includes(role)))
       throw error(400, 'Select valid roles for this person.');
-    if (user.id === actor.id && (!selected.includes('Administrator') || text(input.email) !== user.email))
-      throw error(409, 'Ask another administrator to change your own email or administrator role.');
+    // 0.5.7: an administrator may change any person's email, also their own and also one that came from the
+    // company login (and set it back). Only removing one's own administrator role needs another administrator.
+    if (user.id === actor.id && !selected.includes('Administrator'))
+      throw error(409, 'Ask another administrator to remove your own administrator role.');
+    const email = text(input.email);
+    if (!access.addressOk(email)) throw error(400, 'Enter a valid email address (for example name@company.com).');
     const rolesToGrant = {Requester:'requester', Approver:'approver-td', Mover:'mover'};
     const previous = roleNames(user);
     // With several landscapes, a role added here is given in the first landscape; per-landscape roles are set in
@@ -218,7 +238,8 @@ function createPeople({commission, mail, publicOrigin}) {
     for (const role of selected) {
       if (rolesToGrant[role] && !previous.includes(role)) permissions = grant(permissions, rolesToGrant[role], registry().several() ? registry().firstId() : undefined);
     }
-    await update(user, {email:text(input.email), sapUserId:text(input.sapUserId), admin:selected.includes('Administrator'), permissions}, actor);
+    await update(user, {email, sapUserId:text(input.sapUserId), admin:selected.includes('Administrator'), permissions,
+      ...(typeof input.ticketLogin === 'string' ? {ticketLogin: text(input.ticketLogin)} : {})}, actor);
     return settled(list(actor, mode));
   }
   async function restore({id}, actor, mode) {
@@ -248,7 +269,7 @@ function createPeople({commission, mail, publicOrigin}) {
       return {id: user.id, name: user.name, email: user.email, login: mode === 'sso' ? user.ssoLink?.login || user.login || '' : '', authType: user.authType, sapUserId: user.sapUserId || '', self: user.id === actor?.id,
         roles: roleNames(user), linkedSso: Boolean(user.ssoLink),
         ...(registry().several() ? {landscapes: perLandscape, tags: [...(user.admin ? ['Administrator'] : []), ...perLandscape.flatMap(item => item.tags)]} : {}),
-        channel: access.channel(user), pendingSignIn: mode === 'sso' && (user.ssoLink ? !user.ssoLink.subject : user.authType === 'sso' && !user.enabled),
+        channel: access.channel(user), ticketLogin: user.ticketLogin || '', pendingSignIn: mode === 'sso' && (user.ssoLink ? !user.ssoLink.subject : user.authType === 'sso' && !user.enabled),
         passwordSet: user.authType !== 'local' || identities.hasPassword(user.id), linkPending: links.pending(user.id)};
     });
     const linkable = mode === 'sso' ? users.filter(user => user.authType === 'local' && user.enabled && !user.ssoLink)
@@ -256,7 +277,8 @@ function createPeople({commission, mail, publicOrigin}) {
     const removed = users.filter(user => !user.enabled && !user.requestedEnabled)
       .map(user => ({id:user.id, name:user.name, email:user.email, linkedSso:Boolean(user.ssoLink)}));
     return {mode, linkable, removed, sso: {configured: settings.configured, managed: settings.managed, type: settings.type, issuer: settings.issuer || '', tenant: settings.tenant || '', clientId: settings.clientId || '',
-      prdAcr: settings.prdAcr || '', provider: plain.signInProvider(settings.issuer) || 'Company sign-in', host, button: plain.signInLabel(settings.issuer)},
+      prdAcr: settings.prdAcr || '', provider: plain.signInProvider(settings.issuer) || 'Company sign-in', host, button: plain.signInLabel(settings.issuer),
+      ...(({ca, caMissing}) => ({ca, caMissing}))(require('./sso-config.cjs').publicSettings())},
     missingRoutes: people.filter(person => {
       const user = users.find(u => u.id === person.id);
       // Per landscape: a role the person has in a landscape is missing on one of that landscape's enabled routes.
@@ -270,7 +292,7 @@ function createPeople({commission, mail, publicOrigin}) {
         });
       });
     }).map(person => person.id),
-    people, checks: commission.peopleChecks(), policy: access.approvalPolicy(),
+    people, checks: commission.peopleChecks(), policy: access.approvalPolicy(), ticketChannel: ticketRules().ticketChannelOffered(),
     ...(registry().several() ? {landscapes: registry().list().map(item => ({id: item.id, name: item.name, typeLabel: item.typeLabel, ready: routesOf(item.id).length > 0}))} : {})};
   }
   return {extend, list, add, setChannel, setLandscapeRoles, remove, resend, linkSso, unlinkSso, editProfile, restore};

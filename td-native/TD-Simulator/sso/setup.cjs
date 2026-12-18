@@ -83,6 +83,12 @@ async function ready(c) {
     });
   } catch { return false; }
 }
+// Key URI format of Google Authenticator (otpauth://totp/<issuer>:<account>?secret=..&issuer=..), as the
+// provider checks codes: HMAC-SHA1, 6 digits, 30 seconds.
+function otpUri(issuer, email, secret) {
+  const label = encodeURIComponent(issuer || 'TD Lab sign-in');
+  return 'otpauth://totp/' + label + ':' + encodeURIComponent(email) + '?secret=' + secret + '&issuer=' + label + '&algorithm=SHA1&digits=6&period=30';
+}
 async function action(root, command, input) {
   const file = path.join(root, 'config.json');
   let c = read(file);
@@ -116,8 +122,9 @@ async function action(root, command, input) {
   }
   if (command === 'sso-secret') {
     const email = String(input.email || '').trim().toLowerCase();
-    return {clientSecret: c.clientSecret, otp: Object.hasOwn(c.users, email) ? c.users[email].otp : ''};
+    const otp = Object.hasOwn(c.users, email) ? c.users[email].otp : '';
+    return {clientSecret: c.clientSecret, otp, otpUri: otp ? otpUri(c.organization, email, otp) : ''};
   }
   throw Error('Unknown SSO setup action.');
 }
-module.exports = {action, ACR, base32};
+module.exports = {action, ACR, base32, otpUri};

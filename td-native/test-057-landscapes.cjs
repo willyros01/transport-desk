@@ -13,7 +13,7 @@ const {startLab, browserEngine, layoutProblems, fitsEverySize, sleep, labPasswor
 const origin = 'https://127.0.0.1:16765', serverUrl = 'https://127.0.0.1:16766', smtpPort = 16465;
 const mailAddress = 'td-lab@example.test', approverEmail = 'bruno.approver@example.test', bwApprover = 'bw.approver@example.test';
 const adminPassword = 'Zebra!River-83-Lab', passwords = {ALICE: 'Cedar!Harbor-41-Lab', KEN: 'Granite!Ridge-55-Lab', MARIA: 'Summit!Meadow-27-Lab'};
-const BASELINE = 'd135ab5';
+const BASELINE = 'd135ab593c9d3aaf0ed2483a0b3d8ce755571d02';
 const waitFor = async (label, check, ms = 30000, step = 500) => { const until = Date.now() + ms; let last; while (Date.now() < until) { last = await check(); if (last) return last; await sleep(step); } throw Error('Timed out: ' + label); };
 const step = text => console.log(text);
 
@@ -21,6 +21,8 @@ const step = text => console.log(text);
   let lab, browser; const errors = [];
   // TD Server 0.5.6.5 exactly as Willy runs it (the baseline commit), with this checkout's installed modules.
   const baseline = fs.mkdtempSync(path.join(os.tmpdir(), 'td-baseline-0565-'));
+  // GitHub checks out only the newest commit: fetch the baseline commit when it is missing.
+  execFileSync('sh', ['-c', 'git -C "$0" cat-file -e ' + BASELINE + '^{commit} 2>/dev/null || git -C "$0" fetch --quiet --depth=1 origin ' + BASELINE, path.resolve(__dirname, '..')]);
   execFileSync('sh', ['-c', 'git -C "$1" archive ' + BASELINE + ' td-native/TD-Server | tar -x -C "$0"', baseline, path.resolve(__dirname, '..')]);
   const baselineServer = path.join(baseline, 'td-native', 'TD-Server');
   for (const part of ['server', 'shared']) fs.cpSync(path.join('TD-Server', part, 'node_modules'), path.join(baselineServer, part, 'node_modules'), {recursive: true});

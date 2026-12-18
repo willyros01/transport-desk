@@ -7,6 +7,8 @@ const {storeRoot, write, read, requests, getRequest, decide, snapshot} = require
 const {accounts, mayApprove, channel, approvalPolicy, emailSettings} = require('./access.cjs');
 const {createMailConfig} = require('./mail-config.cjs');
 const plain = require('./plain.cjs');
+// 0.5.7: the ticket of a request, as a line in every email about it (the link is built from the current setting).
+const ticketLine = record => { if (!record?.ticket) return ''; const url = require('./tickets.cjs').link(record.ticket); return 'Ticket: ' + record.ticket + (url ? ' ' + url : ''); };
 const directory = path.join(storeRoot, 'approval-mail');
 const lifetime = 48 * 3600_000;
 const version = 3;
@@ -117,19 +119,22 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
     lines.push('Route: ' + plain.routeLabel(record.route));
     lines.push('Owner: ' + (record.sapOwner || 'not known'));
     lines.push('Reason: ' + record.reason);
+    if (record.ticket) lines.push(ticketLine(record));
     if (Number.isInteger(record.objectCount)) lines.push('Contents: ' + record.objectCount + (record.objectCount === 1 ? ' object' : ' objects'));
     lines.push('Imports: ' + (Date.parse(record.runAt) <= Date.now() ? 'at the next enabled run after approval' : 'no earlier than ' + plain.when(record.runAt) + ' once approved'));
     if (role && role !== 'Transport Approver') lines.push('Your step: ' + role);
     for (const warning of record.overlap?.warnings || []) lines.push('Warning: ' + warning.text);
     return lines.join('\n');
   }
-  const rowPattern = /^(Transport|Route|Owner|Reason|Contents|Imports|Your step): (.*)$/;
+  const rowPattern = /^(Transport|Route|Owner|Reason|Ticket|Contents|Imports|Your step): (.*)$/;
+  // A ticket row is a link to the ticket (opens Jira, ServiceNow or the company's ticket system).
+  const rowValue = (label, value) => { const [ticket, url] = value.split(' '); return label === 'Ticket' && /^https:\/\//.test(url || '') ? '<a href="' + escapeHtml(url) + '">' + escapeHtml(ticket) + '</a>' : escapeHtml(value); };
   function htmlBody(text) {
     const lines = text.split('\n'), rows = lines.filter(line => rowPattern.test(line)), other = lines.filter(line => !rowPattern.test(line));
     const cell = 'padding:4px 10px 4px 0;vertical-align:top';
     return other.filter(line => !line.startsWith('Warning: ')).map(line => '<p style="margin:0 0 10px">' + escapeHtml(line) + '</p>').join('') +
       '<table role="presentation" style="border:1px solid #d9dee3;border-radius:10px;border-collapse:separate;padding:10px 14px;width:100%;font-size:16px">' +
-      rows.map(line => { const [, label, value] = line.match(rowPattern); return '<tr><td style="' + cell + ';color:#556b82;white-space:nowrap">' + escapeHtml(label) + '</td><td style="' + cell + '">' + escapeHtml(value) + '</td></tr>'; }).join('') + '</table>' +
+      rows.map(line => { const [, label, value] = line.match(rowPattern); return '<tr><td style="' + cell + ';color:#556b82;white-space:nowrap">' + escapeHtml(label) + '</td><td style="' + cell + '">' + rowValue(label, value) + '</td></tr>'; }).join('') + '</table>' +
       other.filter(line => line.startsWith('Warning: ')).map(line => '<p style="background:#fff8d6;border-left:4px solid #e76500;padding:10px 12px;border-radius:6px;margin:12px 0">' + escapeHtml(line.slice(9)) + '</p>').join('');
   }
   const button = (href, label, style) => '<a style="display:inline-block;width:46%;margin:12px 2% 0 0;padding:12px 0;border-radius:8px;text-align:center;font-weight:700;font-size:17px;text-decoration:none;' + style + '" href="' + escapeHtml(href) + '">' + label + '</a>';
@@ -341,12 +346,13 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
         write(file, {id: notice.id, batch:batch ? JSON.stringify([record.requestBatch,batch]) : undefined,
           event:notice.event,
           transportId:record.transportId, userId:notice.userId, requestId: record.id, to: notice.to, audience: notice.audience, subject: notice.subject,
-          text: (record.force?.enabled ? 'FORCED TRANSPORT REQUEST\n' : '') + notice.text, sequence: notice.sequence,
+          text: (record.force?.enabled ? 'FORCED TRANSPORT REQUEST\n' : '') + notice.text + (record.ticket ? '\n' + ticketLine(record) : ''), sequence: notice.sequence,
           createdAt: new Date().toISOString(), status: 'Queued', attempts: 0});
       }
     }
   }
-  const noticeHtml = text => '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Arial,sans-serif;font-size:16px;line-height:1.5;max-width:560px;white-space:pre-line">' + escapeHtml(text) + '</div>';
+  const noticeHtml = text => '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Arial,sans-serif;font-size:16px;line-height:1.5;max-width:560px;white-space:pre-line">' +
+    text.split('\n').map(line => { const found = line.match(/^Ticket: (\S+) (https:\/\/\S+)$/); return found ? 'Ticket: <a href="' + escapeHtml(found[2]) + '">' + escapeHtml(found[1]) + '</a>' : escapeHtml(line); }).join('\n') + '</div>';
   async function deliverNotices() {
     const service = mailService; if (!service || !isOperational() || noticeDeliveryRunning) return;
     noticeDeliveryRunning = true;
@@ -379,13 +385,15 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
   function adminAlerts() {
     return fs.readdirSync(adminDirectory).filter(name => /^[a-f0-9]{64}\.json$/.test(name)).map(name => read(path.join(adminDirectory, name))).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
-  function queueDirect({key: alertKey, to, subject, text, audience = 'Administrator alert'}) {
+  // deviceCertificate: a first email to a person (0.5.7): TD's root certificate and the install steps are added
+  // when the email is sent (device-cert.cjs), so a CA change reaches the next emails.
+  function queueDirect({key: alertKey, to, subject, text, audience = 'Administrator alert', deviceCertificate = false}) {
     const queued = [];
     for (const address of to) {
       const id = createHash('sha256').update(JSON.stringify(['admin-alert', alertKey, address.toLowerCase()])).digest('hex');
       const file = path.join(adminDirectory, id + '.json');
       if (fs.existsSync(file)) continue;
-      write(file, {id, key: alertKey, to: address, audience, subject, text, createdAt: new Date().toISOString(), status: 'Queued', attempts: 0});
+      write(file, {id, key: alertKey, to: address, audience, subject, text, ...(deviceCertificate ? {deviceCertificate: true} : {}), createdAt: new Date().toISOString(), status: 'Queued', attempts: 0});
       queued.push(address);
     }
     deliverAdminAlerts().catch(() => console.error('Direct emails could not be delivered.'));
@@ -434,9 +442,11 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
         if (service !== mailService) return;
         const file = path.join(adminDirectory, message.id + '.json');
         try {
+          const extra = message.deviceCertificate ? require('./device-cert.cjs').forEmail(publicOrigin) : null;
+          const text = message.text + (extra?.text || '');
           await service.transport.sendMail({from: {name: 'Transport Desk', address: service.from}, replyTo: service.replyTo, to: message.to,
-            subject: message.subject, text: message.text, html: noticeHtml(message.text)});
-          write(file, {...message, status: 'Sent', sentAt: new Date().toISOString()});
+            subject: message.subject, text, html: noticeHtml(text), ...(extra ? {attachments: extra.attachments} : {})});
+          write(file, {...message, status: 'Sent', sentAt: new Date().toISOString(), ...(extra ? {attached: extra.attachments.map(item => item.filename)} : {})});
         } catch { const attempts = message.attempts + 1; write(file, {...message, attempts, status: attempts >= 8 ? 'Failed' : 'Retry', nextAttempt: Date.now() + Math.min(30, 2 ** attempts) * 60000}); }
       }
     } finally { adminDeliveryRunning = false; }
@@ -655,6 +665,11 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
       if (!wasRecorded) {
         const current = batchMessage(item, manifest);
         const user = users.find(person => person.id === saved.userId);
+        if (current && user?.enabled && channel(user, current.record) === 'ticket') {   // 0.5.7: approves in the ticket
+          queueDirect({key: 'in-ticket-batch:' + manifest.id, to: [saved.to], audience: 'Reply refused', subject: 'You approve in the ticket',
+            text: 'Your email reply was not used. You approve in the ticket linked to each request; TD reads your decision from it.'});
+          continue;
+        }
         if (current && user?.enabled && channel(user, current.record) === 'td') {
           queueDirect({key: 'in-td-batch:' + manifest.id, to: [saved.to], audience: 'Reply refused', subject: 'You approve in Transport Desk',
             text: 'Your email reply was not used. You approve transports in Transport Desk, under My Approvals: ' + publicOrigin});
@@ -705,6 +720,13 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
     if (user?.enabled && channel(user, requestOf(message.requestId)) === 'td') {
       queueDirect({key: 'in-td:' + message.id, to: [message.to], audience: 'Reply refused', subject: 'You approve in Transport Desk',
         text: 'Your email reply was not used. You approve transports in Transport Desk, under My Approvals: ' + publicOrigin + '\n\nYour administrator set your approvals to "In TD", so TD no longer sends you approval emails and does not accept decisions by email.'});
+      return;
+    }
+    if (user?.enabled && channel(user, requestOf(message.requestId)) === 'ticket') {   // 0.5.7: approves in the ticket, never by email
+      let ticket = '';
+      try { ticket = getRequest(message.requestId).record.ticket || ''; } catch {}
+      queueDirect({key: 'in-ticket:' + message.id, to: [message.to], audience: 'Reply refused', subject: 'You approve in the ticket',
+        text: 'Your email reply was not used. You approve in the ticket' + (ticket ? ' ' + ticket : '') + ': approve or reject it there and TD reads your decision from it.\n\nYour administrator set your approvals to "Ticket", so TD no longer sends you approval emails and does not accept decisions by email.'});
       return;
     }
     if (!mailService || message.mailboxKey !== mailService.key || message.status !== 'Sent' || Date.parse(message.expiresAt) <= Date.now()) return;

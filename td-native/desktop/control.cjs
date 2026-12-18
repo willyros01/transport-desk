@@ -17,6 +17,9 @@ async function main(){
      const root = path.join(os.homedir(), '.td-rfc-lab', 'sso');
      return require('./application/sso/setup.cjs').action(root, action, body);
    }
+   if (['tickets-status','tickets-switch'].includes(action)) {   // 0.5.7: lab ticket simulator (Jira 8791, ServiceNow 8792)
+     return require('./application/tickets/setup.cjs').action(path.join(os.homedir(), '.td-rfc-lab', 'tickets'), action, body);
+   }
    if(action==='sim-status')return sim.status();
    if(action==='sim-start')return sim.start();
    if(action==='sim-reset-password')return sim.resetPassword();

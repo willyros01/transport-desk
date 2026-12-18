@@ -71,8 +71,15 @@ function plainMessage(code,cfg,detail={},request={}){
   case 'RFC_CONNECTION_LOST':return 'The connection to SAP system '+cfg.sid+' at '+where+' was interrupted. Try again.';
   case 'RFC_LOGON_FAILED':return 'Logon failed for user '+cfg.user+' on '+system+': wrong password or user locked.'+(lab(cfg)?' The TD Simulator already has a different TDLAB password, set at the first logon. Enter that password, or press Reset TDLAB password in TD Simulator so the next Save and test sets it.':' Ask SAP Basis to check the user.');
   case 'RFC_WRONG_SYSTEM':return 'Wrong system or client: TD expected '+system+' at '+where+(detail.actual?' but that address answered as '+detail.actual:'')+'. Check the system number, port and client.';
-  case 'RFC_FUNCTION_NOT_FOUND':
-  case 'RFC_NOT_AUTHORIZED':return 'Function module '+fn+' not found or not authorized on '+system+' for user '+cfg.user+'. Ask SAP Basis to check the RFC authorizations.';
+  case 'RFC_RELEASE_NOT_AUTHORIZED':return 'SAP user '+cfg.user+' may not release transports on '+system+': the authorization S_TRANSPRT with activity (ACTVT) 43 (release) is missing. Ask SAP Basis. Nothing more was released.';
+  case 'RFC_RELEASE_LOCKED':return 'SAP system '+system+' could not release '+(request.taskId||request.transportId||'the transport')+': objects are locked or being edited. Close them in SAP (SE09/SE10) and try again.';
+  case 'RFC_RELEASE_PRECONDITIONS':return (request.taskId||request.transportId||'The transport')+' cannot be released on '+system+' yet: it is not modifiable or a task of it is not released.';
+  case 'RFC_RELEASE_REJECTED':return 'SAP system '+system+' refused to release '+(request.taskId||request.transportId||'the transport')+'. Check it in SAP (SE09): objects may be inactive, locked or need a check first.';
+  case 'RFC_RELEASE_UNCERTAIN':return 'SAP answered, but '+(request.taskId||request.transportId||'the transport')+' still shows as not released on '+system+'. Check it in SAP (SE09).';
+  case 'RFC_REQUEST_NOT_FOUND':return 'SAP system '+system+' does not know '+(request.taskId||request.transportId||'this transport')+'.';
+  case 'RFC_NOT_AUTHORIZED':if(detail.function==='BAPI_CTREQUEST_RELEASE')return 'SAP user '+cfg.user+' may not release transports on '+system+': the authorization S_TRANSPRT with activity (ACTVT) 43 (release) is missing. Ask SAP Basis.';
+  // falls through
+  case 'RFC_FUNCTION_NOT_FOUND':return 'Function module '+fn+' not found or not authorized on '+system+' for user '+cfg.user+'. Ask SAP Basis to check the RFC authorizations.';
   case 'RFC_SAP_ERROR':return 'SAP system '+system+' reported an error in '+fn+'. Ask SAP Basis to check the system log.';
   case 'RFC_IMPORT_NOT_IN_QUEUE':return 'The transport is not in the import queue of '+system+'.';
   case 'RFC_IMPORT_EXISTING_HISTORY':return 'The transport already has import history in '+system+'. Check the import log in SAP before importing again.';
