@@ -57,6 +57,7 @@ jobs:
           node test-wizard-ipad.cjs
           node test-everyday-ipad.cjs
           node test-057-landscapes.cjs
+          node test-057-schedule.cjs
           node test-057-small.cjs
           node test-057-tickets.cjs
   windows:

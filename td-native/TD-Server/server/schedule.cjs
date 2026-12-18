@@ -28,6 +28,24 @@ function next(c,now,interval) {
   }
   return null;
 }
+// 0.5.7.1: the latest scheduled run at or before now (null for "as soon as approved", a disabled schedule or none in
+// the last 8 days). TD uses it to make up a run it missed because TD Server was stopped or the computer was asleep.
+function previous(c,now){
+  if(!c.enabled||c.mode==='legacy')return null;
+  const start=new Date(now);
+  for(let i=0;i<=8;i++){
+    const d=c.date?new Date(c.date+'T12:00:00'):new Date(start.getFullYear(),start.getMonth(),start.getDate()-i,12);
+    if(c.date&&+new Date(c.date+'T00:00:00')>now)return null;
+    if(!c.date&&!c.days.includes(d.getDay()))continue;
+    const slots=(c.mode==='times'?c.times.map(t=>Number(t.slice(0,2))*60+Number(t.slice(3))):Array.from({length:Math.ceil(1440/c.minutes)},(_,j)=>j*c.minutes)).sort((a,b)=>b-a);
+    for(const slot of slots){
+      const time=new Date(d); time.setHours(0,slot,0,0);
+      if(time.getHours()*60+time.getMinutes()===slot && +time<=now)return time.toISOString();
+    }
+    if(c.date)break;
+  }
+  return null;
+}
 function create(model,interval,clock=Date.now,name='schedule.json'){
   const file=require('node:path').join(model.storeRoot,name);
   const saved=require('node:fs').existsSync(file)?model.read(file):{enabled:true,mode:'legacy',minutes:15,times:[],days:[0,1,2,3,4,5,6],date:'',revision:0};
@@ -43,10 +61,10 @@ function create(model,interval,clock=Date.now,name='schedule.json'){
   function due(){
     if(!upcoming)return false;
     if(config.mode==='legacy')return true;
-    if(clock()-Date.parse(upcoming)>=60000)upcoming=next(config,clock(),interval);
-    return upcoming!==null&&clock()>=Date.parse(upcoming);
+    // A run noticed late (TD busy or the computer asleep at that minute) still runs; it is never skipped.
+    return clock()>=Date.parse(upcoming);
   }
-  return {save,status,due,advance:()=>{upcoming=next(config,clock(),interval);},get upcoming(){return upcoming;},get revision(){return config.revision;},get custom(){return config.mode!=='legacy';}};
+  return {save,status,due,previous:()=>previous(config,clock()),advance:()=>{upcoming=next(config,clock(),interval);},get upcoming(){return upcoming;},get revision(){return config.revision;},get custom(){return config.mode!=='legacy';}};
 }
 // 0.5.7: one default schedule (schedule.json, the 0.5.6.5 schedule) plus an optional override per landscape
 // (schedule-<landscape>.json). A transport imports at the first scheduled run of ITS landscape. Changing a schedule
@@ -74,8 +92,8 @@ function createSet(model,interval,clock=Date.now){
     return status();
   }
   return {forLandscape,status,save,base,
-    due:id=>forLandscape(id).due(),advance:id=>forLandscape(id).advance(),upcomingFor:id=>forLandscape(id).upcoming,
+    due:id=>forLandscape(id).due(),advance:id=>forLandscape(id).advance(),previousFor:id=>forLandscape(id).previous(),upcomingFor:id=>forLandscape(id).upcoming,
     get upcoming(){return base.upcoming;},get custom(){return base.custom;},
     get revision(){return [base.revision,...[...overrides.entries()].map(([id,item])=>id+':'+item.revision)].join('|');}};
 }
-module.exports={create,createSet,validate,next};
+module.exports={create,createSet,validate,next,previous};

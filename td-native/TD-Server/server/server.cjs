@@ -256,13 +256,27 @@ async function start() {
     return work;
   }
 
+  // Approved, due transports that waited past a scheduled run of their landscape without being imported (TD Server was
+  // stopped, the computer asleep, or SAP did not answer): their landscapes are run now, at most every 5 minutes.
+  let lastCatchUp = 0;
+  function overdueLandscapes(now = Date.now()) {
+    if (now - lastCatchUp < 300_000) return [];
+    return [...new Set(dueRequests(now).filter(record => {
+      const previous = schedule.previousFor(model.landscapeIdOf(record));
+      return previous && Date.parse(previous) >= Math.max(Date.parse(approvedAt(record)), Date.parse(record.runAt) || 0);
+    }).map(record => model.landscapeIdOf(record)))];
+  }
   // The automatic import run (every interval): every approved, due transport, one call per target.
   async function runWorker() {
     if (!commission.operational()) return {code: 0, output: 'Operations are locked: ' + commission.lockReason().reason, results: []};
     if (scheduler.running) return {code: 0, output: 'An import run is already in progress.', results: []};
     // 0.5.7: each landscape follows its own schedule (the default unless it has an override).
     const dueLandscapes = landscapes.list().map(item => item.id).filter(id => schedule.due(id));
-    if (!dueLandscapes.length) return;
+    // 0.5.7.1: a scheduled run TD missed (TD Server stopped, the computer asleep) is made up at once.
+    const missed = dueLandscapes.length ? [] : overdueLandscapes();
+    if (!dueLandscapes.length && !missed.length) return;
+    if (missed.length) lastCatchUp = Date.now();
+    const runFor = [...dueLandscapes, ...missed], trigger = dueLandscapes.length ? 'Scheduled' : 'Scheduled (missed run made up)';
     const revision = schedule.revision;
     scheduler.running = true;
     try {
@@ -270,7 +284,7 @@ async function start() {
         await refreshBackend();
         commission.assertOperational();
         if (schedule.revision !== revision) return;
-        const outcome = await importGroupsNow(importGroups(dueRequests().filter(record => dueLandscapes.includes(model.landscapeIdOf(record)))), 'Scheduled', undefined, revision);
+        const outcome = await importGroupsNow(importGroups(dueRequests().filter(record => runFor.includes(model.landscapeIdOf(record)))), trigger, undefined, revision);
         scheduler.lastError = outcome.code ? outcome.output : null;
         return outcome;
       });
