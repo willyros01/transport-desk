@@ -550,9 +550,10 @@ function makeTicketEditor(row) {
   field.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); send(); } });
   holder.paint = record => {
     holder.record = record;
-    paintTicket(shown, record.ticket, record.ticketUrl);
+    paintTicket(shown, record.ticket, record.ticketUrl, '');   // compact: the route line keeps one line on an iPad
     const editable = Boolean(record.ticketEditable && (work.tickets?.system || 'none') !== 'none');
-    put(change, record.ticket ? 'Change ticket' : 'Add ticket');
+    put(change, record.ticket ? 'Change' : 'Add ticket');
+    change.setAttribute('aria-label', record.ticket ? 'Change ticket ' + record.ticket : 'Add ticket');
     if (!editable) { field.hidden = save.hidden = true; }
     change.hidden = !editable || !field.hidden;
     show(holder, Boolean(record.ticket) || editable);

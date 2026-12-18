@@ -287,4 +287,9 @@ details.more > summary::-webkit-details-marker { display: none; }
 .ticket-ref a { font-weight: 600; }
 .ticket-edit { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ticket-edit input { width: 11em; min-height: 36px; padding: 4px 8px; }
-#ticket-field input { width: 11em; }
+#ticket-field input { width: 7.5em; }
+/* With the ticket field the request bar still fits one line on an iPad (768 px). */
+#request-form:has(#ticket-field:not([hidden])) .grow { flex-basis: 100px; }
+.request-route .ticket-edit button.link { padding: 0; font-size: 1em; line-height: inherit; }
+.request-route .ticket-edit, .request-route .ticket-edit .ticket-ref { font-size: 1em; line-height: inherit; }
+.ticket-edit .status:empty { display: none; }
