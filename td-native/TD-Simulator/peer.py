@@ -122,12 +122,12 @@ LAB_TABLES={
     "TCEDELI":([("VERSION",4),("FROMSYSTEM",10),("FROMCLIENT",3),("TOSYSTEM",10),("INACTIVE",1)],[["0001","QAS","200","PRD",""],["0001","DEV","100","PRD","X"]]),
     "E070":([("TRKORR",20),("TRFUNCTION",1),("TRSTATUS",1),("TARSYSTEM",10),("AS4USER",12),("STRKORR",20)],
             [["DEVK900101","K","R","QAS","ALICE",""],["DEVK900102","S","R","","BOB","DEVK900101"],["DEVK900103","K","D","QAS","ALICE",""],
-             ["DEVK900110","K","R","QAS","HANS",""],["DEVK900111","K","R","QAS","HANS",""]]),
+             ["DEVK090110","K","R","QAS","HANS",""],["DEVK090111","K","R","QAS","HANS",""]]),  # HANA (HTA) lab transports: numbers below the generated ones (DEVK100000+)
     "E07T":([("TRKORR",20),("LANGU",1),("AS4TEXT",60)],[["DEVK900101","E","Pricing report update"],["DEVK900103","E","Unreleased report"],
-             ["DEVK900110","E","HANA sales views (HTA)"],["DEVK900111","E","HANA finance views (HTA)"]]),
+             ["DEVK090110","E","HANA sales views (HTA)"],["DEVK090111","E","HANA finance views (HTA)"]]),
     "E071":([("TRKORR",20),("PGMID",4),("OBJECT",4),("OBJ_NAME",120)],[["DEVK900101","R3TR","PROG","ZPRICING"],
-             ["DEVK900110","R3TR","HOTA","ZLAB.SALES"],["DEVK900110","LIMU","HOTO","ZLAB.SALES:CV_SALES.calculationview"],
-             ["DEVK900111","R3TR","HOTA","ZLAB.FINANCE"],["DEVK900111","LIMU","HOTO","ZLAB.FINANCE:CV_LEDGER.calculationview"]])
+             ["DEVK090110","R3TR","HOTA","ZLAB.SALES"],["DEVK090110","LIMU","HOTO","ZLAB.SALES:CV_SALES.calculationview"],
+             ["DEVK090111","R3TR","HOTA","ZLAB.FINANCE"],["DEVK090111","LIMU","HOTO","ZLAB.FINANCE:CV_LEDGER.calculationview"]])
 }
 # A second, separate TMS domain for the BW lab landscape (BWD -> BWQ -> BWP): its own systems, routes, transport
 # directory, queues and lab transports. BW objects carry the after-import method RS_AFTER_IMPORT (step R).
@@ -162,8 +162,8 @@ class Domain:
         self.release = (systems[1][0], systems[1][1])
 ERP_DOMAIN=Domain("DOMAIN_TD",[("DEV","100"),("QAS","200"),("PRD","300")],LAB_TABLES,
     {"systems":["DEV","QAS","PRD"],"queues":{"QAS":[{"TRKORR":"DEVK900101","TARCLI":"200","AS4TEXT":"Pricing report update"},
-      {"TRKORR":"DEVK900110","TARCLI":"200","AS4TEXT":"HANA sales views (HTA)"},{"TRKORR":"DEVK900111","TARCLI":"200","AS4TEXT":"HANA finance views (HTA)"}]},
-     "lab_import_outcomes":{"DEVK900111":"hana-deployment-failure"}},"QAS")
+      {"TRKORR":"DEVK090110","TARCLI":"200","AS4TEXT":"HANA sales views (HTA)"},{"TRKORR":"DEVK090111","TARCLI":"200","AS4TEXT":"HANA finance views (HTA)"}]},
+     "lab_import_outcomes":{"DEVK090111":"hana-deployment-failure"}},"QAS")
 BW_DOMAIN=Domain("DOMAIN_BW",[("BWD","100"),("BWQ","200"),("BWP","300")],BW_TABLES,
     {"systems":["BWD","BWQ","BWP"],"queues":{"BWQ":[dict(TRKORR=r[0],TARCLI="200",AS4TEXT=t[2]) for r,t in zip(BW_TABLES["E070"][1],BW_TABLES["E07T"][1]) if r[2]=="R"]},
      "lab_import_outcomes":{"BWDK900003":"after-import-failure","BWDK900004":"warning"}},"BWQ")
