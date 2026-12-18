@@ -268,8 +268,12 @@ function createSetupSteps({commission, refreshBackend, mail}) {
       throw error(400, 'Choose at least two nodes in delivery order, for example the upload node, then test, then production.');
     const production = (Array.isArray(input.production) ? input.production : []).filter(name => chain.slice(1).includes(name));
     sap().store({...cfg, nodes: chain, production}, landscapeId);
+    const item = landscapes().get(landscapeId), connector = require('./connectors/index.cjs').forLandscape(item);
+    try { await connector.catalog(item); for (const name of chain) await connector.queue(item, name); }   // the queues answer with this key
+    catch (failure) { throw error(failure.status === 400 ? 400 : 409, failure.message); }
     await refreshBackend();
-    const mine = landscape.routes.filter(route => route.landscapeId === landscapeId);
+    let mine = landscape.routes.filter(route => route.landscapeId === landscapeId);
+    if (!mine.length) { await refreshBackend(); mine = landscape.routes.filter(route => route.landscapeId === landscapeId); }   // a refresh already under way began before these nodes were saved
     if (!mine.length) throw error(409, 'TD could not read the import queues of these nodes with the service key. Check the key and try again.');
     return {ok: true, status: commission.confirmRoutes({routeIds: mine.map(route => route.id), approvalRequired: Object.fromEntries(mine.map(route => [route.id, true]))}, actor, landscapeId)};
   }

@@ -224,7 +224,10 @@ function syncBackend({landscapeId, landscape: next, catalog, queues, systemStatu
   landscapeId ||= registry().firstId();
   if (!next || !Array.isArray(next.systems) || !Array.isArray(next.routes) || !Array.isArray(catalog)) throw error(502, 'The backend returned an invalid landscape.');
   const expected = new Set(next.systems);
-  if (next.systems.some(s => !/^[A-Z][A-Z0-9]{2}\/\d{3}$/.test(s)) || next.routes.some(r => !expected.has(r.from) || !expected.has(r.to) || !Array.isArray(r.approvers))) throw error(502, 'The backend landscape contains invalid systems or routes.');
+  // ABAP systems are SID/client; other landscape types name their systems their own way (SAP BTP: node names).
+  const abapType = (() => { try { return require('./connectors/index.cjs').forLandscape(registry().get(landscapeId)).setup === 'abap-rfc'; } catch { return true; } })();
+  const systemName = abapType ? /^[A-Z][A-Z0-9]{2}\/\d{3}$/ : /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+  if (next.systems.some(s => !systemName.test(s)) || next.routes.some(r => !expected.has(r.from) || !expected.has(r.to) || !Array.isArray(r.approvers))) throw error(502, 'The backend landscape contains invalid systems or routes.');
   // Landscapes never share an SAP system: each has its own transport domain.
   const clash = Object.entries(parts).find(([id, part]) => id !== landscapeId && part.systems.some(system => expected.has(system)));
   if (clash) throw error(409, 'SAP system ' + clash[1].systems.find(system => expected.has(system)) + ' already belongs to landscape ' + registry().nameOf(clash[0]) + '. Each landscape needs its own SAP systems.');

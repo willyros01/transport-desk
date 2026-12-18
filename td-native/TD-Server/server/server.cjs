@@ -328,7 +328,7 @@ async function start() {
   // together in ONE call, in the order they were approved. Anything no longer approved and due is refused by name.
   async function importChosen(user, input) {
     const target = input.target, ids = Array.isArray(input.requestIds) ? input.requestIds : [];
-    if (typeof target !== 'string' || !/^[A-Z][A-Z0-9]{2}\/\d{3}$/.test(target) || !ids.length || ids.length > 50 || new Set(ids).size !== ids.length) throw model.error(400, 'Choose the transports to import.');
+    if (typeof target !== 'string' || !(/^[A-Z][A-Z0-9]{2}\/\d{3}$/.test(target) || model.landscape.routes.some(route => route.to === target)) || !ids.length || ids.length > 50 || new Set(ids).size !== ids.length) throw model.error(400, 'Choose the transports to import.');
     // Who may import is decided first, before anything about the transports is looked up or reported.
     if (!user.admin && !model.landscape.routes.some(route => route.to === target && access.permitted(user, route.id, 'import'))) throw model.error(403, 'You may not import transports into ' + target + '.');
     return serialized(async () => {
