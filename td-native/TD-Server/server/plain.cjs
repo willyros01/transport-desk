@@ -5,7 +5,11 @@
 // with one landscape nothing changes.
 const registry = () => require('./landscapes.cjs');
 function landscapeName(where) {
-  try { return registry().several() ? registry().nameOf(require('./model.cjs').landscapeIdOf(where)) : ''; } catch { return ''; }
+  try {
+    if (!registry().several()) return '';
+    if (typeof where === 'string' && registry().list().some(item => item.id === where)) return registry().nameOf(where);
+    return registry().nameOf(require('./model.cjs').landscapeIdOf(where));
+  } catch { return ''; }
 }
 function systemLabel(target, where = target) { const name = landscapeName(where); return name ? name + ' · ' + target : target; }
 function routeLabel(route) {

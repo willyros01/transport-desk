@@ -1,0 +1,317 @@
+// TD 0.5.7 landscapes (items 3, 7, 12, 13, 14), live against the TD Simulator with its BW landscape switched on:
+// a data folder made by TD 0.5.6.5 (baseline commit d135ab5) is upgraded in place: everything kept, no pause, one ERP
+// landscape; a BW landscape is added in Setup (operations pause once, one confirmation resumes); BW gets its own
+// requester roles, email approver and mover; a BW transport moves BWD -> BWQ -> BWP; a person without a BW role never
+// sees BW transports and the server refuses them; the BW after-import failure and a return code 4 are shown plainly;
+// reports and emails name the landscape; switching BW off in the simulator affects only BW; a BW schedule override
+// imports at its own next run, shown per queue, and schedule changes never pause operations.
+// Stops at the first failure. Run from td-native: node test-057-landscapes.cjs
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
+const {startLab, browserEngine, layoutProblems, fitsEverySize, sleep, labPassword, gatewayToken} = require('./test-lab.cjs');
+
+const origin = 'https://127.0.0.1:16765', serverUrl = 'https://127.0.0.1:16766', smtpPort = 16465;
+const mailAddress = 'td-lab@example.test', approverEmail = 'bruno.approver@example.test', bwApprover = 'bw.approver@example.test';
+const adminPassword = 'Zebra!River-83-Lab', passwords = {ALICE: 'Cedar!Harbor-41-Lab', KEN: 'Granite!Ridge-55-Lab', MARIA: 'Summit!Meadow-27-Lab'};
+const BASELINE = 'd135ab5';
+const waitFor = async (label, check, ms = 30000, step = 500) => { const until = Date.now() + ms; let last; while (Date.now() < until) { last = await check(); if (last) return last; await sleep(step); } throw Error('Timed out: ' + label); };
+const step = text => console.log(text);
+
+(async () => {
+  let lab, browser; const errors = [];
+  // TD Server 0.5.6.5 exactly as Willy runs it (the baseline commit), with this checkout's installed modules.
+  const baseline = fs.mkdtempSync(path.join(os.tmpdir(), 'td-baseline-0565-'));
+  execFileSync('sh', ['-c', 'git -C "$1" archive ' + BASELINE + ' td-native/TD-Server | tar -x -C "$0"', baseline, path.resolve(__dirname, '..')]);
+  const baselineServer = path.join(baseline, 'td-native', 'TD-Server');
+  for (const part of ['server', 'shared']) fs.cpSync(path.join('TD-Server', part, 'node_modules'), path.join(baselineServer, part, 'node_modules'), {recursive: true});
+  try {
+    step('TD 0.5.7 landscapes: upgrade, BW landscape, per-landscape roles and schedule');
+    lab = await startLab({name: 'landscapes', origin, serverUrl, smtpPort, mailAddress, generate: 20, serverSource: baselineServer,
+      env: {TD_SCHEDULER_MS: '3000', TD_LAB_BW: '1'}});
+    const engine = await browserEngine(); browser = engine.browser;
+    const {ipad, phone} = engine;
+    const open = async kind => { const context = await browser.newContext(kind); const page = await context.newPage(); page.on('pageerror', failure => errors.push(failure.message)); return page; };
+    const api = (page, route, data) => page.evaluate(async ({route, data}) => { const r = await fetch(route, {method: data === undefined ? 'GET' : 'POST', headers: {'Content-Type': 'application/json'}, body: data === undefined ? undefined : JSON.stringify(data)}); return {status: r.status, body: await r.json().catch(() => ({}))}; }, {route, data});
+    const ok = async (page, route, data) => { const result = await api(page, route, data); assert(result.status < 300, route + ': ' + result.status + ' ' + JSON.stringify(result.body)); return result.body; };
+    const signInWithLink = async (page, id) => {
+      const mail = await lab.waitForMail(id.toLowerCase() + '@example.test', message => message.subject === 'Transport Desk: set your password');
+      await page.goto(mail.text.match(/https:\/\/\S+\?set-password=\S+/)[0]);
+      await page.locator('#set-password-form [name=password]').fill(passwords[id]);
+      await page.locator('#set-password-save').click();
+      await page.locator('#transports[data-ready="1"]').waitFor({state: 'visible', timeout: 30000});
+    };
+    const approveByEmail = async (address, transportId) => {
+      const mail = await lab.waitForMail(address, message => message.subject?.includes(transportId) && /TD-REPLY APPROVE/.test(decodeURIComponent(String(message.text))));
+      const subject = decodeURIComponent(String(mail.text)).match(/TD-REPLY APPROVE [a-f0-9]{64}\.[a-f0-9]{64}/i)[0];
+      assert.equal(await lab.incoming(subject, address, 'approved'), 202);
+      return mail;
+    };
+
+    // ---------------------------------------------------------------------------------------------------------
+    step('01 TD 0.5.6.5 is set up as a company would: ERP DEV -> QAS -> PRD, people, mailbox, test imports, schedule');
+    const admin = await open(ipad);
+    await admin.goto(origin);
+    await ok(admin, '/auth/first-start', {licenseKey: lab.keys.license, setupKey: lab.keys.admin, login: 'WROSALES', email: 'admin@example.test', password: adminPassword});
+    const found = await ok(admin, '/api/setup/connect', {sid: 'DEV', client: '100', sysnr: '00', host: '127.0.0.1', user: 'TDLAB', password: labPassword});
+    await ok(admin, '/api/setup/routes', {routes: found.review.routes.map(route => ({key: route.key, use: true, approval: true, production: route.production})), systems: [{key: 'PRD', client: '300'}]});
+    for (const person of [{role: 'requester', login: 'ALICE', email: 'alice@example.test'}, {role: 'approver-email', email: approverEmail},
+      {role: 'approver-td', login: 'PAT', email: 'pat@example.test'}, {role: 'mover', login: 'MARIA', email: 'maria@example.test'}]) await ok(admin, '/api/admin/people', person);
+    await ok(admin, '/api/admin/people/channel', {id: 'PAT', channel: 'td'});
+    assert((await ok(admin, '/api/setup/people', {})).ok, 'people complete');
+    await ok(admin, '/api/setup/mail', {provider: 'gateway', address: mailAddress, smtpHost: '127.0.0.1', smtpPort: String(smtpPort), smtpSecure: true, smtpFrom: mailAddress, imapAddress: mailAddress, smtpUser: '', smtpPassword: '', gatewayToken});
+    await waitFor('the setup test email arrives', async () => (await ok(admin, '/api/setup/mail-check', {})).verification.verified, 60000, 1000);
+    await ok(admin, '/api/setup/validate', {});
+    const proposal = (await ok(admin, '/api/setup/details')).finish;
+    await ok(admin, '/api/setup/prove', {transportId: proposal.transportId, routeIds: proposal.pending, confirm: true});
+    await waitFor('the test imports finish', async () => !(await ok(admin, '/api/setup')).proofRun?.running, 240000, 1000);
+    await ok(admin, '/api/setup/validate', {}); await ok(admin, '/api/setup/complete', {});
+    assert((await ok(admin, '/api/setup')).operational, '0.5.6.5 is operational');
+    // The schedule: one run a day at 03:17 (so nothing is imported automatically while this test runs).
+    const schedule0 = await ok(admin, '/api/schedule');
+    await ok(admin, '/api/schedule', {revision: schedule0.revision, enabled: true, mode: 'times', minutes: 15, times: ['03:17'], days: [0, 1, 2, 3, 4, 5, 6], date: ''});
+    const before = {setup: await ok(admin, '/api/setup'), people: await ok(admin, '/api/admin/people'), sap: await ok(admin, '/api/admin/sap-setup'),
+      schedule: await ok(admin, '/api/schedule'), session: await ok(admin, '/api/session')};
+    const commissioned = before.setup.commissioned;
+
+    // ---------------------------------------------------------------------------------------------------------
+    step('02 Upgrade carry-over: TD 0.5.7 starts on the same data folder: licence, administrator, SAP connection, routes, people, mailbox, history and schedule kept; no pause; one ERP landscape');
+    const app = path.join(lab.worker, 'application');
+    lab.service(lab.worker, 'stop');
+    const licence = fs.readFileSync(path.join(app, 'server', 'license-public.json'));
+    fs.rmSync(app, {recursive: true, force: true});
+    fs.cpSync('TD-Server', app, {recursive: true});
+    fs.writeFileSync(path.join(app, 'server', 'license-public.json'), licence);
+    assert(lab.service(lab.worker, 'start').running, 'TD Server 0.5.7 runs');
+    const dataRoot = path.join(lab.home, '.transportdesk-cs', 'data');
+    await admin.reload();
+    if (!(await ok(admin, '/api/session')).user) {
+      await admin.locator('#local-sign-in [name=user]').fill('WROSALES'); await admin.locator('#local-sign-in [name=password]').fill(adminPassword);
+      await admin.locator('#sign-in-button').click();
+      await waitFor('the administrator is signed in again', async () => (await api(admin, '/api/session')).body.user, 20000);
+    }
+    const upgraded = await waitFor('operations are available after the upgrade (startup checks)', async () => { const s = await ok(admin, '/api/setup'); return s.operational && s; }, 240000, 1000);
+    assert.equal(upgraded.commissioned.fingerprint, commissioned.fingerprint, 'the confirmed setup is the same: the upgrade does not pause operations');
+    assert.equal(upgraded.lastLock, null, 'operations never paused');
+    assert((await ok(admin, '/api/session')).licensing.activated, 'the licence is kept');
+    const details0 = await ok(admin, '/api/setup/details');
+    assert.deepEqual(details0.landscapes.map(item => [item.id, item.name, item.typeLabel, item.systems.join('>')]), [['erp', 'ERP', 'ERP (R/3 / S/4HANA)', 'DEV>QAS>PRD']], 'one ERP landscape');
+    const sapAfter = await ok(admin, '/api/admin/sap-setup');
+    assert.deepEqual({...sapAfter}, {...before.sap}, 'the SAP connection, routes and system addresses are kept');
+    const peopleAfter = await ok(admin, '/api/admin/people');
+    const brief = list => list.people.map(p => [p.id, p.email, p.sapUserId, p.roles.join(','), p.channel]).sort();
+    assert.deepEqual(brief(peopleAfter), brief(before.people), 'people, SAP user IDs, emails, roles and approval channels are kept');
+    const scheduleAfter = await ok(admin, '/api/schedule');
+    assert.deepEqual([scheduleAfter.mode, scheduleAfter.times, scheduleAfter.revision], [before.schedule.mode, before.schedule.times, before.schedule.revision], 'the schedule is kept as the default schedule');
+    assert.deepEqual(scheduleAfter.landscapes.map(item => item.override), [false], 'no landscape overrides after the upgrade');
+    assert(fs.existsSync(path.join(dataRoot, 'backup-before-0.5.7', 'dummy-tms.json')) && fs.existsSync(path.join(dataRoot, 'landscapes.json')), 'the old state files are backed up and the landscape list is written');
+    assert((await ok(admin, '/api/admin/transports')).routes.every(route => !/^ERP · /.test(route.label)), 'one landscape: no landscape names on screen');
+    const testImports = JSON.parse(fs.readFileSync(path.join(dataRoot, 'commissioning.json'), 'utf8')).proofs.length;
+    assert(testImports >= 2, 'the transport history (test imports) is kept');
+
+    // ---------------------------------------------------------------------------------------------------------
+    step('03 Setup: add a BW landscape BWD -> BWQ -> BWP (operations pause once, the pause message names BW)');
+    const lockMails = () => lab.mailTo('admin@example.test', message => /Transport Desk is locked/.test(message.subject || '')).length;
+    const locksBefore = lockMails();
+    await admin.locator('#menu button[data-view=setup]').click();
+    await admin.locator('#steps li button').first().waitFor();
+    await admin.locator('#steps li button').first().click();
+    await admin.locator('#setup-title').getByText('Connect to SAP', {exact: true}).waitFor({timeout: 30000});
+    await admin.locator('#landscapes-card summary').click();
+    await admin.locator('#add-landscape-form [name=name]').fill('BW');
+    await admin.locator('#add-landscape-form [name=type]').selectOption('bw');
+    await admin.locator('#add-landscape-button').click();
+    await admin.locator('#landscapes-status.ok').waitFor({timeout: 30000});
+    const paused = await ok(admin, '/api/setup');
+    assert.equal(paused.operational, false, 'adding a landscape pauses operations');
+    assert.match(paused.lockReason, /The SAP landscapes changed \(BW was added\)/, 'the pause message says plainly which landscape: ' + paused.lockReason);
+    await admin.locator('#landscape-rows').getByText('BW / BW/4HANA').waitFor();
+    const form = admin.locator('#sap-form');
+    await form.waitFor({state: 'visible'});
+    assert.equal(await form.locator('[name=sid]').inputValue(), '', 'the new landscape starts with an empty connection');
+    for (const [key, value] of Object.entries({sid: 'BWD', client: '100', sysnr: '03', host: '127.0.0.1', user: 'TDLAB', password: labPassword})) await form.locator('[name=' + key + ']').fill(value);
+    await admin.locator('#sap-save').click();
+    await admin.locator('#route-review').waitFor({state: 'visible', timeout: 90000});
+    await admin.locator('#review-systems input[name="BWP:client"]').fill('300');
+    await admin.locator('#routes-confirm').click();
+    await admin.locator('#setup-title').getByText('People', {exact: true}).waitFor({timeout: 90000});
+    const details1 = await ok(admin, '/api/setup/details?landscape=bw');
+    assert.deepEqual(details1.landscapes.map(item => [item.name, item.systems.join('>'), item.connected]), [['ERP', 'DEV>QAS>PRD', true], ['BW', 'BWD>BWQ>BWP', true]], 'two landscapes, each with its systems');
+    assert.deepEqual(details1.landscapes[1].production, ['BWP'], 'production protection on the route into BWP');
+    // Each landscape keeps its own connection.
+    assert.equal((await ok(admin, '/api/admin/sap-setup')).sid, 'DEV', 'the ERP connection is unchanged');
+
+    // ---------------------------------------------------------------------------------------------------------
+    step('04 People per landscape: ALICE requests in ERP and BW, an email-only approver and a mover (KEN) only for BW; PAT and MARIA stay ERP-only');
+    await ok(admin, '/api/admin/people/landscape-roles', {id: 'ALICE', landscapeId: 'bw', roles: ['Requester']});
+    await ok(admin, '/api/admin/people', {role: 'approver-email', email: bwApprover, landscapeId: 'bw'});
+    const withKen = await ok(admin, '/api/admin/people', {role: 'mover', login: 'KEN', email: 'ken@example.test', landscapeId: 'bw'});
+    const tags = id => withKen.people.find(p => p.id === id)?.tags || [];
+    assert.deepEqual(tags('ALICE'), ['ERP: Requester', 'BW: Requester'], 'ALICE: ' + tags('ALICE'));
+    assert.deepEqual(tags('PAT'), ['ERP: Approver (in TD)'], 'PAT: ' + tags('PAT'));
+    assert.deepEqual(tags('KEN'), ['BW: Mover'], 'KEN: ' + tags('KEN'));
+    const bwApproverId = withKen.people.find(p => p.email === bwApprover).id;
+    assert.deepEqual(tags(bwApproverId), ['BW: Approver (email)'], 'BW approver: ' + tags(bwApproverId));
+    await admin.locator('#people-rows').getByText('BW: Approver (email)').waitFor();
+    assert((await ok(admin, '/api/setup/people', {})).ok, 'every BW route has a requester and an independent approver');
+    await waitFor('Email is confirmed and Finish opens', async () => (await ok(admin, '/api/setup/mail-check', {})).verification.verified, 60000, 1000);
+    await ok(admin, '/api/setup/validate', {});
+    const bwProposal = (await ok(admin, '/api/setup/details')).finish;
+    assert.deepEqual(bwProposal.routes.filter(r => !r.proven).map(r => r.label), ['BW · BWD/100 → BWQ/200', 'BW · BWQ/200 → BWP/300'], 'only the new BW routes need a test import: ' + JSON.stringify(bwProposal.routes));
+    assert.equal(bwProposal.transportId, 'BWDK900009');
+    await ok(admin, '/api/setup/prove', {transportId: bwProposal.transportId, routeIds: bwProposal.pending, confirm: true});
+    await waitFor('the BW test imports finish', async () => !(await ok(admin, '/api/setup')).proofRun?.running, 240000, 1000);
+    assert.deepEqual((await ok(admin, '/api/setup')).proofRun.routes.map(r => r.status), ['passed', 'passed'], 'BW test imports passed');
+    await ok(admin, '/api/setup/validate', {});
+    await ok(admin, '/api/setup/complete', {});
+    assert((await ok(admin, '/api/setup')).operational, 'one confirmation resumes operations');
+    assert.equal(lockMails() - locksBefore, 1, 'the administrators were told once that operations paused');
+
+    // ---------------------------------------------------------------------------------------------------------
+    step('05 Separate queues per landscape and target, with landscape chips that fit an iPad and a phone');
+    await admin.locator('#menu button[data-view=transports]').click();
+    await admin.locator('#transports[data-ready="1"]').waitFor();
+    const queueNames = await admin.locator('#queues .qname').allTextContents();
+    assert.deepEqual(queueNames, ['ERP · QAS', 'ERP · PRD', 'BW · BWQ', 'BW · BWP'], 'one queue per landscape and target: ' + queueNames);
+    assert.deepEqual(await admin.locator('#landscape-chips .chip').allTextContents(), ['All', 'ERP', 'BW']);
+    await admin.locator('#landscape-chips .chip', {hasText: 'BW'}).click();
+    await waitFor('only BW queues', async () => JSON.stringify(await admin.locator('#queues .qname').allTextContents()) === JSON.stringify(['BW · BWQ', 'BW · BWP']));
+    await fitsEverySize(admin, 'Transports with BW chosen (administrator)', ipad.viewport);
+    await admin.locator('#landscape-chips .chip', {hasText: 'All'}).click();
+    const alice = await open(phone);
+    await signInWithLink(alice, 'ALICE');
+    assert.deepEqual(await alice.locator('#landscape-chips .chip').allTextContents(), ['All', 'ERP', 'BW'], 'ALICE belongs to both landscapes');
+    assert.deepEqual(await layoutProblems(alice, false), [], 'requester screen with chips on a phone');
+    const aliceDev = await ok(alice, '/api/dev');
+    const bwOffer = aliceDev.releasedMine.filter(item => item.landscapeId === 'bw').map(item => item.transportId).sort();
+    assert.deepEqual(bwOffer, ['BWDK900001', 'BWDK900005', 'BWDK900006'], 'ALICE is offered only her own released BW transports: ' + bwOffer);
+    assert(aliceDev.releasedMine.some(item => item.landscapeId === 'erp'), 'and her ERP transports');
+    await alice.locator('#landscape-chips .chip', {hasText: 'BW'}).tap();
+    await waitFor('only BW transports listed', async () => (await alice.locator('#released-rows .row').allTextContents()).every(text => text.includes('BWDK')));
+    assert.deepEqual(await layoutProblems(alice, false), [], 'requester screen with BW chosen on a phone');
+
+    // ---------------------------------------------------------------------------------------------------------
+    step('06 A BW transport moves BWD -> BWQ -> BWP with its own email approver and its own mover');
+    const routes = (await ok(admin, '/api/admin/transports')).routes;
+    const bwFirst = routes.find(route => route.from === 'BWD/100'), bwSecond = routes.find(route => route.from === 'BWQ/200' && !route.forceOnly);
+    assert.equal(bwFirst.label, 'BW · BWD/100 → BWQ/200', 'routes are named with their landscape');
+    const ken = await open(ipad);
+    await signInWithLink(ken, 'KEN');
+    assert.equal(await ken.locator('#landscape-chips').isVisible(), false, 'KEN belongs to one landscape: no chips');
+    const request1 = await ok(alice, '/api/requests', {routeId: bwFirst.id, transportId: 'BWDK900001', reason: 'BW sales model'});
+    const bwMail = await approveByEmail(bwApprover, 'BWDK900001');
+    assert(String(bwMail.text).includes('Route: BW · BWD/100 → BWQ/200'), 'the approval email names the landscape');
+    assert.equal(lab.mailTo(approverEmail, m => m.subject?.includes('BWDK900001')).length, 0, 'the ERP approver gets no BW approval email');
+    let kenView = await waitFor('KEN sees the approved BW transport', async () => { const d = await ok(ken, '/api/dev'); return d.importQueues.find(q => q.target === 'BWQ/200')?.transports.length && d; });
+    assert.deepEqual(kenView.importQueues.map(q => q.target), ['BWQ/200', 'BWP/300'], 'KEN sees only the BW queues');
+    await ken.reload(); await ken.locator('#transports[data-ready="1"]').waitFor();
+    await ken.locator('#queues .queue', {hasText: 'BWQ'}).getByText('Next import run:').first().waitFor();
+    await ok(ken, '/api/import', {target: 'BWQ/200', requestIds: [request1.id]});
+    let attempt = (await ok(ken, '/api/dev')).attempts.find(a => a.requestId === request1.id);
+    assert.equal(attempt?.code, 0, 'imported into BWQ');
+    await waitFor('BWDK900001 waits in the BWP queue', async () => (await ok(alice, '/api/dev')).releasedMine.some(item => item.transportId === 'BWDK900001' && item.routeId === bwSecond.id), 30000, 1000);
+    const request2 = await ok(alice, '/api/requests', {routeId: bwSecond.id, transportId: 'BWDK900001', reason: 'BW sales model to production'});
+    await approveByEmail(bwApprover, 'BWDK900001');
+    await waitFor('approved into BWP', async () => (await ok(ken, '/api/dev')).importQueues.find(q => q.target === 'BWP/300')?.transports.length);
+    await ok(ken, '/api/import', {target: 'BWP/300', requestIds: [request2.id]});
+    attempt = (await ok(ken, '/api/dev')).attempts.find(a => a.requestId === request2.id);
+    assert.equal(attempt?.code, 0, 'imported into BWP');
+    assert.match(attempt.resultText, /Imported into BW · BWP\/300/, 'the result names the landscape');
+
+    // ---------------------------------------------------------------------------------------------------------
+    step('07 A person without a BW role never sees BW transports, and the server refuses them');
+    const maria = await open(ipad);
+    await signInWithLink(maria, 'MARIA');
+    const mariaView = await ok(maria, '/api/dev');
+    assert.deepEqual(mariaView.importQueues.map(q => q.target), ['QAS/200', 'PRD/300'], 'MARIA (ERP mover) sees only ERP queues');
+    assert(!mariaView.requests.some(r => r.transportId.startsWith('BWDK')), 'no BW requests for MARIA');
+    assert.equal(await maria.locator('#landscape-chips').isVisible(), false, 'MARIA belongs to one landscape: no chips');
+    assert.equal((await api(maria, '/api/import', {target: 'BWQ/200', requestIds: [request1.id]})).status, 403, 'the server refuses a BW import by an ERP mover');
+    assert.equal((await api(maria, '/api/transport-log?request=' + request1.id)).status, 403, 'and a BW import log');
+    assert.equal((await api(alice, '/api/import', {target: 'BWQ/200', requestIds: [request1.id]})).status, 403, 'a requester cannot import');
+    const kenRequest = await api(ken, '/api/requests', {routeId: bwFirst.id, transportId: 'BWDK900005', reason: 'not my role'});
+    assert.equal(kenRequest.status, 403, 'a BW mover without the requester role cannot request');
+    assert(!(await ok(maria, '/api/reports')).rows.some(row => String(row[0]).startsWith('BWDK')), 'reports show MARIA no BW transports');
+
+    // ---------------------------------------------------------------------------------------------------------
+    step('08 BW after-import failure (missing source system mapping in BWQ) shows the plain BW message with the import-log extract; return code 4 is "imported with warnings"');
+    // ALICE's SAP user in BW is set per landscape: first CAROL (owner of BWDK900003), then DAN (owner of BWDK900004).
+    await ok(admin, '/api/admin/people/landscape-roles', {id: 'ALICE', landscapeId: 'bw', roles: ['Requester'], sapUserId: 'CAROL'});
+    assert((await ok(admin, '/api/setup')).operational, 'a requester\'s SAP user per landscape never pauses operations');
+    const offered = (await ok(alice, '/api/dev')).releasedMine.filter(item => item.landscapeId === 'bw').map(item => item.transportId);
+    assert.deepEqual(offered, ['BWDK900003'], 'with SAP user CAROL in BW, ALICE is offered CAROL\'s BW transport: ' + offered);
+    assert((await ok(alice, '/api/dev')).releasedMine.some(item => item.landscapeId === 'erp'), 'her ERP SAP user stays ALICE');
+    const failing = await ok(alice, '/api/requests', {routeId: bwFirst.id, transportId: 'BWDK900003', reason: 'Finance provider'});
+    await approveByEmail(bwApprover, 'BWDK900003');
+    await ok(admin, '/api/admin/people/landscape-roles', {id: 'ALICE', landscapeId: 'bw', roles: ['Requester'], sapUserId: 'DAN'});
+    const warning = await ok(alice, '/api/requests', {routeId: bwFirst.id, transportId: 'BWDK900004', reason: 'Inventory cube'});
+    await approveByEmail(bwApprover, 'BWDK900004');
+    await waitFor('both approved into BWQ', async () => (await ok(ken, '/api/dev')).importQueues.find(q => q.target === 'BWQ/200')?.transports.length === 2);
+    await ken.reload(); await ken.locator('#transports[data-ready="1"]').waitFor();
+    const bwq = ken.locator('#queues .queue', {hasText: 'BWQ'});
+    if (await bwq.locator('.qbody').isHidden()) await bwq.locator('.qhead').click();
+    await bwq.getByRole('button', {name: 'Import All'}).click();
+    await bwq.getByText('BW after-import step failed in BWQ — ask SAP Basis to check the source system mapping and the import log.').waitFor({timeout: 60000});
+    const after = await ok(ken, '/api/dev');
+    const failed = after.requests.find(r => r.id === failing.id), warned = after.requests.find(r => r.id === warning.id);
+    assert.equal(failed.statusText, 'Failed · Return code 8');
+    assert.match(failed.statusDetail, /^BW after-import step failed in BWQ — ask SAP Basis to check the source system mapping and the import log\./);
+    const failedAttempt = after.attempts.find(a => a.requestId === failing.id);
+    assert(failedAttempt.afterImport.extract.some(line => /^Step R .*BWQ\/200: return code 8$/.test(line)), 'import-log extract: ' + failedAttempt.afterImport.extract.join(' | '));
+    assert(failedAttempt.afterImport.extract.some(line => /RS_AFTER_IMPORT/.test(line)), 'the extract names RS_AFTER_IMPORT');
+    assert.equal(warned.statusText, 'Imported with warnings · Return code 4');
+    await ken.setViewportSize(phone.viewport); assert.deepEqual(await layoutProblems(ken, false), [], 'the mover screen with the BW message on a phone'); await ken.setViewportSize(ipad.viewport);
+    await ok(admin, '/api/admin/people/landscape-roles', {id: 'ALICE', landscapeId: 'bw', roles: ['Requester'], sapUserId: ''});
+
+    // ---------------------------------------------------------------------------------------------------------
+    step('09 Reports and emails name the landscape');
+    const report = await ok(admin, '/api/reports?search=BWDK900003');
+    assert(report.rows.some(row => row[4] === 'BW · BWD/100' && row[5] === 'BW · BWQ/200'), 'the register names the landscape: ' + JSON.stringify(report.rows[0]?.slice(0, 6)));
+    const resultMail = await lab.waitForMail('alice@example.test', m => m.subject?.includes('BWDK900003') && /BW/.test(String(m.text)), 60000);
+    assert(/BW/.test(String(resultMail.text)), 'the requester\'s email names the landscape');
+
+    // ---------------------------------------------------------------------------------------------------------
+    step('10 BW switched off in the simulator affects only BW');
+    assert.equal((await (await lab.call('bw', {enabled: false})).json()).enabled, false);
+    const offline = await waitFor('BW systems show as not answering', async () => { const d = await ok(admin, '/api/dev'); return d.importQueues.find(q => q.target === 'BWQ/200')?.online === false && d; }, 30000, 1000);
+    assert(offline.importQueues.filter(q => ['QAS/200', 'PRD/300'].includes(q.target)).every(q => q.online), 'ERP queues still answer');
+    assert.equal(offline.connectionMode, 'sap', 'TD still talks to SAP');
+    assert(offline.releasedMine !== undefined && (await ok(alice, '/api/dev')).releasedMine.some(item => item.landscapeId === 'erp'), 'ERP requests can still be made');
+    assert((await ok(admin, '/api/setup')).operational, 'operations continue');
+    assert.equal((await (await lab.call('bw', {enabled: true})).json()).enabled, true);
+    await waitFor('BW answers again', async () => (await ok(admin, '/api/dev')).importQueues.find(q => q.target === 'BWQ/200')?.online === true, 30000, 1000);
+
+    // ---------------------------------------------------------------------------------------------------------
+    step('11 Per-landscape schedule: BW gets its own run every minute; it imports at BW\'s next run, shown per queue; schedule changes never pause operations');
+    const defaultNext = (await ok(admin, '/api/schedule')).next;
+    const withOverride = await ok(ken, '/api/schedule', {landscapeId: 'bw', revision: 0, enabled: true, mode: 'minutes', minutes: 1, times: [], days: [0, 1, 2, 3, 4, 5, 6], date: ''});
+    const bwRun = withOverride.landscapes.find(item => item.landscapeId === 'bw');
+    assert(bwRun.override && bwRun.next && Date.parse(bwRun.next) - Date.now() <= 61000, 'BW runs within a minute');
+    assert.equal(withOverride.landscapes.find(item => item.landscapeId === 'erp').next, defaultNext, 'ERP keeps the default schedule');
+    assert((await ok(admin, '/api/setup')).operational, 'saving a schedule never pauses operations');
+    const queues = (await ok(admin, '/api/dev')).importQueues;
+    assert.equal(queues.find(q => q.target === 'BWQ/200').nextRunAt, bwRun.next, 'BW queue shows BW\'s next run');
+    assert.equal(queues.find(q => q.target === 'QAS/200').nextRunAt, defaultNext, 'ERP queue shows the default next run');
+    assert.equal((await api(maria, '/api/schedule', {landscapeId: 'bw', revision: 0, enabled: true, mode: 'minutes', minutes: 5, times: [], days: [0, 1, 2, 3, 4, 5, 6], date: ''})).status, 403, 'an ERP mover cannot change the BW schedule');
+    const scheduled = await ok(alice, '/api/requests', {routeId: bwFirst.id, transportId: 'BWDK900005', reason: 'Scheduled BW import'});
+    await approveByEmail(bwApprover, 'BWDK900005');
+    const auto = await waitFor('BWDK900005 imports at BW\'s next run', async () => (await ok(admin, '/api/dev')).attempts.find(a => a.requestId === scheduled.id), 150000, 2000);
+    assert.equal(auto.trigger, 'Scheduled', 'imported by the BW schedule');
+    assert(Date.parse(auto.at) >= Date.parse(bwRun.next) - 1000, 'not before BW\'s scheduled run');
+    const back = await ok(ken, '/api/schedule', {landscapeId: 'bw', useDefault: true, revision: 0, enabled: true, mode: 'minutes', minutes: 1, times: [], days: [0], date: ''});
+    assert.equal(back.landscapes.find(item => item.landscapeId === 'bw').override, false, 'BW follows the default schedule again');
+    assert((await ok(admin, '/api/setup')).operational, 'still operational');
+    await admin.locator('#menu button[data-view=schedule]').click();
+    await admin.locator('#schedule-landscape').waitFor();
+    await fitsEverySize(admin, 'Schedule with the landscape choice', ipad.viewport);
+
+    assert.deepEqual(errors, [], 'no browser errors');
+    console.log('PASS TD 0.5.7 landscapes: upgrade without pause, BW landscape, roles per landscape enforced by the server, BW messages and per-landscape schedule');
+  } catch (failure) {
+    console.error(failure);
+    if (lab?.tmp) try { console.error('Server log tail:\n' + execFileSync('sh', ['-c', 'tail -40 "$0"/home/.transportdesk-cs/*.log 2>/dev/null || true', lab.tmp], {encoding: 'utf8'})); } catch {}
+    process.exitCode = 1;
+  } finally {
+    await lab?.stop(browser);
+    fs.rmSync(baseline, {recursive: true, force: true});
+  }
+})();
