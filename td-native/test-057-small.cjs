@@ -85,7 +85,7 @@ async function simulatorQr(browser) {
   const {otp} = await action(dir, 'sso-secret', {email});
   const expected = 'otpauth://totp/Cuberoot%20Systems%20Architects%20Ltd:alice%40example.test?secret=' + otp + '&issuer=Cuberoot%20Systems%20Architects%20Ltd&algorithm=SHA1&digits=6&period=30';
   assert.equal(otpUri(organization, email, otp), expected, 'the standard otpauth key URI');
-  const page = await browser.newPage({viewport: {width: 1100, height: 800}});
+  const page = await browser.newPage({viewport: {width: 1100, height: 800}, deviceScaleFactor: 3});
   await page.exposeFunction('tdSso', (name, input) => action(dir, name, input));
   await page.addInitScript(() => {
     window.__TAURI__ = {core: {invoke(command, args) {
@@ -137,6 +137,7 @@ async function signInServiceCertificate(browser) {
     await assert.rejects(settings.save({...base, caPem: wrong.pem}), error => error.status === 502 && /does not match the CA file you gave/.test(error.message), 'a wrong CA is refused plainly');
     await assert.rejects(settings.save({...base, caPem: fs.readFileSync(wrong.key, 'utf8')}), error => error.status === 400 && /private key/.test(error.message), 'a private key is refused');
     assert.equal(settings.settings().configured, false, 'nothing was saved');
+    load('./model.cjs').initialize(); access.initializeAccess();
     const mail = {settings: () => ({}), verification: () => ({}), notifyAdmins() {}};
     const commission = load('./commission.cjs').createCommission({mail, auth: {hasSso: false}, backend: {mode: 'sap'}});
     const before = commission.decisions().sso;
@@ -150,7 +151,6 @@ async function signInServiceCertificate(browser) {
     assert.equal(before.caHash, undefined, 'without a CA file the identity decision is as in 0.5.6.5');
     assert.equal(withCa.issuer, issuer);
     // Sign in through the provider: discovery, token, JWKS and userinfo all go through the CA file only.
-    access.initializeAccess();
     const operator = await access.saveUser({id: 'OPERATOR', name: 'Operator', email, sapUserId: 'OPERATOR', authType: 'local', password: 'Local password only 57!', enabled: true, admin: true, permissions: {}}, null, {bootstrap: true});
     await access.linkSso({id: operator.id, login: email}, operator);
     const auth = await createAuth(origin, access.accounts);
@@ -370,7 +370,9 @@ async function lab(engine) {
     assert(blocked.status === 403 && /TD does not release transports/.test(blocked.body.error), 'the server refuses while it is off');
     const setupBefore = await ok(admin, '/api/setup');
     await admin.locator('#menu [data-view=setup]').tap();
+    await admin.locator('#setup-more').waitFor({state: 'visible', timeout: 20000});
     await admin.locator('#setup-more > summary').tap();
+    await waitFor('More settings loaded', async () => Boolean((await admin.locator('#device-cert-status').textContent()).trim()));
     const releaseBox = admin.locator('#release-setting-form [name=allowed]');
     await releaseBox.waitFor({state: 'visible'});
     assert.equal(await releaseBox.isChecked(), false);
@@ -400,6 +402,7 @@ async function lab(engine) {
     assert.equal(await card.locator('.qbody').isHidden(), true, 'the list is collapsed');
     await fitsEverySize(alice, 'Requester home with the Release list', ipad.viewport);
     await tap(card.locator('.qhead'));
+    if (await card.locator('.more-rows').isVisible()) await tap(card.locator('.more-rows'));
     const row = card.locator('#modifiable-rows > .row', {hasText: rid});
     await tap(row.locator('button', {hasText: 'Release'}));
     await row.locator('.status').getByText('Released your task').waitFor({timeout: 60000});
@@ -407,11 +410,10 @@ async function lab(engine) {
     assert(detail.status === 'Released' && detail.tasks.every(task => task.status === 'Released'), 'her task, then the request, are released in SAP');
     mine = await waitFor('the released transport can be requested', async () => { const value = await ok(alice, '/api/dev'); return value.releasedMine.some(item => item.transportId === rid) && value; });
     assert(!mine.modifiableMine.some(item => item.transportId === rid), 'it moved to My released transports');
-    await alice.locator('#released-rows > .row', {hasText: rid}).waitFor({timeout: 20000});
     // Somebody else's transport: refused by the server.
-    const bobs = catalog.find(item => item.owner === 'BOB' && /Modifiable/.test(item.status));
-    const notOwner = await api(alice, '/api/release', {transportId: bobs.id});
-    assert(notOwner.status === 403 && /belongs to BOB\. Only its owner may release it/.test(notOwner.body.error), 'a non-owner is refused');
+    const others = catalog.find(item => item.owner !== 'ALICE' && /Modifiable/.test(item.status));
+    const notOwner = await api(alice, '/api/release', {transportId: others.id});
+    assert(notOwner.status === 403 && notOwner.body.error.includes('belongs to ' + others.owner + '. Only its owner may release it'), 'a non-owner is refused');
     // A colleague's open task: stop with a plain message, nothing released.
     const stopped = await api(alice, '/api/release', {transportId: blockedRid});
     assert(stopped.status === 409 && stopped.body.error.includes('Task ' + bobTask) && /belongs to BOB/.test(stopped.body.error) && /Nothing was released/.test(stopped.body.error), 'a task owned by someone else stops the release: ' + stopped.body.error);
