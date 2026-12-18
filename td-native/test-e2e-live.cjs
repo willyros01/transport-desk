@@ -279,7 +279,8 @@ try{
  assert(!service(client,'stop').running);
  await connectionClosed;
  assert(!service(worker,'stop').running);assert(service(worker,'start').running);assert(service(client,'start').running);
- await page.reload();
+ // TD reloads its own page after a restart; a reload by the test at the same moment can collide with it.
+ await page.reload().catch(async error => { if (!/Not attached to an active page|navigation/i.test(String(error))) throw error; await page.waitForLoadState('load'); });
  // Read through the browser context, which shares the page's cookies but survives the page's automatic reload.
  const afterRestart = async route => {
    const response = await page.request.get(origin + route);
