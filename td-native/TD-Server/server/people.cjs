@@ -48,10 +48,16 @@ function createPeople({commission, mail, publicOrigin}) {
   // A link for a person who already has a password is a reset: the old password works until the link is used.
   function sendLink(user, reset = false) {
     const link = links.issue(user.id);
-    mail.queueDirect({key: 'password-link:' + link.token, to: [user.email], audience: 'Set-password link', subject: reset ? 'Transport Desk: reset your password' : 'Transport Desk: set your password',
+    mail.queueDirect({key: 'password-link:' + link.token, to: [user.email], audience: 'Set-password link', deviceCertificate: true, subject: reset ? 'Transport Desk: reset your password' : 'Transport Desk: set your password',
       text: 'Hello ' + user.name + ',\n\n' + (reset ? 'Your administrator sent you a link to choose a new Transport Desk password.' : 'You have a Transport Desk account.') + ' Your user ID is ' + user.id + ' (your SAP login name).\n\n' +
         'Set your password with this link. It works once and expires on ' + plain.when(link.expiresAt) + ':\n' + publicOrigin + '/?set-password=' + link.token +
         '\n\nAfterwards you sign in at ' + publicOrigin + ' with your user ID and your password.'});
+  }
+  // Company sign-in (0.5.7): a short welcome with TD's address when the person is added (their first email).
+  function sendWelcome(user) {
+    mail.queueDirect({key: 'welcome:' + user.id + ':' + (user.login || user.email), to: [user.email], audience: 'Welcome', deviceCertificate: true,
+      subject: 'Transport Desk: your access', text: 'Hello ' + user.name + ',\n\nYou have a Transport Desk account. Open ' + publicOrigin +
+        ' and tap the company sign-in button. Sign in with your company login ' + (user.login || user.email) + '; there is no separate TD password.'});
   }
   const settled = result => { commission.watch(); mail.tick(); return result; };
 
@@ -97,6 +103,7 @@ function createPeople({commission, mail, publicOrigin}) {
       approvalChannel: role === 'approver-ticket' ? 'ticket' : role === 'approver-td' && !(existing && isApprover(existing)) ? 'email' : existing?.approvalChannel, invite: true}, actor);
     const invitationQueued = user.authType === 'local' && !existing?.enabled && !identities.hasPassword(user.id);
     if (invitationQueued) sendLink(user);
+    if (user.authType === 'sso' && !existing) sendWelcome(user);
     return settled({added: user.id, invitationQueued, ...list(actor, mode)});
   }
   async function extend(input, actor, mode = configuredMode()) {
@@ -144,8 +151,12 @@ function createPeople({commission, mail, publicOrigin}) {
     const allowed = user.authType === 'email' ? ['Approver'] : ['Administrator', 'Requester', 'Approver', 'Mover'];
     if (!Array.isArray(selected) || !selected.length || selected.some(role => !allowed.includes(role)))
       throw error(400, 'Select valid roles for this person.');
-    if (user.id === actor.id && (!selected.includes('Administrator') || text(input.email) !== user.email))
-      throw error(409, 'Ask another administrator to change your own email or administrator role.');
+    // 0.5.7: an administrator may change any person's email, also their own and also one that came from the
+    // company login (and set it back). Only removing one's own administrator role needs another administrator.
+    if (user.id === actor.id && !selected.includes('Administrator'))
+      throw error(409, 'Ask another administrator to remove your own administrator role.');
+    const email = text(input.email);
+    if (!access.addressOk(email)) throw error(400, 'Enter a valid email address (for example name@company.com).');
     const rolesToGrant = {Requester:'requester', Approver:'approver-td', Mover:'mover'};
     const previous = roleNames(user);
     let permissions = Object.fromEntries(Object.entries(user.permissions).map(([route, values]) => [route,
@@ -153,7 +164,7 @@ function createPeople({commission, mail, publicOrigin}) {
     for (const role of selected) {
       if (rolesToGrant[role] && !previous.includes(role)) permissions = grant(permissions, rolesToGrant[role]);
     }
-    await update(user, {email:text(input.email), sapUserId:text(input.sapUserId), admin:selected.includes('Administrator'), permissions,
+    await update(user, {email, sapUserId:text(input.sapUserId), admin:selected.includes('Administrator'), permissions,
       ...(typeof input.ticketLogin === 'string' ? {ticketLogin: text(input.ticketLogin)} : {})}, actor);
     return settled(list(actor, mode));
   }
@@ -190,7 +201,8 @@ function createPeople({commission, mail, publicOrigin}) {
     const removed = users.filter(user => !user.enabled && !user.requestedEnabled)
       .map(user => ({id:user.id, name:user.name, email:user.email, linkedSso:Boolean(user.ssoLink)}));
     return {mode, linkable, removed, sso: {configured: settings.configured, managed: settings.managed, type: settings.type, issuer: settings.issuer || '', tenant: settings.tenant || '', clientId: settings.clientId || '',
-      prdAcr: settings.prdAcr || '', provider: plain.signInProvider(settings.issuer) || 'Company sign-in', host, button: plain.signInLabel(settings.issuer)},
+      prdAcr: settings.prdAcr || '', provider: plain.signInProvider(settings.issuer) || 'Company sign-in', host, button: plain.signInLabel(settings.issuer),
+      ...(({ca, caMissing}) => ({ca, caMissing}))(require('./sso-config.cjs').publicSettings())},
     missingRoutes: people.filter(person => {
       const user = users.find(u => u.id === person.id);
       return routes().some(route => {

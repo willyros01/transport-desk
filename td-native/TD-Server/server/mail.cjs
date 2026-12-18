@@ -385,13 +385,15 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
   function adminAlerts() {
     return fs.readdirSync(adminDirectory).filter(name => /^[a-f0-9]{64}\.json$/.test(name)).map(name => read(path.join(adminDirectory, name))).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
-  function queueDirect({key: alertKey, to, subject, text, audience = 'Administrator alert'}) {
+  // deviceCertificate: a first email to a person (0.5.7): TD's root certificate and the install steps are added
+  // when the email is sent (device-cert.cjs), so a CA change reaches the next emails.
+  function queueDirect({key: alertKey, to, subject, text, audience = 'Administrator alert', deviceCertificate = false}) {
     const queued = [];
     for (const address of to) {
       const id = createHash('sha256').update(JSON.stringify(['admin-alert', alertKey, address.toLowerCase()])).digest('hex');
       const file = path.join(adminDirectory, id + '.json');
       if (fs.existsSync(file)) continue;
-      write(file, {id, key: alertKey, to: address, audience, subject, text, createdAt: new Date().toISOString(), status: 'Queued', attempts: 0});
+      write(file, {id, key: alertKey, to: address, audience, subject, text, ...(deviceCertificate ? {deviceCertificate: true} : {}), createdAt: new Date().toISOString(), status: 'Queued', attempts: 0});
       queued.push(address);
     }
     deliverAdminAlerts().catch(() => console.error('Direct emails could not be delivered.'));
@@ -440,9 +442,11 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
         if (service !== mailService) return;
         const file = path.join(adminDirectory, message.id + '.json');
         try {
+          const extra = message.deviceCertificate ? require('./device-cert.cjs').forEmail(publicOrigin) : null;
+          const text = message.text + (extra?.text || '');
           await service.transport.sendMail({from: {name: 'Transport Desk', address: service.from}, replyTo: service.replyTo, to: message.to,
-            subject: message.subject, text: message.text, html: noticeHtml(message.text)});
-          write(file, {...message, status: 'Sent', sentAt: new Date().toISOString()});
+            subject: message.subject, text, html: noticeHtml(text), ...(extra ? {attachments: extra.attachments} : {})});
+          write(file, {...message, status: 'Sent', sentAt: new Date().toISOString(), ...(extra ? {attached: extra.attachments.map(item => item.filename)} : {})});
         } catch { const attempts = message.attempts + 1; write(file, {...message, attempts, status: attempts >= 8 ? 'Failed' : 'Retry', nextAttempt: Date.now() + Math.min(30, 2 ** attempts) * 60000}); }
       }
     } finally { adminDeliveryRunning = false; }

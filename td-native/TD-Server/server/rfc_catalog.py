@@ -72,6 +72,19 @@ def route_inventory(conn):
         raise ValueError("RFC_ROUTE_VERSION_MISMATCH")
     return dict(version=version,consolidation=consolidation,delivery=[r for r in delivery if not r["INACTIVE"]],groups=groups)
 
+def check_return(response):
+    """BAPIRET2: anything but success/info/warning is a refusal; authority and lock refusals are named."""
+    ret=response["RETURN"]
+    if not isinstance(ret,dict):
+        raise ValueError("RFC_RELEASE_REJECTED")
+    if str(ret.get("TYPE","")).strip() not in ("","S","I","W"):
+        text=str(ret.get("MESSAGE","")).upper()
+        if "AUTHORI" in text or "NO_AUTHORITY" in text:
+            raise ValueError("RFC_RELEASE_NOT_AUTHORIZED")
+        if "LOCK" in text or "ENQUEUE" in text:
+            raise ValueError("RFC_RELEASE_LOCKED")
+        raise ValueError("RFC_RELEASE_REJECTED")
+
 def release(conn, request, sid):
     """Release an existing request only, never implicitly release its tasks."""
     if not ID.fullmatch(request) or request[:3]!=sid:
@@ -79,14 +92,32 @@ def release(conn, request, sid):
     before=detail(conn,request)
     if before["status"]=="Released":
         return before
-    if before["status"]!="Modifiable" or any(t["status"]!="Released" for t in before["tasks"]):
+    if before["status"] not in ("Modifiable","Protected") or any(t["status"]!="Released" for t in before["tasks"]):
         raise ValueError("RFC_RELEASE_PRECONDITIONS")
     response=conn.call("BAPI_CTREQUEST_RELEASE",REQUESTID=request,COMPLETE="",BATCH_MODE="")
-    ret=response["RETURN"]
-    if not isinstance(ret,dict) or str(ret["TYPE"]).strip() not in ("","S","I","W"):
-        raise ValueError("RFC_RELEASE_REJECTED")
+    check_return(response)
     # Do not return success on an acknowledgement alone.
     after=detail(conn,request)
     if after["status"]!="Released":
         raise ValueError("RFC_RELEASE_UNCERTAIN")
     return after
+
+def release_task(conn, request, task, sid):
+    """Release one task of a request (BAPI_CTREQUEST_RELEASE with REQUESTID and TASKID), then re-read E070."""
+    if not ID.fullmatch(request) or not ID.fullmatch(task) or request[:3]!=sid:
+        raise ValueError("RFC_INVALID_REQUEST")
+    def row():
+        rows=[r for r in read(conn,"E070","TRKORR = '"+task+"'") if r["TRKORR"]==task]
+        if len(rows)!=1 or rows[0]["STRKORR"]!=request:
+            raise ValueError("RFC_REQUEST_NOT_FOUND")
+        return rows[0]
+    before=row()
+    if before["TRSTATUS"]=="R":
+        return header(before,"")
+    if before["TRSTATUS"] not in ("D","L"):
+        raise ValueError("RFC_RELEASE_PRECONDITIONS")
+    check_return(conn.call("BAPI_CTREQUEST_RELEASE",REQUESTID=request,TASKID=task,COMPLETE="",BATCH_MODE=""))
+    after=row()
+    if after["TRSTATUS"]!="R":
+        raise ValueError("RFC_RELEASE_UNCERTAIN")
+    return header(after,"")

@@ -164,6 +164,9 @@ function paintBanner(current = setup) {
 async function initialize() {
   session = await api('/api/session');
   const user = session.user, params = new URLSearchParams(location.search);
+  // The organization the licence was issued to, next to the logo (nothing before a licence is activated).
+  const organization = session.licensing?.activated ? session.licensing.license?.issuedTo || '' : '';
+  put($('#org-name'), organization); $('#org-name').title = organization; show($('#org-name'), Boolean(organization));
   show($('#menu'), false); show($('#avatar'), Boolean(user)); show($('#user-name'), false);
   if (params.has('set-password') && session.licensing.activated && !session.bootstrapRequired) return showPage('set-password');
   if (!session.licensing.activated || session.bootstrapRequired) {
@@ -313,7 +316,7 @@ function limited(list, key, button, size = 4) {
 function paintWork() {
   const user = session.user, is = roles(user), page = $('#transports');
   const locked = !work;
-  for (const id of ['processed','reviewed','approvals', 'released', 'my-requests', 'requester-note', 'mover', 'attention', 'offline', 'ticket-alert']) show($('#' + id), false);
+  for (const id of ['processed','reviewed','approvals', 'released', 'my-requests', 'modifiable', 'requester-note', 'mover', 'attention', 'offline', 'ticket-alert']) show($('#' + id), false);
   if (locked) { put($('#work-title'), 'Transports'); put($('#work-sub'), ''); return; }
   const inTd = is.approver && user.approvalChannel === 'td', inTicket = is.approver && user.approvalChannel === 'ticket';
   const title = is.requester ? 'Transports' : (inTd || inTicket) && !is.mover ? 'My Approvals' : 'Approved transports';
@@ -413,7 +416,7 @@ function paintHistory(key) {
     put(row.children[1],[r.transportDescription, 'Requester · '+r.requesterName+' ('+r.requesterId+') · '+date(r.createdAt),
       'SAP owner · '+(r.sapOwner || r.sapRequesterId || 'Unknown'), 'Reason · '+r.reason,
       'Scheduled · '+date(r.runAt), ...r.approvals.map(a=>event('Approved',a)), event('Rejected',r.rejection),
-      event('Override',r.override),event('Withdrawn',r.cancellation),r.statusDetail,
+      event('Emergency import',r.override),event('Withdrawn',r.cancellation),r.statusDetail,
       operation && [operation.initiator, operation.technicalUser, date(operation.dispatchAt),operation.operationId].filter(Boolean).join(' · '),
       attempt && [attempt.trigger,attempt.result,'RC '+attempt.code,date(attempt.at)].join(' · '),
       ...(attempt?.steps || []).map(step=>[date(step.at),step.message,step.code != null ? 'RC '+step.code : ''].filter(Boolean).join(' · ')),
@@ -470,8 +473,43 @@ function updateApproval(card, record) {
   }
 }
 
+// Release in TD (when the administrator allows it): the requester's own transports not released yet, collapsed.
+const releaseResults = new Map();   // transportId -> {text, kind}: the result stays next to the button
+function paintModifiable() {
+  const card = $('#modifiable'), list = work.modifiableMine || [];
+  const done = [...releaseResults].filter(([id]) => !list.some(item => item.transportId === id)).map(([transportId, item]) => ({transportId, description: item.description, finished: true}));
+  const rows = [...list, ...done];
+  show(card, Boolean(work.releaseAllowed) && rows.length > 0);
+  if (!work.releaseAllowed || !rows.length) return;
+  const count = card.querySelector('.count');
+  put(count, list.length + ' not released'); count.classList.toggle('zero', !list.length);
+  collapsible(card, 'modifiable', false);
+  syncList($('#modifiable-rows'), limited(rows, 'modifiable', card.querySelector('.more-rows')), item => item.transportId, () => {
+    const row = node('div', null, 'row plain'), text = node('div'), right = node('div', null, 'right'), button = node('button', 'Release', 'secondary');
+    button.type = 'button';
+    text.append(node('span', '', 'tid'), ' ', node('span', '', 'desc'), node('div', '', 'meta'));
+    right.append(button, node('p', '', 'status'));
+    row.append(text, right);
+    button.addEventListener('click', () => busy(button, right.lastChild, 'Releasing your tasks and ' + row.dataset.key + ' in SAP…', async () => {
+      try {
+        const result = await api('/api/release', {transportId: row.dataset.key});
+        releaseResults.set(row.dataset.key, {text: result.text + ' Request Import under My released transports.', kind: 'ok', description: row.item.description});
+      } catch (failure) { releaseResults.set(row.dataset.key, {text: failure.message, kind: 'error', description: row.item.description}); }
+      await refreshWork();
+    }));
+    return row;
+  }, (row, item) => {
+    row.item = item;
+    const [text, right] = row.children, result = releaseResults.get(item.transportId);
+    put(text.children[0], item.transportId); put(text.children[1], item.description);
+    put(text.children[2], item.finished ? 'Released' : 'Not released yet (' + item.status + ')');
+    show(right.firstChild, !item.finished);
+    if (result) say(right.lastChild, result.text, result.kind);
+  });
+}
 // Requester: own released transports (collapsed list), one reason, Request Import (n); then My requests.
 function paintRequester() {
+  paintModifiable();
   const card = $('#released'), released = work.releasedMine, key = item => item.routeId + ' ' + item.transportId;
   show(card, true); show($('#requester-note'), true);
   for (const id of [...ticked]) if (!released.some(item => key(item) === id)) ticked.delete(id);
@@ -600,8 +638,72 @@ function paintMover(titled, next) {
   show($('#mover'), true);
   const queues = work.importQueues, firstWithWork = queues.find(queue => queue.transports.length)?.target;
   syncList($('#queues'), queues, queue => queue.target, makeQueue, (card, queue) => updateQueue(card, queue, queue.target === firstWithWork), 'No import queues found yet.');
+  paintEmergency();
   show($('#mover-title'), titled); show($('#mover-sub'), titled);
   put($('#mover-sub'), (next?'Only approved transports are listed. Next automatic import at ' + next + '.':work.importPlan.text));
+}
+// Emergency import (administrators; movers once the override token is set): an overflow action next to each
+// request waiting for approval opens an in-page panel; on success the transport is imported right away.
+const emergencyDone = new Map();    // requestId -> {record, text, kind}: the result stays next to the row
+function paintEmergency() {
+  const card = $('#emergency'), waiting = work.requests.filter(record => record.emergencyImport);
+  const finished = [...emergencyDone].filter(([id]) => !waiting.some(record => record.id === id)).map(([, item]) => ({...item.record, finishedText: item.text, finishedKind: item.kind}));
+  const list = [...waiting, ...finished];
+  show(card, list.length > 0);
+  if (!list.length) return;
+  const count = card.querySelector('.count');
+  put(count, waiting.length + ' waiting'); count.classList.toggle('zero', !waiting.length);
+  collapsible(card, 'emergency', finished.length > 0);
+  syncList($('#emergency-rows'), limited(list, 'emergency', card.querySelector('.more-rows')), record => record.id, makeEmergencyRow, updateEmergencyRow);
+}
+function makeEmergencyRow() {
+  const row = node('div', null, 'row plain emergency-row'), text = node('div'), right = node('div', null, 'right');
+  text.append(node('span', '', 'tid'), ' ', node('span', '', 'desc'), node('div', '', 'meta'));
+  const menu = node('details', null, 'emergency-menu'), summary = node('summary', '⋯'), open = node('button', 'Emergency import', 'emergency-open');
+  summary.setAttribute('aria-label', 'More actions'); summary.title = 'More actions'; open.type = 'button';
+  menu.append(summary, open);
+  right.append(node('div', '', 'st wait'), menu);
+  const panel = node('form', null, 'emergency-panel'); panel.hidden = true; panel.noValidate = true;
+  const warning = node('p', '', 'warnline'), fields = node('div', null, 'g2');
+  const token = node('input'); token.type = 'password'; token.name = 'token'; token.autocomplete = 'off'; token.maxLength = 256;
+  const reason = node('input'); reason.name = 'reason'; reason.maxLength = 500; reason.autocomplete = 'off';
+  const tokenLabel = node('label', 'Override token', 'f'), reasonLabel = node('label', 'Reason (everyone is told)', 'f');
+  tokenLabel.append(token); reasonLabel.append(reason); fields.append(tokenLabel, reasonLabel);
+  const actions = node('div', null, 'actions'), confirm = node('button', 'Import now without approval', 'danger'), cancel = node('button', 'Cancel', 'link');
+  cancel.type = 'button'; actions.append(confirm, cancel);
+  const status = node('p', '', 'status'); status.setAttribute('role', 'status');
+  panel.append(warning, fields, actions, status);
+  row.append(text, right, panel);
+  row.parts = {text, right, menu, panel, warning, token, reason, confirm, status};
+  open.addEventListener('click', () => { menu.open = false; panel.hidden = false; token.focus(); });
+  cancel.addEventListener('click', () => { panel.hidden = true; token.value = ''; say(status, ''); });
+  panel.addEventListener('submit', event => {
+    event.preventDefault();
+    const record = row.record;
+    busy(confirm, status, 'Importing ' + record.transportId + ' into ' + record.route.to + '…', async () => {
+      if (!token.value) { token.focus(); throw Error('Enter the override token.'); }
+      if (!reason.value.trim()) { reason.focus(); throw Error('Write why this cannot wait for the approvers.'); }
+      const result = await api('/api/emergency-import', {id: record.id, token: token.value, reason: reason.value.trim()});
+      token.value = ''; reason.value = ''; untouch(reason);
+      emergencyDone.set(record.id, {record, text: result.imported ? 'Emergency import · ' + result.resultText : 'Emergency approved · ' + result.resultText,
+        kind: result.imported && result.code < 8 ? 'ok' : 'no'});
+      say(status, ''); panel.hidden = true;
+      await refreshWork();
+    });
+  });
+  return row;
+}
+function updateEmergencyRow(row, record) {
+  row.record = record;
+  const {text, right, menu, panel, warning} = row.parts, done = record.finishedText;
+  put(text.children[0], record.transportId); put(text.children[1], record.transportDescription || '');
+  put(text.children[2], record.requesterName + ' · ' + record.routeLabel);
+  const state = right.children[0];
+  put(state, done || record.statusText); state.className = 'st ' + (done ? record.finishedKind : 'wait');
+  show(menu, !done);
+  if (done) panel.hidden = true;
+  put(warning, 'Emergency import of ' + record.transportId + ' into ' + record.route.to + (record.route.isProduction ? ' (PRODUCTION)' : '') +
+    ' without the normal approvals. It imports right away. Your name and reason are recorded, and all administrators and ' + record.requesterName + ' are emailed.');
 }
 function makeQueue(queue) {
   const card = node('div', null, 'queue'), head = node('button', null, 'qhead'), body = node('div', null, 'qbody');
@@ -725,6 +827,9 @@ function paintPeople() {
   const f = $('#sso-form').elements;
   for (const key of ['type', 'issuer', 'tenant', 'clientId', 'prdAcr']) prefill(f[key], sso[key] || (key === 'type' ? 'oidc' : ''));
   showSsoFields();
+  const ca = sso.ca;
+  put($('#sso-ca-current'), ca ? 'Trusted: ' + ca.subject + ', valid until ' + new Date(ca.notAfter).toLocaleDateString() + '.' : sso.caMissing ? 'The saved certificate file is missing. Choose it again.' : 'None. The server trusts the sign-in service through its operating system.');
+  show($('#sso-ca-remove'), Boolean(ca));
   put($('#sso-callback'), 'Register this sign-in return address with your provider: ' + location.origin + '/auth/callback');
   if (view === 'setup' && shown === 1) {
     const checks = people.checks;
@@ -862,7 +967,12 @@ function openPersonEditor(person) {
   $('#person-editor-title').textContent = 'Edit ' + person.name;
   form.dataset.id = person.id;
   form.elements.email.value = person.email;
-  form.elements.email.readOnly = person.self;
+  form.elements.email.readOnly = false;
+  // Company sign-in people: the email may differ from the login; one tap sets it back to the login address.
+  const back = $('#edit-person-login');
+  back.dataset.login = person.login || '';
+  put(back, person.login ? 'Use sign-in address (' + person.login + ')' : '');
+  show(back, Boolean(person.login) && person.login.toLowerCase() !== String(person.email).toLowerCase());
   form.elements.sapUserId.value = person.sapUserId;
   show($('#edit-person-sap'), !emailOnly);
   form.elements.ticketLogin.value = person.ticketLogin || '';
@@ -877,6 +987,11 @@ function openPersonEditor(person) {
   $('#person-editor').showModal();
 }
 $('#edit-person-close').addEventListener('click', () => $('#person-editor').close());
+$('#edit-person-login').addEventListener('click', event => {
+  const field = $('#edit-person').elements.email;
+  field.value = event.currentTarget.dataset.login; field.dataset.touched = '1';
+  show(event.currentTarget, false);
+});
 $('#edit-person').addEventListener('submit', event => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -952,8 +1067,12 @@ $('#sso-form').addEventListener('submit', event => {
   event.preventDefault();
   const form = event.currentTarget;
   busy($('#sso-save'), $('#sso-status'), 'Saving and testing company sign-in…', async () => {
-    await api('/api/admin/sso-setup', Object.fromEntries(new FormData(form)));
-    form.elements.clientSecret.value = '';
+    const data = Object.fromEntries(new FormData(form)), file = form.elements.caFile.files?.[0];
+    delete data.caFile;
+    if (file) data.caPem = await file.text();
+    data.removeCa = form.elements.removeCa.checked;
+    await api('/api/admin/sso-setup', data);
+    form.elements.clientSecret.value = ''; form.elements.caFile.value = ''; form.elements.caPem.value = ''; form.elements.removeCa.checked = false;
     const confirmation = 'Company sign-in saved and connection verified.';
     say($('#sso-status'), confirmation, 'ok');
     await loadPeople().catch(() => say($('#sso-status'), confirmation + ' Reload the page to refresh People.', 'ok'));
@@ -978,7 +1097,8 @@ async function loadReport(page = 1, apply = false) {
     reportPage = result.page;
     const at = name => result.columns.indexOf(name);
     const rows = result.rows.map(row => ({key: row[at('Request ID')] || row[at('Transport ID')], id: row[at('Transport ID')], description: row[at('Description')],
-      route: row[at('Source')] ? row[at('Source')] + ' → ' + row[at('Target')] : 'not requested', who: row[at('Requester')], when: row[at('Requested UTC')], status: row[at('Status')],
+      route: row[at('Source')] ? row[at('Source')] + ' → ' + row[at('Target')] : 'not requested', who: row[at('Requester')], when: row[at('Requested UTC')],
+      status: row[at('Status')] + (row[at('Emergency')] ? ' · Emergency' : ''), release: row[at('Released in TD by')] ? 'released in TD by ' + row[at('Released in TD by')] : '',
       ticket: row[at('Ticket')] || '', ticketUrl: row[at('Ticket link')] || ''}));
     syncList($('#report-rows'), rows, row => row.key, () => {
       const element = node('div', null, 'row plain'), text = node('div');
@@ -988,7 +1108,7 @@ async function loadReport(page = 1, apply = false) {
     }, (element, row) => {
       const [text, status] = element.children;
       put(text.children[0], row.id); put(text.children[1], row.description);
-      put(text.children[2], [row.route, row.who, row.when ? whenShort(row.when, true) : ''].filter(Boolean).join(' · '));
+      put(text.children[2], [row.route, row.who, row.when ? whenShort(row.when, true) : '', row.release].filter(Boolean).join(' · '));
       paintTicket(text.children[3], row.ticket, row.ticketUrl);
       put(status, row.status);
       status.className = 'st right ' + (/^Imported/.test(row.status) ? 'ok' : /Failed|Rejected|uncertain/.test(row.status) ? 'no' : /Pending/.test(row.status) ? 'wait' : '');
@@ -1052,8 +1172,9 @@ async function refreshSetupStatus() {
   setup = await api('/api/setup');
   if (view === 'setup') {
     paintSteps();
-    const checks = people.checks;
-    say($('#people-status'),[checks.people,checks.policy,checks.admin].filter(x=>!x.passed).map(x=>x.detail).join(' '),'error');
+    // People may not be loaded yet (Setup > More settings opened straight from the menu).
+    const checks = people?.checks;
+    if (checks) say($('#people-status'),[checks.people,checks.policy,checks.admin].filter(x=>!x.passed).map(x=>x.detail).join(' '),'error');
   }
   paintBanner();
 }
@@ -1452,11 +1573,33 @@ $('#setup-more').addEventListener('toggle', async event => {
   const config = await api('/api/admin').catch(() => null);
   if (!config) return;
   $('#policy-form').elements.requirePrdMfa.checked = config.approvalPolicy.requirePrdMfa;
+  $('#release-setting-form').elements.allowed.checked = config.releaseSetting?.allowed === true;
   const routes = $('#add-queue-form').elements.routeId;
   routes.replaceChildren(...config.routes.filter(route => setup.settings?.routes?.includes(route.id)).map(route => new Option(route.from + ' → ' + route.to + (route.forceOnly ? ' (forced return)' : ''), route.id)));
   paintOutbox(config);
   await loadTickets().catch(failure => say($('#ticket-status'), failure.message, 'error'));
+  paintDeviceCert(await api('/api/admin/device-certificate').catch(() => null));
 });
+// The certificate attached to people's first emails (TD Client on this computer, else the uploaded file).
+function paintDeviceCert(state) {
+  if (!state) return;
+  put($('#device-cert-status'), state.text);
+  show($('#device-cert-remove'), state.uploaded);
+}
+$('#device-cert-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.currentTarget, file = form.elements.file.files?.[0];
+  busy(sendButton(form), form.querySelector('.status'), 'Saving…', async () => {
+    if (!file) throw Error('Choose the root certificate file (root.crt) first.');
+    paintDeviceCert(await api('/api/admin/device-certificate', {pem: await file.text()}));
+    form.elements.file.value = '';
+    say(form.querySelector('.status'), 'Saved. The next first emails carry this certificate.', 'ok');
+  });
+});
+$('#device-cert-remove').addEventListener('click', event => busy(event.currentTarget, $('#device-cert-form .status'), 'Removing…', async () => {
+  paintDeviceCert(await api('/api/admin/device-certificate', {remove: true}));
+  say($('#device-cert-form .status'), 'Removed.', 'ok');
+}));
 function paintOutbox(config) {
   const incoming = config.incoming;
   say($('#outbox-status'), !incoming ? 'No mailbox yet.' : incoming.error || (incoming.lastChecked ? 'Inbox last checked ' + whenShort(incoming.lastChecked, true) + '.' : ''), incoming?.error ? 'error' : '');
@@ -1479,8 +1622,8 @@ function settingsForm(selector, path, data, done) {
   });
 }
 settingsForm('#policy-form', '/api/admin/approval-policy', form => ({requirePrdMfa: form.elements.requirePrdMfa.checked}), 'Saved.');
+settingsForm('#release-setting-form', '/api/admin/release-setting', form => ({allowed: form.elements.allowed.checked}), result => result.allowed ? 'Saved. Requesters can release their own transports in TD.' : 'Saved. Release in TD is off.');
 settingsForm('#override-token-form', '/api/admin/override-token', form => ({token: form.elements.token.value}), 'Override token saved.');
-settingsForm('#override-form', '/api/override', form => Object.fromEntries(new FormData(form)), result => result.transportId + ' approved with the override token. Your name and reason were recorded.');
 settingsForm('#exception-form', '/api/admin/ownership-exception', form => ({...Object.fromEntries(new FormData(form)), revoke: form.dataset.revoke === '1'}), 'Saved and recorded.');
 settingsForm('#add-queue-form', '/api/admin/add-queue', form => ({...Object.fromEntries(new FormData(form)), force: form.elements.force.checked}), 'Added to the import queue and recorded. The transport can now be requested.');
 // Setup > More settings > Ticket system (0.5.7): an operations setting; saving it never pauses operations.

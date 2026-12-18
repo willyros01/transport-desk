@@ -1,5 +1,5 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Transport Desk</title><link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+<title>Transport Desk</title><link rel="stylesheet" href="style.css"><script defer src="qr.js"></script><script defer src="app.js"></script>
 <header class="shell"><img src="td-approved-logo.png" alt="Transport Desk"><h1 id="title">Transport Desk</h1><span class="top-right">0.5.6.5 · <button id="textSize" type="button" class="link" aria-label="Text size">A</button></span></header>
 <main>
 <p id="notice" role="status">Checking application…</p>
@@ -61,6 +61,7 @@
    <div id="ssoSecrets" hidden>
     <label>Client secret<input id="ssoClientSecret" readonly></label>
     <label>Authenticator manual setup key<input id="ssoOtp" readonly></label>
+    <figure id="ssoQrBox" class="qr" hidden><div id="ssoQr" aria-label="Authenticator QR code"></div><figcaption>Scan with the authenticator app</figcaption></figure>
    </div>
   </div>
   <p id="ssoFeedback" role="status"></p>

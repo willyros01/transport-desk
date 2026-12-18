@@ -45,7 +45,8 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
       policy: access.approvalPolicy(),
       users: governingUsers(),
       mail: mailbox,
-      sso: pick(sso, ['type', 'issuer', 'clientId', 'tenant', 'prdAcr']),
+      // The sign-in service CA file is an identity decision (like the issuer); absent, the decision is as in 0.5.6.5.
+      sso: {...pick(sso, ['type', 'issuer', 'clientId', 'tenant', 'prdAcr']), ...(sso.caHash ? {caHash: sso.caHash} : {})},
       origins: {publicOrigin, serverOrigin}, backend: backend.mode
     };
   }
