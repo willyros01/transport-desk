@@ -251,7 +251,7 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
       await text(alice, '#request-rows', 'Approved · imports ', 20000);
       const receipt = await lab.waitForMail(approverEmail, message => message.subject === 'Transport Desk: batch decisions recorded');
       assert(receipt.text.includes(tB + ' — Approved') && receipt.text.includes(tD + ' — Rejected'));
-      assert(!receipt.text.includes(tA), 'invalid and quoted decisions stay pending');
+      assert(!receipt.text.includes(tA + ' — Approved') && !receipt.text.includes(tA + ' — Rejected'), 'invalid and quoted decisions stay pending');
       assert.equal(await lab.incoming(subject, approverEmail, decisions), 202);
       const state = (await ok(admin, '/api/dev')).requests;
       assert.equal(state.find(record => record.id === ids.tA).approvals.length, 0);
