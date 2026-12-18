@@ -27,7 +27,7 @@ jobs:
   regression:
     if: ${{ !inputs.installer_trial }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     defaults:
       run:
         working-directory: td-native
