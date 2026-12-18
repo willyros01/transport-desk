@@ -199,7 +199,7 @@ function createSetupSteps({commission, refreshBackend, mail}) {
     return landscapes().list().map(item => {
       const part = require('./model.cjs').landscapePart(item.id), cfg = sap().configuration(item.id);
       const routes = (part?.routes || []).filter(route => commission.routeEnabled(route.id) && !route.forceOnly);
-      const chain = [part?.systems.find(system => system.startsWith(part.entry + '/'))].filter(Boolean);
+      const chain = [part?.systems.find(system => system === part.entry || system.startsWith(part.entry + '/'))].filter(Boolean);
       for (let next; (next = routes.find(route => route.from === chain.at(-1) && !chain.includes(route.to)));) chain.push(next.to);
       return {id: item.id, name: item.name, type: item.type, typeLabel: item.typeLabel, first: landscapes().isFirst(item.id),
         systems: chain.map(system => system.split('/')[0]), production: routes.filter(route => route.isProduction).map(route => route.to.split('/')[0]),
@@ -243,6 +243,36 @@ function createSetupSteps({commission, refreshBackend, mail}) {
     commission.watch();
     return {landscapes: landscapeList(), status: commission.status()};
   }
-  return {connect, confirmRoutes, people, saveMail, sendTest, mailStatus, details, landscapeList, addLandscape, removeLandscape, renameLandscape};
+  // ---- SAP BTP (Cloud Transport Management) landscapes: service key, optional CA file, nodes in delivery order ----
+  async function btpConnect(input, actor) {
+    requireAdmin(actor); requireScreen(0, 'Connect to SAP');
+    const landscapeId = landscapeOf(input), item = landscapes().get(landscapeId), connector = require('./connectors/index.cjs').forLandscape(item);
+    if (connector.setup !== 'ctms') throw error(409, 'This landscape is set up with the SAP connection form.');
+    const previous = sap().configuration(landscapeId);
+    const serviceKey = input.serviceKey ? connector.checkServiceKey(input.serviceKey) : previous.serviceKey;
+    if (!serviceKey) throw error(400, 'Paste the service key of your Cloud Transport Management instance.');
+    let ca = previous.ca || '', caHash = previous.caHash || null;
+    if (typeof input.ca === 'string' && input.ca.trim()) { const checked = require('./trust.cjs').check(input.ca); ca = checked.pem; caHash = checked.hash; }
+    if (input.removeCa === true) { ca = ''; caHash = null; }
+    const nodes = await connector.test(item, {serviceKey, ca});   // a wrong key, a wrong CA or no access is refused plainly; nothing is saved then
+    sap().store({kind: 'ctms', serviceKey, ca, caHash, user: serviceKey.uaa.clientid, nodes: previous.nodes || [], production: previous.production || []}, landscapeId);
+    commission.saveReview({kind: 'ctms', nodes, at: new Date().toISOString(), landscapeId}, landscapeId);
+    return {ok: true, nodes, connection: sap().publicSettings(landscapeId), landscapeId};
+  }
+  async function btpRoutes(input, actor) {
+    requireAdmin(actor); requireScreen(0, 'Connect to SAP');
+    const landscapeId = landscapeOf(input), cfg = sap().configuration(landscapeId), review = reviewOf(landscapeId);
+    if (cfg.kind !== 'ctms' || !Array.isArray(review?.nodes)) throw error(409, 'Test the service key first.');
+    const names = review.nodes.map(node => node.name), chain = Array.isArray(input.nodes) ? input.nodes.filter(name => typeof name === 'string') : [];
+    if (chain.length < 2 || new Set(chain).size !== chain.length || chain.some(name => !names.includes(name)))
+      throw error(400, 'Choose at least two nodes in delivery order, for example the upload node, then test, then production.');
+    const production = (Array.isArray(input.production) ? input.production : []).filter(name => chain.slice(1).includes(name));
+    sap().store({...cfg, nodes: chain, production}, landscapeId);
+    await refreshBackend();
+    const mine = landscape.routes.filter(route => route.landscapeId === landscapeId);
+    if (!mine.length) throw error(409, 'TD could not read the import queues of these nodes with the service key. Check the key and try again.');
+    return {ok: true, status: commission.confirmRoutes({routeIds: mine.map(route => route.id), approvalRequired: Object.fromEntries(mine.map(route => [route.id, true]))}, actor, landscapeId)};
+  }
+  return {btpConnect, btpRoutes, connect, confirmRoutes, people, saveMail, sendTest, mailStatus, details, landscapeList, addLandscape, removeLandscape, renameLandscape};
 }
 module.exports = {createSetupSteps};

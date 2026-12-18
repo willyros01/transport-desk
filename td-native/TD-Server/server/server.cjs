@@ -134,7 +134,7 @@ async function start() {
     if(!force&&Date.now()-lastRefresh<5000)return;
     const identity=allIdentities();
     refreshInFlight=(async()=>{
-    const all = landscapes.list().filter((item, index) => index === 0 || require('./sap-connection.cjs').configuration(item.id).routeMappings?.length || connectors.forLandscape(item).setup !== 'abap-rfc');
+    const all = landscapes.list().filter((item, index) => index === 0 || require('./sap-connection.cjs').configuration(item.id).routeMappings?.length || (connectors.forLandscape(item).setup !== 'abap-rfc' && require('./sap-connection.cjs').configuration(item.id).nodes?.length));
     const failures = [];
     for (const item of all) {
       try {
@@ -216,7 +216,7 @@ async function start() {
     mail.tick();
     let evidence;
     try {
-      evidence = await callDev('IMPORT_BATCH', {target, transportIds: toSend.map(item => item.record.transportId), operationIds: toSend.map(item => item.operation.operationId)}, landscapeId);
+      evidence = await callDev('IMPORT_BATCH', {target, transportIds: toSend.map(item => item.record.transportId), operationIds: toSend.map(item => item.operation.operationId), ...(actor ? {actorId: actor.id} : {})}, landscapeId);
     } catch (failure) {
       for (const item of toSend) {
         // Only when the SAP bridge proves the import call never started may the operation be tried again.
@@ -459,7 +459,7 @@ async function start() {
     const chain = [];
     for (const item of landscapes.list()) {
       const part = model.landscapePart(item.id); if (!part) continue;
-      const own = [part.systems.find(system => system.startsWith(part.entry + '/'))];
+      const own = [part.systems.find(system => system === part.entry || system.startsWith(part.entry + '/'))];
       for (let next; (next = part.routes.find(route => !route.forceOnly && route.from === own.at(-1) && !own.includes(route.to)));) own.push(next.to);
       chain.push(...own);
     }
@@ -606,6 +606,8 @@ async function start() {
         if (method === 'POST' && route === '/api/setup/wizard') return json(response, 200, commission.navigate(data.to, user));
         if (method === 'POST' && route === '/api/setup/connect') return json(response, 200, await setupSteps.connect(data, user));
         if (method === 'POST' && route === '/api/setup/routes') return json(response, 200, await setupSteps.confirmRoutes(data, user));
+        if (method === 'POST' && route === '/api/setup/btp') return json(response, 200, await setupSteps.btpConnect(data, user));
+        if (method === 'POST' && route === '/api/setup/btp/routes') return json(response, 200, await setupSteps.btpRoutes(data, user));
         if (method === 'POST' && route === '/api/setup/people') return json(response, 200, setupSteps.people(user));
         if (method === 'POST' && route === '/api/setup/mail') return json(response, 200, await setupSteps.saveMail(data, user));
         if (method === 'POST' && route === '/api/setup/mail-test') { await setupSteps.sendTest(user); return json(response, 200, await setupSteps.mailStatus(user)); }

@@ -246,6 +246,18 @@
           <div class="actions"><button type="button" id="routes-confirm">Confirm routes</button></div>
           <p id="routes-status" class="status" role="status"></p>
         </div>
+        <form id="btp-form" class="card" hidden novalidate autocomplete="off">
+          <label class="f">Service key of SAP Cloud Transport Management (paste it whole)<input name="serviceKey" type="password" autocomplete="off" spellcheck="false"></label>
+          <label class="f">Certificate (CA file), only if your company uses its own certificate authority<input name="caFile" type="file" accept=".crt,.pem,.cer"></label>
+          <div class="actions"><button id="btp-test">Test connection</button></div>
+          <p id="btp-status" class="status" role="status"></p>
+          <div id="btp-nodes" hidden>
+            <p class="meta">Tick the nodes TD moves transports through, in delivery order, and the production node. Forwarding to the next node is cTMS's own node setting (shown).</p>
+            <div id="btp-node-rows" class="rows"></div>
+            <div class="actions"><button type="button" id="btp-save">Save nodes</button></div>
+            <p id="btp-nodes-status" class="status" role="status"></p>
+          </div>
+        </form>
       </div>
 
       <div class="screen" data-step="1" hidden>

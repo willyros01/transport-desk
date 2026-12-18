@@ -82,6 +82,8 @@ function landscapeIdOf(item) {
   const first = registry().firstId();
   if (!item) return first;
   if (typeof item === 'string') {
+    const owner = Object.keys(parts).find(id => parts[id].systems.includes(item));   // e.g. a SAP BTP node name
+    if (owner) return owner;
     if (/^[A-Z][A-Z0-9]{2}\/\d{3}$/.test(item)) return Object.keys(parts).find(id => parts[id].systems.includes(item)) || first;
     return landscape.routes.find(route => route.id === item)?.landscapeId || first;
   }

@@ -41,6 +41,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     // landscape "ERP"), so an upgrade keeps the confirmed setup and never pauses operations.
     const several = landscapes.decisions();
     const sapOf = id => { const cfg = require('./sap-connection.cjs').configuration(id);
+      if (cfg.kind === 'ctms') return {kind: 'ctms', key: require('./connectors/ctms.cjs').keyHash(cfg.serviceKey), caHash: cfg.caHash || null, nodes: cfg.nodes || [], production: cfg.production || []};
       return {...pick(cfg, ['sid', 'host', 'sysnr', 'client', 'port', 'user', 'connectionType', 'snc', 'sncPartner', 'sncName', 'sncLib', 'gatewayService', 'programId']), routeMappings: cfg.routeMappings || [], destinations: cfg.destinations || {}}; };
     return {
       ...(several ? {landscapes: several.map(item => landscapes.isFirst(item.id) ? item : {...item, sap: sapOf(item.id)})} : {}),
@@ -204,6 +205,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
   // The SAP connection as set up (no password): a verified connection stays verified until one of these changes.
   function sapIdentity(landscapeId) {
     const sap = require('./sap-connection.cjs').configuration(landscapeId);
+    if (sap.kind === 'ctms') return hash(['ctms', require('./connectors/ctms.cjs').keyHash(sap.serviceKey), sap.caHash || null, sap.nodes || [], sap.production || []]);   // SAP BTP
     return hash(['sid', 'host', 'sysnr', 'client', 'port', 'user', 'snc', 'sncPartner', 'sncName', 'sncLib', 'routeMappings', 'destinations'].map(key => sap[key] ?? null));
   }
   // Routes and approval rules confirmed in the single route review of "Connect to SAP" (W1). Called only after
@@ -425,7 +427,8 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
   }
   function authorizedRoutes(input) {
     const state = load();
-    if (!/^([A-Z][A-Z0-9]{2}K[A-Z0-9]{6})$/.test(input.transportId || '')) throw error(400, 'Choose a released transport for the test imports.');
+    if (!/^([A-Z][A-Z0-9]{2}K[A-Z0-9]{6}|\d{1,12})$/.test(input.transportId || ''))   // ABAP request or SAP BTP request number
+    throw error(400, 'Choose a released transport for the test imports.');
     if (input.confirm !== true) throw error(400, 'Tick the authorization for the test imports first.');
     const ids = Array.isArray(input.routeIds) ? input.routeIds : [input.routeId];
     if (!ids.length || ids.length > 20 || new Set(ids).size !== ids.length) throw error(400, 'Choose the routes to test.');

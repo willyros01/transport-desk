@@ -291,9 +291,49 @@ async function simulatorTickets() {
   paint(await invoke('tickets-status'), true);
   setInterval(() => { if (!document.hidden) invoke('tickets-status').then(status => paint(status)).catch(() => {}); }, 2500);
 }
+// 0.5.7: lab SAP Cloud Transport Management (pretend SAP BTP on 8793); the switch is remembered across restarts.
+async function simulatorCtms() {
+  let saved = null;
+  const toggle = $('ctmsToggle');
+  function copyRow(label, value) {
+    const row = document.createElement('div'), field = document.createElement('label'), input = document.createElement('textarea'), copy = document.createElement('button');
+    row.className = 'copyrow'; field.textContent = label; input.readOnly = true; input.rows = 2; input.value = value; field.append(input);
+    copy.type = 'button'; copy.className = 'btn2'; copy.textContent = 'Copy';
+    copy.onclick = async () => { input.select(); try { await navigator.clipboard.writeText(value); copy.textContent = 'Copied'; } catch { copy.textContent = 'Selected'; } setTimeout(() => { copy.textContent = 'Copy'; }, 1500); };
+    row.append(field, copy); return row;
+  }
+  function paint(status, fill = false) {
+    saved = status;
+    const word = !status.enabled ? 'off' : status.answering ? 'answering' : 'starting…';
+    setText($('ctmsWord'), 'SAP BTP transports · port 8793 · ' + word);
+    window.tdLabParts = {...window.tdLabParts, btp: 'BTP ' + (status.enabled ? 'on' : 'off')}; paintLabParts();
+    setLight($('ctmsLight'), !status.enabled ? '' : status.answering ? 'green' : 'orange');
+    setText(toggle, status.enabled ? 'Cloud transport simulator on' : 'Cloud transport simulator off'); toggle.setAttribute('aria-checked', String(status.enabled));
+    show($('ctmsInfo'), Boolean(status.configured));
+    if (!fill || !status.configured) return;
+    $('ctmsKeys').replaceChildren(copyRow('Service key (imports allowed), also saved as ' + status.serviceKeyFile, status.serviceKey), copyRow('Export-only service key (imports refused)', status.exportOnlyKey));
+    $('ctmsCa').value = status.ca;
+  }
+  toggle.onclick = async () => {
+    toggle.disabled = true;
+    try { paint(await invoke('ctms-switch', {enabled: !saved?.enabled}), true); }
+    catch (error) { setText($('ctmsWord'), 'SAP BTP transports · ' + String(error).replace(/^Error: /, '')); }
+    finally { toggle.disabled = false; }
+  };
+  $('ctmsUpload').onclick = async () => {
+    $('ctmsUpload').disabled = true; setText($('ctmsStatus'), 'Uploading a lab app like a CI/CD pipeline…');
+    try { const result = await invoke('ctms-upload', {}); setText($('ctmsStatus'), 'Uploaded transport request ' + result.uploaded.transportRequestId + ' (' + result.uploaded.transportRequestDescription + '); it waits in ' + result.uploaded.queueEntries.map(item => item.nodeName).join(', ') + '.'); }
+    catch (error) { setText($('ctmsStatus'), 'Upload failed: ' + String(error).replace(/^Error: /, '') + (saved?.enabled ? '' : ' Turn the cloud transport simulator on first.')); }
+    finally { $('ctmsUpload').disabled = false; }
+  };
+  $('ctmsPage').onclick = () => { try { window.open('https://127.0.0.1:8793/', '_blank'); } catch {} };
+  paint(await invoke('ctms-status'), true);
+  setInterval(() => { if (!document.hidden) invoke('ctms-status').then(status => paint(status)).catch(() => {}); }, 2500);
+}
 function simulatorWindow() {
   simulatorSso().catch(() => {});
   simulatorTickets().catch(() => {});
+  simulatorCtms().catch(() => {});
   const group = $('simActions');
   refresh = () => simStatus().catch(error => { setText($('simMessage'), 'Could not check the simulator: ' + error); show($('simMessage'), true); });
   // The window shows what is really happening, also when nothing is pressed.
@@ -423,4 +463,4 @@ applySize();
 $('textSize').onclick = () => { size = (size + 1) % 3; try { localStorage.setItem('td-text-size', String(size)); } catch {} applySize(); };
 
 // 0.5.7: the optional lab parts (BW landscape, ticket simulator) sit in one collapsed section; its title says what is on.
-function paintLabParts() { const parts = window.tdLabParts || {}; const el = document.getElementById('labPartsState'); if (el) el.textContent = [parts.bw || 'BW off', parts.tickets || 'Tickets off'].join(' · '); }
+function paintLabParts() { const parts = window.tdLabParts || {}; const el = document.getElementById('labPartsState'); if (el) el.textContent = [parts.bw || 'BW off', parts.tickets || 'Tickets off', parts.btp || 'BTP off'].join(' · '); }

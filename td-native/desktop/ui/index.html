@@ -20,10 +20,18 @@
  <p class="meta">RFC user TDLAB · <span id="simPassword">password set in TD setup</span> · checked every 5 seconds<span id="simResetWrap" hidden> · <button id="simReset" type="button" class="link">Reset TDLAB password</button></span></p>
  <div id="simConfirm" class="confirm" hidden><span>TD’s next logon as TDLAB will set a new password. Reset it?</span><button id="simResetYes" type="button" class="btn2">Reset password</button><button id="simResetNo" type="button" class="link">Cancel</button></div>
  <div id="simActions" class="actions"><button id="simStart" type="button" class="btn" hidden>Start</button><button id="simStop" type="button" class="btn2" hidden>Stop</button><button id="simGenerate" type="button" class="btn2" hidden>Add 20 test transports</button><button id="simOrganizer" type="button" class="btn2" hidden>Open Transport Organizer</button></div>
- <details id="labParts"><summary>More lab parts <span id="labPartsState" class="meta">BW off · Tickets off</span></summary>
+ <details id="labParts"><summary>More lab parts <span id="labPartsState" class="meta">BW off · Tickets off · BTP off</span></summary>
  <div class="labparts">
  <div class="ticketline" id="simBw"><span class="name"><b>BW</b> <span id="simBwSystems" class="mini"><span data-port="3303" data-sid="BWD"><span class="light"></span><span class="meta">BWD 3303</span></span><span data-port="3304" data-sid="BWQ"><span class="light"></span><span class="meta">BWQ 3304</span></span><span data-port="3305" data-sid="BWP"><span class="light"></span><span class="meta">BWP 3305</span></span></span> · <span id="simBwState" class="meta">off</span></span><button id="simBwSwitch" type="button" class="btn2" role="switch" aria-checked="false">BW landscape off</button></div>
  <div class="ticketline"><span class="light" id="ticketLight"></span><span id="ticketWord" class="name">Tickets · Jira 8791 · ServiceNow 8792 · off</span><button id="ticketToggle" type="button" class="btn2" role="switch" aria-checked="false">Ticket simulator off</button></div>
+ <div class="ticketline"><span class="light" id="ctmsLight"></span><span id="ctmsWord" class="name">SAP BTP transports · port 8793 · off</span><button id="ctmsToggle" type="button" class="btn2" role="switch" aria-checked="false">Cloud transport simulator off</button></div>
+ </div>
+ <div id="ctmsInfo" hidden>
+  <p class="meta">Pretend SAP Cloud Transport Management with nodes BTP-DEV → BTP-TEST → BTP-PROD. In TD Setup, add a landscape of type SAP BTP and paste the service key; choose the CA file below. The export-only key is refused for imports, like a real key without import rights.</p>
+  <div id="ctmsKeys"></div>
+  <label>Certificate (CA file) for TD<input id="ctmsCa" readonly></label>
+  <div class="actions"><button id="ctmsUpload" type="button" class="btn2">Upload a lab app</button><button id="ctmsPage" type="button" class="link">Open the node queues page</button></div>
+  <p id="ctmsStatus" class="meta" role="status"></p>
  </div>
  </details>
  <details id="ticketDetails"><summary>Ticket simulator (Jira, ServiceNow)</summary>

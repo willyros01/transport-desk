@@ -167,3 +167,49 @@ function scheduleExtra() {
   if (!select || select.closest('[hidden]') || !select.value) return {};
   return {landscapeId: select.value, useDefault: $('#schedule-default').checked};
 }
+
+// ---- Setup: SAP BTP (Cloud Transport Management) landscape: service key, optional CA file, nodes in order ------
+function paintBtpSetup(current) {
+  const item = current?.landscapes?.find(entry => entry.id === current.landscapeId), btp = item?.type === 'btp', form = $('#btp-form');
+  show(form, btp);
+  if (!btp) return false;
+  show(sapForm, false); show($('#sap-done'), false); show($('#route-review'), false);
+  const c = current.connection || {};
+  form.elements.serviceKey.placeholder = c.hasServiceKey ? 'Saved (paste a new key only to replace it)' : 'Paste the whole service key (JSON)';
+  if (current.review?.nodes) paintBtpNodes(current.review.nodes, c);
+  say($('#setup-sub'), item.name + ': paste the service key of SAP Cloud Transport Management, test it, then choose the nodes.');
+  return true;
+}
+function paintBtpNodes(nodes, c) {
+  show($('#btp-nodes'), true);
+  const rows = $('#btp-node-rows'), key = JSON.stringify([nodes, c.nodes, c.production]);
+  if (rows.dataset.key === key) return;
+  rows.dataset.key = key;
+  rows.replaceChildren(...nodes.map((node, index) => {
+    const row = node_('label', null, 'row plain btp-node'), use = node_('input'), text = node_('div'), prod = node_('label', null, 'check'), box = node_('input');
+    use.type = 'checkbox'; use.name = 'use'; use.value = node.name; use.checked = c.nodes?.length ? c.nodes.includes(node.name) : true;
+    text.append(node_('b', node.name), ' ', node_('span', [node.description, 'forward mode ' + (node.forwardMode || '—')].filter(Boolean).join(' · '), 'meta'));
+    box.type = 'checkbox'; box.name = 'production'; box.value = node.name; box.checked = c.production?.length ? c.production.includes(node.name) : index === nodes.length - 1 && index > 0;
+    prod.append(box, node_('span', 'Production'));
+    row.append(use, text, prod);
+    return row;
+  }));
+}
+const node_ = (...args) => node(...args);
+$('#btp-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const f = event.currentTarget.elements;
+  busy($('#btp-test'), $('#btp-status'), 'Testing the service key…', async () => {
+    const file = f.caFile.files[0], ca = file ? await file.text() : '';
+    const result = await api('/api/setup/btp', {landscapeId: setupLandscape, ...(f.serviceKey.value.trim() ? {serviceKey: f.serviceKey.value.trim()} : {}), ...(ca ? {ca} : {})});
+    f.serviceKey.value = ''; f.caFile.value = '';
+    say($('#btp-status'), 'Connected to SAP Cloud Transport Management: ' + result.nodes.length + ' nodes found.', 'ok');
+    paintBtpNodes(result.nodes, result.connection);
+  });
+});
+$('#btp-save').addEventListener('click', event => busy(event.currentTarget, $('#btp-nodes-status'), 'Saving the nodes…', async () => {
+  const chosen = name => [...$$('#btp-node-rows input[name=' + name + ']:checked')].map(input => input.value);
+  await api('/api/setup/btp/routes', {landscapeId: setupLandscape, nodes: chosen('use'), production: chosen('production')});
+  say($('#btp-nodes-status'), 'Nodes saved.', 'ok');
+  await refreshSetup();
+}));

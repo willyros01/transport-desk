@@ -10,7 +10,7 @@ const landscapes=()=>require('./landscapes.cjs');
 function configuration(landscapeId){if(landscapes().isFirst(landscapeId))return vault.open().sapConnection||{};return vault.open().landscapeConnections?.[landscapeId]||{};}
 function store(value,landscapeId,vaultValue=vault.open()){if(landscapes().isFirst(landscapeId))vaultValue.sapConnection=value;else{vaultValue.landscapeConnections||={};vaultValue.landscapeConnections[landscapeId]=value;}vault.save(vaultValue);}
 function forget(landscapeId){if(landscapes().isFirst(landscapeId))return;const value=vault.open();if(value.landscapeConnections){delete value.landscapeConnections[landscapeId];vault.save(value);}}
-function publicSettings(landscapeId){const value=configuration(landscapeId);const {password,...fields}=value;return {...fields,hasPassword:Boolean(password)};}
+function publicSettings(landscapeId){const value=configuration(landscapeId);const {password,serviceKey,ca,...fields}=value;return {...fields,hasPassword:Boolean(password),...(value.kind==='ctms'?{hasServiceKey:Boolean(serviceKey),serviceKeyUri:serviceKey?.uri||'',caInstalled:Boolean(ca)}:{})};}
 function save(input,landscapeId){
  const clean=k=>typeof input[k]==='string'?input[k].trim():'';
  const fields=Object.fromEntries(['sid','host','sysnr','client','user','port','jar','nativeDir','sncPartner','sncName','sncLib','gatewayService','programId'].map(k=>[k,clean(k)]));
@@ -114,4 +114,4 @@ async function saveMappings(input,destinationInput=[],landscapeId){
 const ping=landscapeId=>call({operation:'PING'},{landscapeId});
 // Logs on to another SAP system of the landscape with the same RFC user (setup only); SAP must answer as sid/client.
 const probe=(system,timeoutMs=15000,landscapeId)=>call({operation:'PING'},{as:{sid:system.sid,client:system.client,host:system.host,sysnr:system.sysnr,port:system.port||'',...(system.sncPartner?{sncPartner:system.sncPartner}:{})},timeoutMs,landscapeId});
-module.exports={configuration,publicSettings,save,ping,probe,call,saveMappings,plainMessage,forget};
+module.exports={configuration,publicSettings,save,ping,probe,call,saveMappings,plainMessage,forget,store};

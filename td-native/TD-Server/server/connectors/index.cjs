@@ -50,8 +50,9 @@
  *                                                    a plain explanation of a type-specific outcome (BW after-import)
  */
 const abap = require('./abap.cjs');
+const ctms = require('./ctms.cjs');   // SAP BTP Cloud Transport Management (0.5.7)
 
-const CONNECTORS = [abap];
+const CONNECTORS = [abap, ctms];
 
 function types() { return CONNECTORS.flatMap(connector => connector.types.map(type => ({...type, connector: connector.kind, setup: connector.setup}))); }
 function forType(type) {

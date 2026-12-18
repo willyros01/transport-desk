@@ -348,6 +348,108 @@ const step = text => console.log(text);
     await admin.locator('#schedule-landscape').waitFor();
     await fitsEverySize(admin, 'Schedule with the landscape choice', ipad.viewport);
 
+    // ---------------------------------------------------------------------------------------------------------
+    step('12 SAP BTP (Cloud Transport Management): landscape added with the lab service key and CA; wrong key and wrong CA refused plainly; an export-only key cannot import; queues read from cTMS; an uploaded lab app is requested, approved and imported with the right namedUser; a failure in BTP-TEST shows the cTMS log; cTMS off affects only BTP; the service key never appears in logs');
+    const ctmsRoot = path.join(lab.tmp, 'ctms'), ctms = require('./TD-Simulator/ctms/setup.cjs');
+    await ctms.action(ctmsRoot, 'ctms-switch', {enabled: true});
+    const lab_ = await waitFor('the lab Cloud Transport Management answers', async () => { const s = await ctms.status(ctmsRoot); return s.answering && s; }, 30000, 500);
+    const operatorKey = JSON.parse(lab_.serviceKey), exportKey = JSON.parse(lab_.exportOnlyKey), btpCa = fs.readFileSync(lab_.ca, 'utf8');
+    const otherCa = fs.readFileSync((await require('./TD-Simulator/tickets/setup.cjs').prepare(path.join(lab.tmp, 'tickets'))) && path.join(lab.tmp, 'tickets', 'tls', 'root.crt'), 'utf8');
+    // Add the landscape in Setup (the screen shows the SAP BTP connection form, not the RFC form).
+    await admin.locator('#menu button[data-view=setup]').click();
+    await admin.locator('#steps li button').first().click();
+    await admin.locator('#setup-title').getByText('Connect to SAP', {exact: true}).waitFor({timeout: 30000});
+    if (!(await admin.locator('#landscapes-card').evaluate(card => card.open))) await admin.locator('#landscapes-card summary').click();
+    await admin.locator('#add-landscape-form [name=name]').fill('BTP');
+    await admin.locator('#add-landscape-form [name=type]').selectOption('btp');
+    await admin.locator('#add-landscape-button').click();
+    await admin.locator('#landscapes-status.ok').waitFor({timeout: 30000});
+    await admin.locator('#btp-form').waitFor({state: 'visible', timeout: 30000});
+    assert(await admin.locator('#sap-form').isHidden(), 'a BTP landscape shows its own connection form, not the SAP RFC form');
+    assert(await admin.locator('#btp-form [name=serviceKey] + .reveal-toggle').isVisible(), 'the service key field has the eye button');
+    assert.match((await ok(admin, '/api/setup')).lockReason, /BTP was added/, 'adding the BTP landscape pauses operations once and says so');
+    const btpConnect = body => api(admin, '/api/setup/btp', {landscapeId: 'btp', ...body});
+    let refused = await btpConnect({serviceKey: JSON.stringify({...operatorKey, uaa: {...operatorKey.uaa, clientsecret: 'wrong-secret'}}), ca: btpCa});
+    assert(refused.status === 400 && /refused the service key/.test(refused.body.error), 'a wrong service key is refused plainly: ' + JSON.stringify(refused.body));
+    refused = await btpConnect({serviceKey: JSON.stringify(operatorKey)});
+    assert(refused.status >= 400 && /does not trust the certificate/.test(refused.body.error), 'no CA file: refused plainly: ' + JSON.stringify(refused.body));
+    refused = await btpConnect({serviceKey: JSON.stringify(operatorKey), ca: otherCa});
+    assert(refused.status >= 400 && /does not trust the certificate/.test(refused.body.error), 'a wrong CA file is refused plainly: ' + JSON.stringify(refused.body));
+    assert.equal((await btpConnect({serviceKey: '{"not": "a key"}', ca: btpCa})).status, 400, 'something that is not a service key is refused');
+    // First with the export-only key: TD can read the nodes, but SAP refuses the import (its instance plan has no import right).
+    const connected = await ok(admin, '/api/setup/btp', {landscapeId: 'btp', serviceKey: JSON.stringify(exportKey), ca: btpCa});
+    assert.deepEqual(connected.nodes.map(node => node.name + ' ' + node.forwardMode), ['BTP-DEV AUTO', 'BTP-TEST ON_SUCCESS', 'BTP-PROD MANUAL'], 'nodes in delivery order with cTMS forward modes');
+    assert(!JSON.stringify(connected).includes(exportKey.uaa.clientsecret), 'the service key is never sent back');
+    await ok(admin, '/api/setup/btp/routes', {landscapeId: 'btp', nodes: ['BTP-DEV', 'BTP-TEST', 'BTP-PROD'], production: ['BTP-PROD']});
+    const btpRoutes = (await ok(admin, '/api/admin/transports')).routes.filter(route => route.landscapeId === 'btp' || /^BTP · /.test(route.label));
+    const btpFirst = btpRoutes.find(route => route.from === 'BTP-DEV'), btpSecond = btpRoutes.find(route => route.from === 'BTP-TEST');
+    assert(btpFirst && btpSecond, 'two BTP routes: ' + JSON.stringify(btpRoutes.map(route => route.label)));
+    await ok(admin, '/api/admin/people/landscape-roles', {id: 'ALICE', landscapeId: 'btp', roles: ['Requester']});
+    const btpApprover = 'btp.approver@example.test';
+    await ok(admin, '/api/admin/people', {role: 'approver-email', email: btpApprover, landscapeId: 'btp'});
+    await ok(admin, '/api/admin/people/landscape-roles', {id: 'KEN', landscapeId: 'btp', roles: ['Mover']});
+    assert((await ok(admin, '/api/setup/people', {})).ok, 'BTP routes have a requester and an approver');
+    await waitFor('Email is confirmed and Finish opens', async () => (await ok(admin, '/api/setup/mail-check', {})).verification.verified, 60000, 1000);
+    await ok(admin, '/api/setup/validate', {});
+    let btpProposal = (await ok(admin, '/api/setup/details')).finish;
+    assert.deepEqual(btpProposal.pending, [btpFirst.id, btpSecond.id], 'only the BTP routes need test imports');
+    await ok(admin, '/api/setup/prove', {transportId: '101', routeIds: btpProposal.pending, confirm: true});
+    await waitFor('the export-only test import ends', async () => !(await ok(admin, '/api/setup')).proofRun?.running, 120000, 1000);
+    const deniedRun = (await ok(admin, '/api/setup')).proofRun;
+    assert.equal(deniedRun.routes[0].status, 'failed', 'the export-only key cannot import');
+    assert.match(deniedRun.routes[0].text, /may not do this in Cloud Transport Management.*"standard" or "transport_operator"/, 'plain reason: ' + deniedRun.routes[0].text);
+    // Then the key of a service instance that may import (a setup change: the routes are confirmed again).
+    await ok(admin, '/api/setup/wizard', {to: 0});
+    await ok(admin, '/api/setup/btp', {landscapeId: 'btp', serviceKey: JSON.stringify(operatorKey)});
+    await ok(admin, '/api/setup/btp/routes', {landscapeId: 'btp', nodes: ['BTP-DEV', 'BTP-TEST', 'BTP-PROD'], production: ['BTP-PROD']});
+    assert((await ok(admin, '/api/setup/people', {})).ok);
+    await waitFor('Email is confirmed and Finish opens again', async () => (await ok(admin, '/api/setup/mail-check', {})).verification.verified, 60000, 1000);
+    await ok(admin, '/api/setup/validate', {});
+    btpProposal = (await ok(admin, '/api/setup/details')).finish;
+    assert(btpProposal.transports.some(item => item.id === '103'), 'the queue of BTP-TEST is read from cTMS: ' + JSON.stringify(btpProposal.transports));
+    await ok(admin, '/api/setup/prove', {transportId: '103', routeIds: btpProposal.pending, confirm: true});
+    await waitFor('the BTP test imports finish', async () => !(await ok(admin, '/api/setup')).proofRun?.running, 120000, 1000);
+    assert.deepEqual((await ok(admin, '/api/setup')).proofRun.routes.map(r => r.status), ['passed', 'passed'], 'test imports into BTP-TEST and (after cTMS forwarded it) BTP-PROD: ' + JSON.stringify((await ok(admin, '/api/setup')).proofRun.routes));
+    await ok(admin, '/api/setup/validate', {}); await ok(admin, '/api/setup/complete', {});
+    assert((await ok(admin, '/api/setup')).operational, 'one confirmation resumes operations');
+    // A CI/CD pipeline uploads an app; ALICE requests it, the BTP approver approves by email, KEN imports it.
+    const uploaded = (await ctms.action(ctmsRoot, 'ctms-upload', {namedUser: 'ALICE', name: 'td-test-app'})).uploaded, appId = String(uploaded.transportRequestId);
+    await signInAgain(alice, 'alice', passwords.ALICE);
+    await waitFor('the uploaded app is offered to ALICE', async () => (await ok(alice, '/api/dev')).releasedMine.some(item => item.transportId === appId && item.routeId === btpFirst.id), 60000, 1000);
+    const btpRequest = await ok(alice, '/api/requests', {routeId: btpFirst.id, transportId: appId, reason: 'New test app'});
+    const btpMail = await approveByEmail(btpApprover, appId);
+    assert(String(btpMail.text).includes('BTP · BTP-DEV → BTP-TEST'), 'the approval email names the BTP route');
+    await signInAgain(ken, 'ken', passwords.KEN);
+    await waitFor('KEN sees the approved BTP request', async () => (await ok(ken, '/api/dev')).importQueues.find(q => q.target === 'BTP-TEST')?.transports.some(t => t.requestId === btpRequest.id), 60000, 1000);
+    await ok(ken, '/api/import', {target: 'BTP-TEST', requestIds: [btpRequest.id]});
+    const btpAttempt = (await ok(ken, '/api/dev')).attempts.find(a => a.requestId === btpRequest.id);
+    assert.equal(btpAttempt?.code, 0, 'imported into BTP-TEST: ' + JSON.stringify(btpAttempt));
+    const actions = JSON.parse(fs.readFileSync(path.join(ctmsRoot, 'data.json'), 'utf8')).actions;
+    assert.equal(actions.find(action => action.transportRequests.some(tr => String(tr.id) === appId))?.triggeredByNamedUser, 'KEN', 'cTMS records KEN (his BTP user) as the named user of the import');
+    // A failed deployment in BTP-TEST (lab request 102 of BOB): the plain result with the cTMS log text.
+    await ok(admin, '/api/admin/people/landscape-roles', {id: 'ALICE', landscapeId: 'btp', roles: ['Requester'], sapUserId: 'BOB'});
+    await signInAgain(alice, 'alice', passwords.ALICE);
+    const btpFail = await ok(alice, '/api/requests', {routeId: btpFirst.id, transportId: '102', reason: 'Leave request app'});
+    await approveByEmail(btpApprover, '102');
+    await waitFor('the failing BTP request is approved', async () => (await ok(ken, '/api/dev')).importQueues.find(q => q.target === 'BTP-TEST')?.transports.some(t => t.requestId === btpFail.id), 60000, 1000);
+    await ok(ken, '/api/import', {target: 'BTP-TEST', requestIds: [btpFail.id]});
+    const failView = await ok(ken, '/api/dev'), failAttempt = failView.attempts.find(a => a.requestId === btpFail.id);
+    assert.equal(failAttempt?.code, 8, 'the deployment error is a failed import');
+    assert.match(failAttempt.afterImport?.text || '', /^Import failed in BTP-TEST — Cloud Transport Management says: Deployment of leave-request_2\.1\.0\.mtar failed/, 'plain result: ' + failAttempt.afterImport?.text);
+    assert(failView.requests.find(r => r.id === btpFail.id).statusText.startsWith('Failed'), 'shown as failed');
+    await ok(admin, '/api/admin/people/landscape-roles', {id: 'ALICE', landscapeId: 'btp', roles: ['Requester'], sapUserId: ''});
+    // cTMS switched off: only BTP is affected.
+    await ctms.action(ctmsRoot, 'ctms-switch', {enabled: false});
+    const btpDown = await waitFor('BTP queues show as not answering', async () => { const d = await ok(admin, '/api/dev'); return d.importQueues.find(q => q.target === 'BTP-TEST')?.online === false && d; }, 60000, 1000);
+    assert(btpDown.importQueues.filter(q => ['QAS/200', 'BWQ/200'].includes(q.target)).every(q => q.online), 'ERP and BW queues still answer');
+    assert((await ok(admin, '/api/setup')).operational, 'operations continue');
+    // The service key secret is never written in clear anywhere TD writes (the vault is encrypted).
+    const secret = operatorKey.uaa.clientsecret, files = [];
+    const walk = dir => { for (const entry of fs.readdirSync(dir, {withFileTypes: true})) { const full = path.join(dir, entry.name); if (entry.isDirectory()) walk(full); else if (entry.isFile()) files.push(full); } };
+    walk(path.join(lab.home, '.transportdesk-cs'));
+    const leaks = files.filter(file => fs.statSync(file).size < 20_000_000 && fs.readFileSync(file).includes(secret));
+    assert.deepEqual(leaks, [], 'the service key secret is in no TD log or data file');
+
     assert.deepEqual(errors, [], 'no browser errors');
     console.log('PASS TD 0.5.7 landscapes: upgrade without pause, BW landscape, roles per landscape enforced by the server, BW messages and per-landscape schedule');
   } catch (failure) {

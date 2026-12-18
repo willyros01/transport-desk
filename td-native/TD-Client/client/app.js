@@ -1246,6 +1246,7 @@ let editingConnection = false, reviewKey = '';
 const SAP_FIELDS = ['sid', 'host', 'sysnr', 'client', 'user', 'port', 'sncPartner', 'sncName', 'sncLib'];
 function fillSap() {
   if (typeof paintSetupLandscapes === 'function') paintSetupLandscapes(details); // 0.5.7 (landscapes.js)
+  if (typeof paintBtpSetup === 'function' && paintBtpSetup(details)) return;   // 0.5.7: SAP BTP landscape (landscapes.js)
   const c = details.connection || {}, f = sapForm.elements, review = details.review;
   for (const key of SAP_FIELDS) prefill(f[key], c[key] || '');
   if (!f.snc.dataset.touched) f.snc.checked = Boolean(c.snc);

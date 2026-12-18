@@ -7,7 +7,7 @@ const SYSTEMS=[['DEV','100',3300],['QAS','200',3301],['PRD','300',3302]],CONTROL
 // Second lab landscape BW (BWD -> BWQ -> BWP, its own TMS domain). Switched on or off here; remembered in bw-landscape.json.
 const BW_SYSTEMS=[['BWD','100',3303],['BWQ','200',3304],['BWP','300',3305]],bwFile=path.join(root,'bw-landscape.json');
 const bwWanted=()=>readJSON(bwFile)?.enabled===true;
-const ALL_PORTS=[...SYSTEMS.map(s=>s[2]),ORGANIZER,CONTROL,8791,8792];   // 8791/8792: lab ticket simulator (when switched on)
+const ALL_PORTS=[...SYSTEMS.map(s=>s[2]),ORGANIZER,CONTROL,8791,8792,8793];   // 8791/8792: lab ticket simulator; 8793: lab SAP Cloud Transport Management (when switched on)
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function token(){return fs.readFileSync(tokenFile,'utf8').trim()}
 async function call(action,body,timeout=3000){
