@@ -83,7 +83,9 @@ function createTicketApprovals({mail, isOperational, health}) {
         note(record, {ignored: [], error: problem.message});
         continue;
       }
-      const after = Date.parse(record.createdAt), ignored = [];
+      // Ticket systems keep decision times to the second (ServiceNow sys_updated_on): a decision in the same second
+      // as the request counts as after it.
+      const after = Math.floor(Date.parse(record.createdAt) / 1000) * 1000 - 1, ignored = [];
       let applied = null;
       for (const item of found.decisions) {
         if (item.at <= after) continue;
