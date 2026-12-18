@@ -408,11 +408,11 @@ function paintHistory(key) {
   show(panel,true);
   put(panel.querySelector('summary span'),String(records.length));
   const date = value => value ? new Date(value).toLocaleString() : '';
-  syncList(panel.querySelector('.history-list'), records, r => r.id, () => {
+  const makeRow = () => {
     const row = node('details','', 'more');
     row.append(node('summary'), node('div'), node('p', '', 'ticket-ref'), makeTransportLog(row));
     return row;
-  }, (row,r) => {
+  }, updateRow = (row,r) => {
     const attempt = work.attempts.find(a => a.requestId === r.id);
     const operation = work.operations.find(o => o.requestId === r.id);
     put(row.firstChild,[(r.landscape ? r.landscape + ' · ' : '') + r.route.to.split('/')[0], whenShort(attempt?.at || r.statusAt || r.createdAt, true), r.transportId, r.statusText].join(' · '));
@@ -427,8 +427,36 @@ function paintHistory(key) {
       attempt && [attempt.trigger,attempt.result,'RC '+attempt.code,date(attempt.at)].join(' · '),
       ...(attempt?.steps || []).map(step=>[date(step.at),step.message,step.code != null ? 'RC '+step.code : ''].filter(Boolean).join(' · ')),
       'Request ID · '+r.id].filter(Boolean).join('\n'));
-  }, 'No history yet.');
+  };
+  // 0.5.7.1: one collapsible heading per landscape, system and month ("ERP · QAS · December 2026"); the newest month of
+  // each system is open, the others are closed until tapped. What a person opened or closed is kept while TD refreshes.
+  const list = panel.querySelector('.history-list'), groups = [];
+  for (const r of records) {
+    const at = new Date(when(r)), month = at.getFullYear() + '-' + String(at.getMonth() + 1).padStart(2, '0');
+    const id = [r.landscapeId || '', r.route.to, month].join('|'), last = groups.at(-1);
+    if (last?.id === id) last.records.push(r);
+    else groups.push({id, system: (r.landscape ? r.landscape + ' · ' : '') + r.route.to.split('/')[0], month: at.toLocaleString(undefined, {month: 'long', year: 'numeric'}), records: [r],
+      newest: !groups.some(group => group.id.split('|').slice(0, 2).join('|') === id.split('|').slice(0, 2).join('|'))});
+  }
+  const existing = new Map($$(':scope > .month-group', list).map(element => [element.dataset.group, element]));
+  groups.forEach((group, index) => {
+    let element = existing.get(group.id);
+    if (!element) {
+      element = node('details', null, 'month-group'); element.dataset.group = group.id;
+      element.append(node('summary'), node('div', null, 'month-rows'));
+      element.open = historyOpen.has(group.id) ? historyOpen.get(group.id) : group.newest;
+      element.addEventListener('toggle', () => historyOpen.set(group.id, element.open));
+    }
+    existing.delete(group.id);
+    put(element.firstChild, group.system + ' · ' + group.month + ' (' + group.records.length + ')');
+    syncList(element.lastChild, group.records, r => r.id, makeRow, updateRow);
+    if (list.children[index] !== element) list.insertBefore(element, list.children[index] || null);
+  });
+  for (const element of existing.values()) element.remove();
+  let empty = list.querySelector(':scope > .empty');
+  if (groups.length) empty?.remove(); else if (!empty) list.append(node('p', 'No history yet.', 'empty note pad'));
 }
+const historyOpen = new Map();   // month headings a person opened or closed
 function paintApprovals(list, titled) {
   show($('#approvals'), true); show($('#approvals-title'), titled);
   syncList($('#approval-cards'), list, record => record.id, makeApproval, updateApproval, 'Nothing waits for your decision.');

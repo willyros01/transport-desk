@@ -45,6 +45,10 @@ const step = text => console.log(text);
     // A change to a person's roles or SAP user ends their TD session (as in 0.5.6.5): they sign in again.
     const signInAgain = async (page, user, password) => {
       await page.goto(origin);
+      // Still signed in (nothing about this person changed since): nothing to do.
+      const shown = await Promise.race([page.locator('#transports[data-ready="1"]').waitFor({state: 'visible', timeout: 30000}).then(() => 'signed in', () => null),
+        page.locator('#local-sign-in [name=user]').waitFor({state: 'visible', timeout: 30000}).then(() => 'sign-in form', () => null)]);
+      if (shown === 'signed in') return;
       await page.locator('#local-sign-in [name=user]').fill(user); await page.locator('#local-sign-in [name=password]').fill(password);
       await page.locator('#sign-in-button').click();
       await page.locator('#transports[data-ready="1"]').waitFor({state: 'visible', timeout: 30000});

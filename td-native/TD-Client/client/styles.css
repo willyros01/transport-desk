@@ -328,3 +328,6 @@ details.more > summary::-webkit-details-marker { display: none; }
 button.danger { background: var(--red); border-color: var(--red); }
 /* The action stays out of the layout until the overflow menu is opened (WebKit keeps closed details content in layout). */
 .emergency-menu:not([open]) > .emergency-open { display: none; }
+.history-list > .month-group { border-top: 1px solid var(--line); padding: 0; }
+.history-list > .month-group > summary { font-weight: 700; padding: .5em 0; cursor: pointer; }
+.history-list .month-rows details { padding-left: 1em; }
