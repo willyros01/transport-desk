@@ -301,3 +301,5 @@ details.more > summary::-webkit-details-marker { display: none; }
 .emergency-panel { grid-column: 1 / -1; border-left: 4px solid var(--red); padding: 8px 0 4px 12px; margin-top: 6px; }
 .emergency-panel .warnline { margin-top: 0; }
 button.danger { background: var(--red); border-color: var(--red); }
+/* The action stays out of the layout until the overflow menu is opened (WebKit keeps closed details content in layout). */
+.emergency-menu:not([open]) > .emergency-open { display: none; }
