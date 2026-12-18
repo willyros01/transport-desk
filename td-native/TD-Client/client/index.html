@@ -6,6 +6,7 @@
   <title>Transport Desk</title>
   <link rel="stylesheet" href="/styles.css">
   <script defer src="/app.js"></script>
+  <script defer src="/landscapes.js"></script>
 </head>
 <body>
   <header class="shell">
@@ -119,6 +120,7 @@
       <p id="work-sub" class="sub"></p>
       <p id="attention" class="warnline" hidden></p>
       <p id="offline" class="warnline" hidden>SAP is not answering. TD shows what it last saw and tries again by itself.</p>
+      <div id="landscape-chips" class="chips" role="group" aria-label="Landscapes" hidden></div>
       <div id="approvals" hidden>
         <h2 id="approvals-title" hidden>Waiting for approval</h2>
         <div id="approval-cards"><p id="decision-feedback" class="status" role="status"></p></div>
@@ -189,6 +191,15 @@
       <p id="setup-sub" class="sub"></p><button type="button" id="retry-setup" hidden>Retry Setup</button>
 
       <div class="screen" data-step="0" hidden>
+        <details id="landscapes-card" class="card more"><summary>SAP landscapes (<span id="landscapes-count">1</span>)</summary>
+          <div id="landscape-rows" class="rows"></div>
+          <form id="add-landscape-form" class="bar add" novalidate autocomplete="off">
+            <label class="f"><span>Name</span><input name="name" maxlength="20" placeholder="BW"></label>
+            <label class="f"><span>Type</span><select name="type"></select></label>
+            <div class="actions end"><button id="add-landscape-button">Add landscape</button></div>
+          </form>
+          <p id="landscapes-status" class="status" role="status"></p>
+        </details>
         <div class="card">
           <p id="sap-done" class="okline" hidden><span></span> <button type="button" class="link" id="sap-change">Change</button></p>
           <form id="sap-form" novalidate autocomplete="off">
@@ -336,6 +347,7 @@
         <form id="add-person" class="bar add" novalidate autocomplete="off">
           <label class="f" id="add-login"><span>SAP login name</span><input name="login" spellcheck="false" autocapitalize="off"></label>
           <label class="f" id="add-second"><span>Email</span><input name="second" spellcheck="false" autocapitalize="off"></label>
+          <label class="f" id="add-landscape" hidden><span>Landscape</span><select name="landscapeId"></select></label>
           <label class="f role"><span>Role</span><select name="role"><option value="requester">Requester</option><option value="approver-email">Approver · email only</option><option value="approver-td">Approver · email + TD</option><option value="mover">Mover</option><option value="admin">Administrator</option></select></label>
           <div class="actions end"><button id="add-person-button">Add person</button></div>
           <details id="add-notification" class="more" hidden>

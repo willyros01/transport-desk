@@ -4,6 +4,9 @@ const root=path.join(os.homedir(),'.td-rfc-lab'),tokenFile=path.join(root,'deskt
 const passwordFile=path.join(root,'tdlab-password.json'),recordFile=path.join(root,'simulator-process.json'),exitFile=path.join(root,'simulator-exit.json'),logFile=path.join(root,'simulator.log');
 const script=path.join(__dirname,'application','start_lab.py');
 const SYSTEMS=[['DEV','100',3300],['QAS','200',3301],['PRD','300',3302]],CONTROL=8781,ORGANIZER=8780;
+// Second lab landscape BW (BWD -> BWQ -> BWP, its own TMS domain). Switched on or off here; remembered in bw-landscape.json.
+const BW_SYSTEMS=[['BWD','100',3303],['BWQ','200',3304],['BWP','300',3305]],bwFile=path.join(root,'bw-landscape.json');
+const bwWanted=()=>readJSON(bwFile)?.enabled===true;
 const ALL_PORTS=[...SYSTEMS.map(s=>s[2]),ORGANIZER,CONTROL];
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function token(){return fs.readFileSync(tokenFile,'utf8').trim()}
@@ -85,7 +88,22 @@ async function controlCheck(timeout=2000){
 }
 function record(){const r=readJSON(recordFile);return r&&Number.isInteger(r.pid)?r:null}
 /** The simulator's true state from the control service and each RFC port. Never throws. */
-async function status(){return {...await check(),passwordSet:fs.existsSync(passwordFile)}}
+async function status(){
+ const current={...await check(),passwordSet:fs.existsSync(passwordFile)},enabled=bwWanted();
+ const ports=enabled?await Promise.all(BW_SYSTEMS.map(s=>rfcCheck(s[2]))):BW_SYSTEMS.map(()=>'off');
+ current.bw={enabled,systems:BW_SYSTEMS.map(([sid,client,port],i)=>({sid,client,port,state:ports[i]}))};
+ if(current.running&&enabled&&ports.some(p=>p!=='answering'))current.bw.message='BW landscape: '+BW_SYSTEMS.filter((s,i)=>ports[i]!=='answering').map(s=>s[0]+'/'+s[1]+' (port '+s[2]+')').join(', ')+' not answering.';
+ return current;
+}
+/** Switch the BW landscape on or off (kept across restarts); a running simulator opens or closes its ports at once. */
+async function setBw(enabled){
+ if(typeof enabled!=='boolean')throw Error('Choose on or off.');
+ fs.mkdirSync(root,{recursive:true,mode:0o700});
+ fs.writeFileSync(bwFile,JSON.stringify({enabled}),{mode:0o600});
+ const current=await check();
+ if(current.running)await call('bw',{enabled},15000);
+ return status();
+}
 async function check(){
  try{
   const rec=record(),running=rec&&alive(rec.pid);
@@ -123,7 +141,7 @@ function signalSimulator(rec,signal){
 }
 async function portsFree(deadline){
  for(;;){
-  const open=[];for(const port of ALL_PORTS)if(await tcpOpen(port,500)==='open')open.push(port);
+  const open=[];for(const port of [...ALL_PORTS,...BW_SYSTEMS.map(s=>s[2])])if(await tcpOpen(port,500)==='open')open.push(port);
   if(!open.length)return [];
   if(Date.now()>deadline)return open;
   await sleep(200);
@@ -215,4 +233,4 @@ async function start(){
 }
 /** Reset TDLAB password: forget the hash so TD's next logon sets the password again (as Basis would in SU01). */
 function resetPassword(){fs.rmSync(passwordFile,{force:true});return {passwordSet:false}}
-module.exports={status,start,stop,resetPassword,generate:count=>call('generate',{count},60000)};
+module.exports={status,start,stop,resetPassword,setBw,generate:count=>call('generate',{count},60000)};

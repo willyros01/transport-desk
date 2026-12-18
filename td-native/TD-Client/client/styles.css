@@ -279,3 +279,14 @@ details.more > summary::-webkit-details-marker { display: none; }
 }
 #person-editor::backdrop { background: rgb(0 0 0 / 45%); }
 #person-editor fieldset label { display: block; padding-block: .2em; }
+
+/* 0.5.7 landscapes: chips on Transports, landscape rows in Setup, roles per landscape in Edit profile */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.chip { min-height: 40px; padding: 6px 16px; border-radius: 20px; border: 1px solid var(--blue); background: #fff; color: var(--blue); }
+.chip[aria-pressed="true"] { background: var(--blue); color: #fff; }
+#landscape-rows .row.current { background: #f5f8fb; }
+.landscape-roles .landscape-role { flex-wrap: wrap; align-items: center; gap: 8px; }
+.landscape-roles .landscape-role input:not([type=checkbox]) { width: 9em; }
+.landscape-roles .checks { display: inline-flex; flex-wrap: wrap; gap: 8px; }
+.people .tags { color: var(--muted, #556b82); }
+.next-run { margin: 4px 0 0; }

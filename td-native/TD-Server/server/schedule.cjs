@@ -28,8 +28,8 @@ function next(c,now,interval) {
   }
   return null;
 }
-function create(model,interval,clock=Date.now){
-  const file=require('node:path').join(model.storeRoot,'schedule.json');
+function create(model,interval,clock=Date.now,name='schedule.json'){
+  const file=require('node:path').join(model.storeRoot,name);
   const saved=require('node:fs').existsSync(file)?model.read(file):{enabled:true,mode:'legacy',minutes:15,times:[],days:[0,1,2,3,4,5,6],date:'',revision:0};
   let config={...saved,...validate(saved)}, upcoming=next(config,clock(),interval);
   function status(){return {...config,next:upcoming,zone:Intl.DateTimeFormat().resolvedOptions().timeZone,seconds:interval/1000};}
@@ -48,4 +48,34 @@ function create(model,interval,clock=Date.now){
   }
   return {save,status,due,advance:()=>{upcoming=next(config,clock(),interval);},get upcoming(){return upcoming;},get revision(){return config.revision;},get custom(){return config.mode!=='legacy';}};
 }
-module.exports={create,validate,next};
+// 0.5.7: one default schedule (schedule.json, the 0.5.6.5 schedule) plus an optional override per landscape
+// (schedule-<landscape>.json). A transport imports at the first scheduled run of ITS landscape. Changing a schedule
+// is an operations setting: it never pauses operations.
+function createSet(model,interval,clock=Date.now){
+  const fs=require('node:fs'),path=require('node:path'),registry=()=>require('./landscapes.cjs');
+  const base=create(model,interval,clock),overrides=new Map();
+  const nameOf=id=>'schedule-'+id+'.json';
+  for(const item of registry().list())if(!registry().isFirst(item.id)&&fs.existsSync(path.join(model.storeRoot,nameOf(item.id))))overrides.set(item.id,create(model,interval,clock,nameOf(item.id)));
+  const known=id=>registry().list().some(item=>item.id===id);
+  const forLandscape=id=>(id&&!registry().isFirst(id)&&known(id)&&overrides.get(id))||base;
+  function status(){
+    return {...base.status(),landscapes:registry().list().map(item=>{const own=forLandscape(item.id);
+      return {landscapeId:item.id,name:item.name,override:own!==base,next:own.upcoming,...(own!==base?{schedule:own.status()}:{})};})};
+  }
+  function save(input,user){
+    const id=typeof input.landscapeId==='string'&&input.landscapeId?input.landscapeId:null;
+    if(!id||registry().isFirst(id))return base.save(input,user),status();
+    if(!known(id))throw model.error(404,'That landscape no longer exists.');
+    if(input.useDefault===true){overrides.delete(id);fs.rmSync(path.join(model.storeRoot,nameOf(id)),{force:true});return status();}
+    const fresh=!overrides.has(id);
+    if(fresh)overrides.set(id,create(model,interval,clock,nameOf(id)));
+    try{overrides.get(id).save(fresh?{...input,revision:overrides.get(id).revision}:input,user);}
+    catch(failure){if(fresh&&!fs.existsSync(path.join(model.storeRoot,nameOf(id))))overrides.delete(id);throw failure;}
+    return status();
+  }
+  return {forLandscape,status,save,base,
+    due:id=>forLandscape(id).due(),advance:id=>forLandscape(id).advance(),upcomingFor:id=>forLandscape(id).upcoming,
+    get upcoming(){return base.upcoming;},get custom(){return base.custom;},
+    get revision(){return [base.revision,...[...overrides.entries()].map(([id,item])=>id+':'+item.revision)].join('|');}};
+}
+module.exports={create,createSet,validate,next};

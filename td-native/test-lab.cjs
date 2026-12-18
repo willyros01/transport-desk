@@ -10,7 +10,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const passphrase = 'test-owner-passphrase-123', labPassword = 'test-only-pass', controlToken = 'test-only-control-token';
 const gatewayToken = 'test-only-gateway-token-'.padEnd(48, 'Y');
 
-async function startLab({name, origin, serverUrl, smtpPort, mailAddress, smtpSecret = null, generate = 0, env: extraEnv = {}}) {
+async function startLab({name, origin, serverUrl, smtpPort, mailAddress, smtpSecret = null, generate = 0, env: extraEnv = {}, serverSource = 'TD-Server'}) {
   const tmp = fs.mkdtempSync(path.join(fs.realpathSync.native(process.env.RUNNER_TEMP || os.tmpdir()), 'td-' + name + '-'));
   const home = path.join(tmp, 'home'); fs.mkdirSync(home);
   const python = path.resolve('TD-Simulator/.venv/bin/python');
@@ -18,7 +18,7 @@ async function startLab({name, origin, serverUrl, smtpPort, mailAddress, smtpSec
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', path.join(tmp, 'smtp-key.pem'), '-out', path.join(tmp, 'smtp-cert.pem')], {stdio: 'ignore'});
   env.NODE_EXTRA_CA_CERTS = path.join(tmp, 'smtp-cert.pem');
   const stage = (component, src) => { const p = path.join(tmp, component); fs.mkdirSync(p); fs.cpSync(src, path.join(p, 'application'), {recursive: true}); for (const f of ['control.cjs', 'service.cjs']) fs.copyFileSync('desktop/' + f, path.join(p, f)); fs.writeFileSync(path.join(p, 'COMPONENT'), component); return p; };
-  const owner = stage('owner', 'TD-Owner'), worker = stage('server', 'TD-Server'), client = stage('client', 'TD-Client');
+  const owner = stage('owner', 'TD-Owner'), worker = stage('server', serverSource), client = stage('client', 'TD-Client');
   const control = (action, input = {}) => JSON.parse(execFileSync(process.execPath, [path.join(owner, 'control.cjs'), action], {input: JSON.stringify(input), env, encoding: 'utf8', timeout: 60000}));
   const service = (p, fn, arg) => JSON.parse(execFileSync(process.execPath, ['-e', 'Promise.resolve(require("./service.cjs").' + fn + '(' + JSON.stringify(arg) + ')).then(x=>console.log(JSON.stringify(x))).catch(e=>{console.error(e);process.exit(1)})'], {cwd: p, env, encoding: 'utf8', timeout: 90000}));
   const lab = {tmp, home, env, owner, worker, client, service, origin, serverUrl, mailAddress, gatewayToken, labPassword, messages: [], pending: new Set(), sim: null, smtp: null, simOut: ''};

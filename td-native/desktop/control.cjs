@@ -20,6 +20,7 @@ async function main(){
    if(action==='sim-status')return sim.status();
    if(action==='sim-start')return sim.start();
    if(action==='sim-reset-password')return sim.resetPassword();
+   if(action==='sim-bw')return sim.setBw(body.enabled);
    if(action==='sim-open-organizer'){const url='http://127.0.0.1:8780';return {url,opened:await openOnDesktop(url)}}
    if(action==='sim-stop')return sim.stop();
    if(action==='sim-generate')return sim.generate(Number(body.count));

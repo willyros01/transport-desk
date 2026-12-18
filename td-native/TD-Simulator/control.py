@@ -12,7 +12,7 @@ class WatchedHTTPServer(ThreadingHTTPServer):
     def service_actions(self):
         self.heartbeat = time.monotonic()
 
-def start_control(peer, done, token, port=8781, health=None):
+def start_control(peer, done, token, port=8781, health=None, bw=None):
     """health: callable returning the supervisor's view of each part."""
     class Handler(BaseHTTPRequestHandler):
         timeout = 10
@@ -24,6 +24,7 @@ def start_control(peer, done, token, port=8781, health=None):
                 if self.path=="/status" and self.command=="GET":
                     result={"running":True,"instances":[{"sid":s,"client":c,"port":p} for s,c,p in [("DEV","100",3300),("QAS","200",3301),("PRD","300",3302)]]}
                     if health:result["parts"]=health()
+                    if bw:result["bw"]=bw.status()
                 elif self.path=="/generate" and self.command=="POST":
                     length=int(self.headers.get("Content-Length","0"))
                     if not 0<length<=1024:raise ValueError("Invalid request.")
@@ -32,6 +33,13 @@ def start_control(peer, done, token, port=8781, health=None):
                     with peer.lock:
                         state=peer.read_state();seed,rows=generate(state,count,None);peer.write_state(state)
                     result={"generated":len(rows),"seed":seed}
+                elif self.path=="/bw" and self.command=="POST" and bw:
+                    length=int(self.headers.get("Content-Length","0"))
+                    if not 0<length<=1024:raise ValueError("Invalid request.")
+                    enabled=json.loads(self.rfile.read(length)).get("enabled")
+                    if type(enabled)!=bool:raise ValueError("Choose on or off.")
+                    try:result=bw.switch(enabled)
+                    except OSError as error:raise ValueError(f"The BW landscape could not start: port {getattr(error,'td_port','')} is in use.")
                 elif self.path=="/stop" and self.command=="POST":
                     result={"stopping":True};done.set()
                 else:self.send_error(404);return

@@ -135,6 +135,17 @@ function showSim(s) {
     setLight(row.firstElementChild, color);
     setText(row.lastElementChild, 'port ' + port + (text ? ' · ' + text : ''));
   }
+  // BW landscape: its switch (remembered) and its three lights.
+  if (s.bw) {
+    if (document.activeElement !== $('simBwSwitch')) $('simBwSwitch').checked = s.bw.enabled;
+    setText($('simBwState'), s.bw.enabled ? (s.running ? (s.bw.message ? 'on · not answering' : 'on · running') : 'on') : 'off');
+    for (const row of $('simBwSystems').children) {
+      const port = Number(row.dataset.port), state = s.bw.systems?.find(x => x.port === port)?.state;
+      const [color, text] = !s.bw.enabled ? ['', 'off'] : PORT_WORDS[state] || (state === 'refused' ? ['red', s.running ? 'not answering' : 'stopped'] : ['', '']);
+      setLight(row.firstElementChild, color);
+      setText(row.lastElementChild, 'port ' + port + (text ? ' · ' + text : ''));
+    }
+  }
   if (s.passwordSet !== undefined) {
     setText($('simPassword'), s.passwordSet ? 'password set in TD setup' : 'password not set yet: TD setup sets it at its first logon');
     show($('simResetWrap'), s.passwordSet);
@@ -250,6 +261,7 @@ function simulatorWindow() {
     const r = await invoke('sim-open-organizer');
     return [r.opened ? 'Transport Organizer opened in your browser (' + r.url + ').' : 'Open ' + r.url + ' in a browser on this computer.'];
   });
+  $('simBwSwitch').onchange = event => { const on = event.target.checked; act(group, on ? 'Turning the BW landscape on…' : 'Turning the BW landscape off…', async () => { showSim(await invoke('sim-bw', {enabled: on})); return [on ? 'BW landscape on: BWD, BWQ and BWP.' : 'BW landscape off: its ports are closed.']; }); };
   $('simReset').onclick = () => { clearFeedback($('simulator')); show($('simConfirm'), true); };
   $('simResetNo').onclick = () => show($('simConfirm'), false);
   $('simResetYes').onclick = () => act(group, 'Resetting the TDLAB password…', async () => {

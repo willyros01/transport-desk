@@ -2,12 +2,14 @@
 import argparse, os, threading, signal, sys, time, json, faulthandler, traceback, tempfile, errno
 from datetime import datetime
 from pathlib import Path
-from peer import Peer, LabPassword
+from peer import Peer, LabPassword, BW_DOMAIN
 from generator import generate
 from organizer import serve
 from transport_store import TransportStore, default_root
 
 SYSTEMS=[("DEV","00","100",3300),("QAS","01","200",3301),("PRD","02","300",3302)]
+# Second lab landscape (its own TMS domain and transport directory): BW, switched on or off in TD Simulator.
+BW_SYSTEMS=[("BWD","03","100",3303),("BWQ","04","200",3304),("BWP","05","300",3305)]
 HANG_SECONDS=15
 
 def log(message):
@@ -64,8 +66,9 @@ def supervise(parts, done, lifecycle):
         now=time.monotonic()
         if now-last>3:resumed=now  # the whole process was paused (sleep, SIGSTOP): allow a grace period
         last=now
-        for part in parts:
+        for part in list(parts):
             if done.is_set():return
+            if part not in parts:continue
             if not part.thread.is_alive():
                 part.restarts=[t for t in part.restarts if now-t<60]+[now]
                 if len(part.restarts)>3:
@@ -76,6 +79,57 @@ def supervise(parts, done, lifecycle):
                 log(f"{part.name} has not responded for {HANG_SECONDS} seconds. Thread dump follows.")
                 faulthandler.dump_traceback(file=sys.stdout,all_threads=True)
                 fail(lifecycle,f"{part.name} hung")
+
+class BwLandscape:
+    """The BW lab landscape BWD -> BWQ -> BWP on ports 3303-3305. Off: its ports are closed. The choice is kept in
+    bw-landscape.json next to the state file (TD_LAB_BW=1/0 overrides it, for test harnesses)."""
+    def __init__(self, state_file, password, user, store_root, parts):
+        self.folder=Path(state_file).resolve().parent
+        self.setting=self.folder/"bw-landscape.json"
+        self.state_file=self.folder/"state-bw.json"
+        self.password,self.user,self.store_root,self.parts=password,user,Path(store_root),parts
+        self.lock=threading.RLock();self.peers=[];self.own_parts=[];self.guard=threading.Lock()
+    def wanted(self):
+        if os.environ.get("TD_LAB_BW") in ("0","1"):return os.environ["TD_LAB_BW"]=="1"
+        try:return json.loads(self.setting.read_text()).get("enabled") is True
+        except (OSError,ValueError):return False
+    @property
+    def enabled(self):return bool(self.peers)
+    def start(self):
+        with self.guard:
+            if self.peers:return
+            from transport_store import TransportStore
+            store=TransportStore(self.store_root/"domain-BW",systems=[s for s,*_ in BW_SYSTEMS],domain="DOMAIN_BW")
+            peers=[]
+            try:
+                for sid,sysnr,client,port in BW_SYSTEMS:
+                    try:peers.append(Peer(port,sid,sysnr,client,self.user,self.password,str(self.state_file),store,lock=self.lock,domain=BW_DOMAIN))
+                    except OSError as error:
+                        error.td_port=port;raise
+            except BaseException:
+                for peer in peers:peer.server_close()
+                raise
+            self.peers=peers
+            for peer in peers:
+                part=Part(f"{peer.sid} listener (port {peer.server_address[1]})",peer);part.start();self.own_parts.append(part);self.parts.append(part)
+                print(f"{peer.sid}/{peer.client}: 127.0.0.1:{peer.server_address[1]} (system {peer.sysnr}, BW landscape)",flush=True)
+    def stop(self):
+        with self.guard:
+            for part in self.own_parts:
+                if part in self.parts:self.parts.remove(part)
+            for part in self.own_parts:
+                closer=threading.Thread(target=part.server.shutdown,daemon=True);closer.start();closer.join(3)
+                try:part.server.server_close()
+                except OSError:pass
+            self.own_parts=[];self.peers=[]
+    def switch(self, enabled):
+        write_json(self.setting,{"enabled":bool(enabled)})
+        if enabled:self.start()
+        else:self.stop()
+        log("BW landscape "+("on (BWD/100 · BWQ/200 · BWP/300)." if enabled else "off; its ports are closed."))
+        return self.status()
+    def status(self):
+        return {"enabled":self.enabled,"instances":[{"sid":s,"client":c,"port":p} for s,_,c,p in BW_SYSTEMS]}
 
 def fail(lifecycle, reason):
     lifecycle.finish(reason+". Press Start in TD Simulator to start it again.",expected=False)
@@ -139,6 +193,7 @@ def main():
                 state=peers[0].read_state();seed,generated=generate(state,count,args.seed);peers[0].write_state(state)
             print(f"Generated {len(generated)} lab transports (seed {seed}).")
             for rid,status,kind,title in generated:print(f"{rid} {status} {kind} {title}")
+        bw=BwLandscape(args.state_file,password,user,store.root,parts)
         for peer in peers:
             part=Part(f"{peer.sid} listener (port {peer.server_address[1]})",peer);part.start();parts.append(part)
             print(f"{peer.sid}/{peer.client}: 127.0.0.1:{peer.server_address[1]} (system {peer.sysnr})",flush=True)
@@ -151,10 +206,13 @@ def main():
             def health():
                 now=time.monotonic()
                 return [{"name":part.name,"alive":part.thread.is_alive(),"idleSeconds":round(now-part.server.heartbeat,1)} for part in parts]
-            try:control=start_control(peers[0],done,os.environ["TD_LAB_CONTROL_TOKEN"],health=health)
+            try:control=start_control(peers[0],done,os.environ["TD_LAB_CONTROL_TOKEN"],health=health,bw=bw)
             except OSError as error:
                 error.td_port=8781;raise
             part=Part("control service (port 8781)",control);part.start();parts.append(part)
+        if bw.wanted():
+            try:bw.start()
+            except OSError as error:log("The BW landscape could not start: "+plain_start_error(error))
         threading.Thread(target=supervise,args=(parts,done,lifecycle),daemon=True,name="supervisor").start()
         from sso_service import supervise_sso
         sso_thread = threading.Thread(target=supervise_sso, args=(Path(args.state_file).resolve().parent, done),
@@ -175,7 +233,7 @@ def main():
         done.set()
         if sso_thread:
             sso_thread.join(timeout=5)
-        servers=[server for server in [control,organizer,*peers] if server is not None]
+        servers=[server for server in [control,organizer,*peers,*(bw.peers if 'bw' in locals() else [])] if server is not None]
         # Stop all loops together; a hung loop must not block the exit.
         closers=[threading.Thread(target=part.server.shutdown,daemon=True) for part in parts if part.thread.is_alive()]
         for closer in closers:closer.start()

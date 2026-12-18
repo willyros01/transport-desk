@@ -14,10 +14,11 @@ PHASES = (
     ("I", "Main import", None, "Import transport object"),
     ("T", "Table entries import", frozenset({"TABU"}), "Apply transported table entries"),
     ("M", "Enqueue activation", frozenset({"ENQU"}), "Activate lock object"),
-    ("R", "XPRA execution", frozenset({"XPRA"}), "Run post-import program"),
+    ("R", "XPRA execution", frozenset({"XPRA"}) | frozenset({"ADSO","CUBE","ODSO","IOBJ","TRFN","DTPA","RSPC","ISTD","RSDS","TRCS","HCPR"}), "Run post-import program"),
     ("G", "Report and screen generation", GENERATED, "Generate runtime object"),
 )
 PHASE_BY_CODE = {phase[0]: phase for phase in PHASES}
+BW_AFTER_IMPORT = frozenset({"ADSO","CUBE","ODSO","IOBJ","TRFN","DTPA","RSPC","ISTD","RSDS","TRCS","HCPR"})
 
 
 def import_phases(objects):
@@ -31,6 +32,9 @@ def step_lines(row, objects):
     timestamp = f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]} {stamp[8:10]}:{stamp[10:12]}:{stamp[12:14]} UTC"
     lines = [f"{timestamp}  {row['TARSYSTEM']}/{row['TRCLI']}  Step {code}"]
     phase = PHASE_BY_CODE.get(code)
+    if code == "R" and {obj[1] for obj in objects} & BW_AFTER_IMPORT:
+        # BW objects: their after-import method runs in this step (method execution).
+        phase = ("R", "Method execution (after-import methods)", BW_AFTER_IMPORT, "Run after-import method RS_AFTER_IMPORT")
     if phase:
         _, label, types, activity = phase
         lines[-1] += f"  {label}"
@@ -38,7 +42,7 @@ def step_lines(row, objects):
         if types is not None or code == "I":
             lines.extend("    " + " ".join(obj) for obj in objects if types is None or obj[1] in types)
     if row.get("lab_note"):
-        lines.append("  " + row["lab_note"])
+        lines.extend("  " + line for line in row["lab_note"].split("\n"))
     lines.append(f"  Return code {rc}")
     return lines
 
@@ -61,7 +65,8 @@ def write_bytes(path,data):
         if os.path.exists(tmp):os.unlink(tmp)
 
 class TransportStore:
-    def __init__(self,root):
+    def __init__(self,root,systems=("DEV","QAS","PRD"),domain="DOMAIN_TD"):
+        self.systems,self.domain=tuple(systems),domain
         self.root=Path(root)
         if not self.root.is_absolute():raise ValueError("Transport directory must be absolute")
         if self.root.resolve()!=self.root:raise ValueError("Transport directory cannot be a symbolic link")
@@ -99,7 +104,7 @@ class TransportStore:
                 atomic(data,{"format":"TD simulated transport data","request":rid,"objects":[x[1:] for x in objects if x[0]==rid]})
                 atomic(co,{"format":"TD simulated cofile","request":rid,"owner":owner,"type":kind,"target":target,"description":titles.get(rid,"")})
             elif not self.validate(rid):raise ValueError("Missing or invalid transport files for "+rid)
-        for sid in ("DEV","QAS","PRD"):
+        for sid in self.systems:
             atomic(self.root/"buffer"/sid,state.get("queues",{}).get(sid,[]))
         objects_by_request = defaultdict(list)
         for request_id, *obj in objects:
@@ -125,4 +130,4 @@ class TransportStore:
             for filename, lines in files.items():
                 write_bytes(log_dir / filename, "\n".join([*heading, "", *lines]).encode())
             write_bytes(log_dir / (rid + ".txt"), "\n".join(combined).encode())
-        atomic(self.root/"bin"/"DOMAIN_TD.json",{"simulator":True,"systems":["DEV","QAS","PRD"],"routes":[["DEV","QAS"],["QAS","PRD"]]})
+        atomic(self.root/"bin"/(self.domain+".json"),{"simulator":True,"systems":list(self.systems),"routes":[[a,b] for a,b in zip(self.systems,self.systems[1:])]})

@@ -272,7 +272,7 @@ async function refreshWork() {
   try {
     const fresh = await api('/api/dev');
     if (id !== refreshId || view !== 'transports') return;
-    work = fresh;
+    work = typeof landscapeView === 'function' ? landscapeView(fresh) : fresh; // 0.5.7: landscape chips (landscapes.js)
   }
   catch (failure) {
     if (id !== refreshId || view !== 'transports') return;
@@ -552,22 +552,24 @@ function paintMover(titled, next) {
 function makeQueue(queue) {
   const card = node('div', null, 'queue'), head = node('button', null, 'qhead'), body = node('div', null, 'qbody');
   head.type = 'button';
-  head.append(node('span', '', 'chev'), node('span', queue.sid, 'qname'), node('span', '', 'qsys'), node('span', 'Production', 'tag'), node('span', '', 'count'));
+  head.append(node('span', '', 'chev'), node('span', queue.landscape ? queue.landscape + ' · ' + queue.sid : queue.sid, 'qname'), node('span', '', 'qsys'), node('span', 'Production', 'tag'), node('span', '', 'count'));
   const bar = node('div', null, 'bar select'), all = node('input'), allLabel = node('label'), button = node('button', 'Import All'), status = node('p', '', 'status pad');
   all.type = 'checkbox'; button.type = 'button';
   allLabel.append(all, node('span', 'All selected'));
   bar.append(allLabel, button);
   const rows = node('div', null, 'rows'), more = node('button', '', 'link more-rows'); more.type = 'button';
-  body.append(bar, rows, more, status);
+  const nextRun = node('p', '', 'meta pad next-run');
+  body.append(nextRun, bar, rows, more, status);
   card.append(head, body);
-  card.parts = {all, button, rows, status, more};
+  card.parts = {all, button, rows, status, more, nextRun};
   all.addEventListener('change', () => { for (const item of card.queue.transports) { if (all.checked) unticked.delete(item.requestId); else unticked.add(item.requestId); } paintWork(); });
   button.addEventListener('click', () => importQueue(card));
   return card;
 }
 function updateQueue(card, queue, open) {
   card.queue = queue;
-  const [, , system, tag, count] = card.querySelector('.qhead').children, {all, button, rows, more} = card.parts;
+  const [, , system, tag, count] = card.querySelector('.qhead').children, {all, button, rows, more, nextRun} = card.parts;
+  put(nextRun, queue.nextRunAt ? 'Next import run: ' + whenShort(queue.nextRunAt, true) : 'No automatic import run scheduled.');
   put(system, 'client ' + queue.client + (queue.production ? '' : ' · quality') + (queue.online ? '' : ' · not answering'));
   show(tag, queue.production);
   put(count, queue.transports.length ? queue.transports.length + ' approved' : 'None approved'); count.classList.toggle('zero', !queue.transports.length);
@@ -612,7 +614,8 @@ async function importQueue(card) {
       for (const item of chosen) {
         const outcome = result.results.find(entry => entry.requestId === item.requestId);
         importing.set(item.requestId, {target: queue.target, row: item, done: true, ...(!outcome ? {text: 'No result', kind: 'no'} :
-          outcome.error ? {text: 'Failed · ' + outcome.error, kind: 'no'} : {text: (outcome.code >= 8 ? 'Failed' : 'Imported') + ' · Return code ' + outcome.code, kind: outcome.code >= 8 ? 'no' : 'ok'})});
+          outcome.error ? {text: 'Failed · ' + outcome.error, kind: 'no'} : outcome.afterImport?.status === 'failed' ? {text: outcome.afterImport.text, kind: 'no', extract: outcome.afterImport.extract} :
+          {text: (outcome.code >= 8 ? 'Failed' : outcome.code === 4 ? 'Imported with warnings' : 'Imported') + ' · Return code ' + outcome.code, kind: outcome.code >= 8 ? 'no' : 'ok'})});
       }
       say(card.parts.status, result.code ? 'Some transports were not imported. Their reason is next to each.' : 'Imported ' + plural(chosen.length, 'transport') + ' into ' + queue.target + '.', result.code ? 'error' : 'ok');
     } catch (failure) {
@@ -770,6 +773,7 @@ function updatePerson(row, person) {
     parts.email.append(node('div', 'Sign-in: ' + person.login));
   }
   if (person.pendingSignIn) parts.email.append(node('div', 'Awaiting company sign-in verification', 'note'));
+  if (person.tags) parts.email.append(node('div', person.tags.join(' · '), 'note tags')); // 0.5.7: roles per landscape
   for (const [index, cell] of parts.roleCells.entries()) {
     const assigned = person.roles.includes(roles[index]);
     put(cell, assigned ? '✓' : '—');
@@ -808,6 +812,7 @@ function openPersonEditor(person) {
     show(input.closest('label'), !emailOnly || input.value === 'Approver');
   }
   say($('#edit-person-status'), '');
+  if (typeof paintPersonLandscapes === 'function') paintPersonLandscapes(person); // 0.5.7 (landscapes.js)
   $('#person-editor').showModal();
 }
 $('#edit-person-close').addEventListener('click', () => $('#person-editor').close());
@@ -834,6 +839,7 @@ function paintAddRow() {
   put(note, role === 'approver-email' ? 'Approval emails go to this address. This person does not need a TD sign-in or SAP user.' :
     'This person can sign in to TD. Choose how they approve in the People table.');
   form.elements.login.autocapitalize = sso || role === 'approver-email' ? 'off' : 'characters';
+  if (typeof paintAddLandscape === 'function') paintAddLandscape(people); // 0.5.7 (landscapes.js)
 }
 $('#add-person').elements.role.addEventListener('change', paintAddRow);
 $('#add-person').addEventListener('submit', event => {
@@ -843,6 +849,7 @@ $('#add-person').addEventListener('submit', event => {
     const first = f.login.value.trim(), second = f.second.value.trim();
     const override = $('#add-notification').open ? f.notificationEmail.value.trim() : '';
     const data = role === 'approver-email' ? {role, email: first} : sso ? {role, login: first, sapUser: second, ...(override ? {email: override} : {})} : {role, login: first, email: second};
+    if (f.landscapeId && !$('#add-landscape').hidden) data.landscapeId = f.landscapeId.value; // 0.5.7
     people = await api('/api/admin/people', data);
     f.login.value = ''; f.second.value = ''; f.notificationEmail.value = '';
     $('#add-notification').open = false;
@@ -1012,7 +1019,7 @@ async function renderSetup() {
   const step = setup.wizard.step, sequence = ++renderSequence;
   paintSteps();
   if (step !== 1 && (step !== shown || !details)) {
-    const loaded = await api('/api/setup/details');
+    const loaded = await api('/api/setup/details' + (typeof setupLandscape === 'string' && setupLandscape ? '?landscape=' + encodeURIComponent(setupLandscape) : ''));
     if (sequence !== renderSequence || view !== 'setup') return; // a later tap opened another step meanwhile
     details = loaded;
   }
@@ -1045,6 +1052,7 @@ const sapForm = $('#sap-form');
 let editingConnection = false, reviewKey = '';
 const SAP_FIELDS = ['sid', 'host', 'sysnr', 'client', 'user', 'port', 'sncPartner', 'sncName', 'sncLib'];
 function fillSap() {
+  if (typeof paintSetupLandscapes === 'function') paintSetupLandscapes(details); // 0.5.7 (landscapes.js)
   const c = details.connection || {}, f = sapForm.elements, review = details.review;
   for (const key of SAP_FIELDS) prefill(f[key], c[key] || '');
   if (!f.snc.dataset.touched) f.snc.checked = Boolean(c.snc);
@@ -1113,6 +1121,7 @@ sapForm.addEventListener('submit', event => {
   busy($('#sap-save'), $('#sap-status'), 'Logging on and finding your systems and routes…', async () => {
     const f = sapForm.elements, data = Object.fromEntries([...SAP_FIELDS, 'password'].map(key => [key, f[key].value.trim()]));
     data.snc = f.snc.checked;
+    if (details.landscapeId) data.landscapeId = details.landscapeId; // 0.5.7
     const result = await api('/api/setup/connect', data);
     details.review = result.review; details.connection = result.connection;
     editingConnection = false; f.password.value = ''; untouch(f.password);
@@ -1125,7 +1134,7 @@ $('#routes-confirm').addEventListener('click', event => busy(event.currentTarget
   const review = details.review;
   const routes = review.routes.map(route => Object.fromEntries([['key', route.key], ...['use', 'approval', 'production', 'allowReturn'].map(field => [field, value(route.key + ':' + field)?.checked === true])]));
   const systems = review.systems.filter(system => !system.reachable).map(system => ({key: system.key, ...Object.fromEntries(['client', 'host', 'sysnr', 'port'].map(field => [field, value(system.key + ':' + field)?.value.trim()]).filter(([, v]) => v !== undefined))}));
-  const result = await api('/api/setup/routes', {routes, systems});
+  const result = await api('/api/setup/routes', {routes, systems, ...(details.landscapeId ? {landscapeId: details.landscapeId} : {})});
   if (!result.ok) { details.review = result.review; paintReview(result.review); throw Error(result.message); }
   say($('#routes-status'), '');
   details = null; await refreshSetup();
@@ -1487,6 +1496,7 @@ function scheduleFields(){
 }
 sf.onchange=scheduleFields;
 function displaySchedule(c){
+  if(typeof scheduleView==='function')c=scheduleView(c); // 0.5.7: one landscape's schedule (landscapes.js)
   scheduleRevision=c.revision;
   put(sc('next'),(c.next?'Next run '+new Date(c.next).toLocaleString(undefined,{timeZone:c.zone}):c.enabled?'No future runs':'Automatic imports suspended')+' · Server time ('+c.zone+')');
   sc('enabled').checked=c.enabled;sc('mode').value=c.mode;sc('min').value=c.minutes;
@@ -1512,7 +1522,7 @@ sf.onsubmit=e=>{
       minutes:mode==='minutes'?Number(sc('min').value):15,
       times:mode==='times'?$$('#schedule-times input').map(el=>el.value):[],
       days:mode==='legacy'||once?[0,1,2,3,4,5,6]:$$('#schedule-days input:checked').map(el=>Number(el.value)),
-      date:once?sc('date').value:''});
+      date:once?sc('date').value:'',...(typeof scheduleExtra==='function'?scheduleExtra():{})});
     displaySchedule(c);say(sc('status'),c.enabled?'Schedule saved.':'All automatic imports suspended.','ok');
   });
 };

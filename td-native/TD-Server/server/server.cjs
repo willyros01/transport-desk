@@ -105,7 +105,7 @@ async function start() {
   let importTail = Promise.resolve();
   const interval = Number(process.env.TD_SCHEDULER_MS || 10_000);
   if (!Number.isInteger(interval) || interval < 1000) throw new Error('Use a scheduler interval of at least 1000 milliseconds.');
-  const schedule = require('./schedule.cjs').create(model,interval);
+  const schedule = require('./schedule.cjs').createSet(model,interval);
   const scheduler = {running: false, lastRun: null, lastError: null};
   if (renewal?.company) companyCertificateWarning(renewal);
 
@@ -256,7 +256,9 @@ async function start() {
   async function runWorker() {
     if (!commission.operational()) return {code: 0, output: 'Operations are locked: ' + commission.lockReason().reason, results: []};
     if (scheduler.running) return {code: 0, output: 'An import run is already in progress.', results: []};
-    if (!schedule.due()) return;
+    // 0.5.7: each landscape follows its own schedule (the default unless it has an override).
+    const dueLandscapes = landscapes.list().map(item => item.id).filter(id => schedule.due(id));
+    if (!dueLandscapes.length) return;
     const revision = schedule.revision;
     scheduler.running = true;
     try {
@@ -264,13 +266,13 @@ async function start() {
         await refreshBackend();
         commission.assertOperational();
         if (schedule.revision !== revision) return;
-        const outcome = await importGroupsNow(importGroups(dueRequests()), 'Scheduled', undefined, revision);
+        const outcome = await importGroupsNow(importGroups(dueRequests().filter(record => dueLandscapes.includes(model.landscapeIdOf(record)))), 'Scheduled', undefined, revision);
         scheduler.lastError = outcome.code ? outcome.output : null;
         return outcome;
       });
     } finally {
       scheduler.lastRun = new Date().toISOString();
-      if(schedule.revision === revision) schedule.advance();
+      if(schedule.revision === revision) for (const id of dueLandscapes) schedule.advance(id);
       scheduler.running = false;
     }
   }
@@ -287,6 +289,12 @@ async function start() {
     }
     mail.tick();
     return {code, output: output.join('\n') || 'No approved transports are due.', results: all};
+  }
+  // 0.5.7: "In TD" when the person approves in TD in at least one landscape where they are an approver.
+  function inTdSomewhere(user) {
+    if (!landscapes.several()) return access.channel(user);
+    const approverIn = id => model.landscape.routes.some(route => route.landscapeId === id && (user.permissions?.[route.id] || []).some(value => !['request', 'import'].includes(value)));
+    return landscapes.list().some(item => approverIn(item.id) && access.channel(user, item.id) === 'td') ? 'td' : access.channel(user);
   }
   const mayImport = (user, record) => user.admin || access.permitted(user, record.route.id, 'import');
   // Import All / Import Selected (movers and administrators): the chosen approved transports of one target go to SAP
@@ -313,6 +321,7 @@ async function start() {
 
   // What the next import run will do, in plain words, grouped by target in queue order.
   function importPlan(user) {
+    if (landscapes.several()) return importPlanSeveral(user);
     const state = model.snapshot(), next = schedule.upcoming;
     const pending = state.requests.filter(record => approved(record) && !state.attempts.some(item => item.requestId === record.id) &&
       !(state.operations || []).some(item => item.requestId === record.id && !['Prepared', 'EvidenceReceived'].includes(item.status)) &&
@@ -328,6 +337,23 @@ async function start() {
         later.length ? 'Nothing is due at the next run (' + plain.when(next) + '). Next scheduled: ' + later[0].transportId + ' into ' + later[0].target + ' at ' + plain.when(later[0].runAt) + '.' :
         'Nothing approved is waiting to be imported. TD checks every ' + interval / 1000 + ' seconds.'
     };
+  }
+  // Several landscapes: every transport waits for the next run of its own landscape's schedule.
+  function importPlanSeveral(user) {
+    const state = model.snapshot(), nextOf = record => schedule.upcomingFor(model.landscapeIdOf(record));
+    const pending = state.requests.filter(record => approved(record) && !state.attempts.some(item => item.requestId === record.id) &&
+      !(state.operations || []).some(item => item.requestId === record.id && !['Prepared', 'EvidenceReceived'].includes(item.status)) &&
+      (user.admin || access.canSee(user, record)));
+    const due = pending.filter(record => nextOf(record) && Date.parse(record.runAt) <= Date.parse(nextOf(record)));
+    const later = pending.filter(record => !due.includes(record)).sort((a, b) => a.runAt.localeCompare(b.runAt));
+    const groups = importGroups(due), runs = landscapes.list().map(item => ({landscapeId: item.id, name: item.name, nextRunAt: schedule.upcomingFor(item.id), nextRunText: plain.when(schedule.upcomingFor(item.id))}));
+    const next = runs.map(item => item.nextRunAt).filter(Boolean).sort()[0] || null;
+    return {nextRunAt: next, nextRunText: plain.when(next), nextRunClock: plain.clock(next), intervalSeconds: interval / 1000, running: scheduler.running, landscapes: runs,
+      nextRun: [...groups].map(([target, list]) => ({target, label: plain.systemLabel(target), nextRunAt: nextOf(list[0]), transports: list.map(record => ({requestId: record.id, transportId: record.transportId, route: plain.routeLabel(record.route)}))})),
+      later: later.map(record => ({requestId: record.id, transportId: record.transportId, target: record.route.to, route: plain.routeLabel(record.route), runAt: record.runAt, runAtText: plain.when(record.runAt)})),
+      text: groups.size ? [...groups].map(([target, list]) => 'Next import run into ' + plain.systemLabel(target) + ' at ' + plain.when(nextOf(list[0])) + ': ' + list.map(record => record.transportId).join(', ') + '.').join(' ') :
+        later.length ? 'Nothing is due at the next run. Next scheduled: ' + later[0].transportId + ' into ' + plain.systemLabel(later[0].route.to) + ' at ' + plain.when(later[0].runAt) + '.' :
+        'Nothing approved is waiting to be imported.'};
   }
   function importOne(id, trigger, actor) {
     return serialized(async () => {
@@ -389,9 +415,9 @@ async function start() {
   // Plain status for each request and a few useful numbers for the dashboard.
   function describe(records, state, users) {
     const attempts = new Map(state.attempts.map(item => [item.requestId, item])), operations = new Map((state.operations || []).map(item => [item.requestId, item]));
-    const nextRunAt = schedule.upcoming;
-    return records.map(record => ({...record, routeLabel: plain.routeLabel(record.route), ...plain.requestStatus(record, {attempt: attempts.get(record.id), operation: operations.get(record.id),
-      approverNames: users.filter(user => access.mayApprove(user, record)).map(user => user.name), nextRunAt})}));
+    return records.map(record => ({...record, routeLabel: plain.routeLabel(record.route), ...(landscapes.several() ? {landscapeId: model.landscapeIdOf(record), landscape: plain.landscapeName(record)} : {}),
+      ...plain.requestStatus(record, {attempt: attempts.get(record.id), operation: operations.get(record.id),
+      approverNames: users.filter(user => access.mayApprove(user, record)).map(user => user.name), nextRunAt: schedule.upcomingFor(model.landscapeIdOf(record))})}));
   }
   // Mover view: one import queue per target system the user may import into, with ONLY the approved transports
   // that are not imported yet, in the order they were approved.
@@ -400,12 +426,21 @@ async function start() {
     const attempted = new Set(state.attempts.map(item => item.requestId));
     const operations = new Map((state.operations || []).map(item => [item.requestId, item]));
     const waiting = described.filter(record => approved(record) && !attempted.has(record.id) && mayImport(user, record)).sort(byApproval);
-    // Delivery order: the entry system, then each system its route delivers to (DEV, QAS, PRD).
-    const chain = [model.landscape.systems.find(system => system.startsWith(model.landscape.entry + '/'))];
-    for (let next; (next = model.landscape.routes.find(route => !route.forceOnly && route.from === chain.at(-1) && !chain.includes(route.to)));) chain.push(next.to);
+    // Delivery order: landscape by landscape, the entry system, then each system its route delivers to (DEV, QAS, PRD).
+    const chain = [];
+    for (const item of landscapes.list()) {
+      const part = model.landscapePart(item.id); if (!part) continue;
+      const own = [part.systems.find(system => system.startsWith(part.entry + '/'))];
+      for (let next; (next = part.routes.find(route => !route.forceOnly && route.from === own.at(-1) && !own.includes(route.to)));) own.push(next.to);
+      chain.push(...own);
+    }
     const order = target => { const at = chain.indexOf(target); return at < 0 ? chain.length : at; };
+    const several = landscapes.several();
     return targets.sort((a, b) => order(a) - order(b)).map(target => ({
       target, sid: target.split('/')[0], client: target.split('/')[1], online: state.systemStatus?.[target]?.online !== false,
+      // 0.5.7: the queue's landscape and the next run of that landscape's schedule.
+      landscapeId: model.landscapeIdOf(target), ...(several ? {landscape: landscapes.nameOf(model.landscapeIdOf(target)), label: plain.systemLabel(target)} : {}),
+      nextRunAt: schedule.upcomingFor(model.landscapeIdOf(target)), nextRunClock: plain.clock(schedule.upcomingFor(model.landscapeIdOf(target))),
       production: model.landscape.routes.some(route => route.to === target && require('./policy.cjs').isProductionRoute(route)),
       transports: waiting.filter(record => record.route.to === target).map(record => ({
         requestId: record.id, transportId: record.transportId, description: record.transportDescription || '', requesterName: record.requesterName,
@@ -423,7 +458,7 @@ async function start() {
     return routes.flatMap(route => (fresh && state.systemStatus?.[route.to]?.online === true ? state.queues[route.to] || [] : [])
       .filter(id => released.has(id) && !busy.has(id + '>' + route.to))
       .map(id => ({transportId: id, description: released.get(id).description || '', releasedAt: released.get(id).releasedAt || null,
-        releasedClock: plain.clock(released.get(id).releasedAt), routeId: route.id, routeLabel: plain.routeLabel(route), forceOnly: Boolean(route.forceOnly)})));
+        releasedClock: plain.clock(released.get(id).releasedAt), routeId: route.id, routeLabel: plain.routeLabel(route), forceOnly: Boolean(route.forceOnly), landscapeId: model.landscapeIdOf(route)})));
   }
   const web = http.createServer(tls, async (request, response) => {
     try {
@@ -469,7 +504,7 @@ async function start() {
           {mode: auth.mode, localLoginAvailable: !user && await auth.localLoginAvailable(),
             ssoAvailable: !user && await auth.ssoAvailable(), ssoConfigured: auth.hasSso, ssoButton: auth.hasSso ? plain.signInLabel(require('./sso-config.cjs').settings().issuer) : '',
             bootstrapRequired: access.bootstrapRequired(), licensing: licensing.status(),
-            user: user ? {id: user.id, name: user.name, admin: user.admin, authType: user.authType, sapUserId: user.sapUserId, permissions: user.permissions, approvalChannel: access.channel(user)} : null});
+            user: user ? {id: user.id, name: user.name, admin: user.admin, authType: user.authType, sapUserId: user.sapUserId, permissions: user.permissions, approvalChannel: inTdSomewhere(user)} : null});
       }
       const reviewAssets = {'/api/batch-review':['batch-review.html','text/html'],
         '/api/batch-review.js':['batch-review.js','application/javascript'],
@@ -554,6 +589,8 @@ async function start() {
 
       if(route==='/api/schedule' && ['GET','POST'].includes(method)){
         if(!user.admin && !access.routeIds.some(id=>access.permitted(user,id,'import'))) throw model.error(403,'Only administrators and movers can schedule imports.');
+        // A landscape's own schedule: administrators and that landscape's movers. Never pauses operations.
+        if(method==='POST' && data.landscapeId && !user.admin && !model.landscape.routes.some(item=>item.landscapeId===data.landscapeId && access.permitted(user,item.id,'import'))) throw model.error(403,'Only administrators and movers of this landscape can change its schedule.');
         return json(response,200,method==='GET'?schedule.status():schedule.save(data,user));
       }
       if (method === 'GET' && route === '/api/reports') {
@@ -584,8 +621,10 @@ async function start() {
           attempts: state.attempts.filter(attempt => visible.some(record => record.id === attempt.requestId)).map(attempt => ({...attempt, resultText: plain.resultText(attempt), atText: plain.when(attempt.at)})),
           operations: (state.operations || []).filter(operation => visible.some(record => record.id === operation.requestId)),
           attention: user.admin ? described.filter(record => ['failed', 'uncertain'].includes(record.status) && Date.now() - Date.parse(record.statusAt) < 86_400_000)
-            .map(record => ({transportId: record.transportId, statusText: record.statusText, statusDetail: record.statusDetail})) : [],
-          approvalPolicy: access.approvalPolicy(), overrideConfigured: override.configured()
+            .map(record => ({transportId: record.transportId, statusText: record.statusText, statusDetail: record.statusDetail, landscapeId: record.landscapeId})) : [],
+          approvalPolicy: access.approvalPolicy(), overrideConfigured: override.configured(),
+          // 0.5.7: the landscapes this person belongs to (administrators: all), for the landscape chips.
+          landscapes: landscapes.several() ? landscapes.list().filter(item => access.landscapesOf(user).includes(item.id)).map(item => ({id: item.id, name: item.name})) : []
         });
       }
       if (method === 'GET' && route === '/api/transport-log') {
@@ -637,7 +676,7 @@ async function start() {
       }
       if (method === 'POST' && route === '/api/approve') {
         const {record} = model.getRequest(data.id);
-        if (access.mayApprove(user, record) && access.channel(user) === 'email') throw model.error(403, 'You approve by email: reply APPROVE or REJECT to the approval email.');
+        if (access.mayApprove(user, record) && access.channel(user, record) === 'email') throw model.error(403, 'You approve by email: reply APPROVE or REJECT to the approval email.');
         if (!access.canReview(user, record)) throw model.error(403, 'You are not eligible for this approval step.');
         if (!['approve', 'reject'].includes(data.decision)) throw model.error(400, 'Choose Approve or Reject.');
         if (require('./policy.cjs').isProductionRoute(record.route) && data.decision === 'approve' && access.approvalPolicy().requirePrdMfa) {

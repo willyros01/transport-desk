@@ -15,6 +15,7 @@ const ca=caFile?fs.readFileSync(caFile):undefined;
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/landscapes.js', ['landscapes.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/td-approved-logo.png', ['td-approved-logo.png', 'image/png']],
   // SAP's 72 typeface (Apache License 2.0, see fonts/LICENSE-72-font.txt and fonts/NOTICE.txt).

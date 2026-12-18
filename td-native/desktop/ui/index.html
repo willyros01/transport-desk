@@ -17,6 +17,14 @@
   <li data-port="3301"><span class="light"></span><span class="name"><b>QAS</b> client 200</span><span class="meta">port 3301</span></li>
   <li data-port="3302"><span class="light"></span><span class="name"><b>PRD</b> client 300</span><span class="meta">port 3302</span></li>
  </ul>
+ <details id="simBw" class="bw"><summary><span>BW landscape</span> <span id="simBwState" class="meta">off</span></summary>
+  <label class="switch"><input id="simBwSwitch" type="checkbox" role="switch"> BW landscape (BWD → BWQ → BWP, its own transport domain)</label>
+  <ul id="simBwSystems" class="systems">
+   <li data-port="3303"><span class="light"></span><span class="name"><b>BWD</b> client 100</span><span class="meta">port 3303</span></li>
+   <li data-port="3304"><span class="light"></span><span class="name"><b>BWQ</b> client 200</span><span class="meta">port 3304</span></li>
+   <li data-port="3305"><span class="light"></span><span class="name"><b>BWP</b> client 300</span><span class="meta">port 3305</span></li>
+  </ul>
+ </details>
  <p class="meta">RFC user TDLAB · <span id="simPassword">password set in TD setup</span> · checked every 5 seconds<span id="simResetWrap" hidden> · <button id="simReset" type="button" class="link">Reset TDLAB password</button></span></p>
  <div id="simConfirm" class="confirm" hidden><span>TD’s next logon as TDLAB will set a new password. Reset it?</span><button id="simResetYes" type="button" class="btn2">Reset password</button><button id="simResetNo" type="button" class="link">Cancel</button></div>
  <div id="simActions" class="actions"><button id="simStart" type="button" class="btn" hidden>Start</button><button id="simStop" type="button" class="btn2" hidden>Stop</button><button id="simGenerate" type="button" class="btn2" hidden>Add 20 test transports</button><button id="simOrganizer" type="button" class="btn2" hidden>Open Transport Organizer</button></div>
