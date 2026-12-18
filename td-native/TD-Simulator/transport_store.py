@@ -41,6 +41,8 @@ def import_phases(objects):
 #   buffer/<SID>, cofiles/K<nnnnnn>.<SRC>  approximated (the file says so in its first line); buffer columns are the
 #                               fields of table TPBUFFER.
 #   data/R<nnnnnn>.<SRC>        binary, as R3trans data files are (not meant to be read as text).
+#   actlog/<SRC>Z<nnnnnn>.<SRC> confirmed ETK action-log lines (release); sapnames/<USER> approximated;
+#   bin/TPPARAM                 transport profile with documented parameter names (simulator values).
 # Times are the local time of this computer, as tp writes the local time of the SAP host.
 SECTIONS = {
     "E": ("ETP150", "MAIN EXPORT"), "P": ("ETP152", "TEST IMPORT"), "L": ("ETP152", "IMPORT OF COMMANDFILES"),
@@ -159,7 +161,7 @@ class TransportStore:
             if any(self.root.iterdir()):raise ValueError("Refusing to use a nonempty, unmarked SAP transport directory")
             marker.write_text("TD simulator only\n")
         elif marker.is_symlink() or marker.read_text()!="TD simulator only\n":raise ValueError("Invalid simulator directory marker")
-        for name in ("cofiles","data","log","buffer","bin"):
+        for name in ("actlog","bin","buffer","cofiles","data","log","olddata","sapnames","tmp"):
             folder=self.root/name
             if folder.is_symlink():raise ValueError("Simulator subdirectory cannot be a symbolic link")
             folder.mkdir(exist_ok=True)
@@ -231,7 +233,41 @@ class TransportStore:
             write_text(co, self.cofile_lines(rid, info[rid], rows_by_request[rid]))
         self.write_buffers(state, info, headers, titles)
         self.write_logs(state, info, objects_by_request)
-        atomic(self.root/"bin"/(self.domain+".json"),{"simulator":True,"systems":list(self.systems),"routes":[[a,b] for a,b in zip(self.systems,self.systems[1:])]})
+        self.write_actlogs(info)
+        self.write_sapnames(info)
+        self.write_tpparam()
+        old = self.root/"bin"/(self.domain+".json")   # TD 0.5.7.1 and older; a real bin folder holds TPPARAM
+        if old.is_file() and not old.is_symlink(): old.unlink()
+
+    def write_actlogs(self, info):
+        """actlog/<SRC>Z<nnnnnn>.<SRC>: the request's action log (ETK lines, as in a real action log)."""
+        rule = '1 ETK220 "==================================================" "=============================================="'
+        for rid, item in info.items():
+            when = local(item["exported"])
+            write_text(self.root/"actlog"/f"{rid[:3]}Z{rid[4:]}.{rid[:3]}", [
+                rule, f'1 ETK191 "{when:%m/%d/%Y}" Action log for request/task: "{rid}"', rule,
+                f'1 ETK190 "{when:%m/%d/%Y %H:%M:%S}" "{item["owner"]}" has locked and released the request/task',
+                f'4 EPU120 Time... "{when:%H:%M:%S}" Run time... "00:00:00"',
+                f'1 ETK194 "{when:%m/%d/%Y %H:%M:%S}" **************** End of log ********************'])
+
+    def write_sapnames(self, info):
+        """sapnames/<USER>: the released requests of each owner (layout approximated)."""
+        by_owner = defaultdict(list)
+        for rid, item in info.items():
+            by_owner[item["owner"]].append(f"{rid}  {item['kind']}  {tp_time(item['exported'])}  {item['text']}")
+        for owner, lines in by_owner.items():
+            if re.fullmatch(r"[A-Z0-9_]{1,12}", owner or ""):
+                write_text(self.root/"sapnames"/owner, [f"* Transport Desk simulator: requests of {owner} (layout approximated)", *sorted(lines)])
+
+    def write_tpparam(self):
+        """bin/TPPARAM: the transport profile of this transport domain (simulator values)."""
+        lines = ["# Transport profile of the TD simulator transport domain " + self.domain,
+                 "# Systems: " + " -> ".join(self.systems) + " (consolidation and delivery routes)",
+                 f"transdir = {self.root}/", "ctc = 1", "stoponerror = 9", "repeatonerror = 9",
+                 "alog = ALOG$(syear)$(yweek)", "slog = SLOG$(syear)$(yweek).$(system)", ""]
+        for sid in self.systems:
+            lines += [f"{sid}/dbhost = {HOST}", f"{sid}/impdp_by_event = yes", ""]
+        write_text(self.root/"bin"/"TPPARAM", lines)
 
     def cofile_lines(self, rid, item, rows):
         src = rid[:3]

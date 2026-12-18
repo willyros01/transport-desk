@@ -37,6 +37,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "START imp single PRD " in slog and "START MAIN IMPORT PRD I " in slog and "STOP imp single PRD 0000 " in slog, slog
         assert not list((root/"log").glob("*.txt")) and not (root/"log"/co.name).exists(), "no simulator-only files in log"
         assert rid not in buffer_ids("PRD")
+        act=(root/"actlog"/("DEVZ"+rid[4:]+".DEV")).read_text()
+        assert '1 ETK191 ' in act and 'Action log for request/task: "'+rid+'"' in act and '"ALICE" has locked and released the request/task' in act
+        assert rid in (root/"sapnames"/"ALICE").read_text() and "transdir = " in (root/"bin"/"TPPARAM").read_text()
+        assert not (root/"bin"/"DOMAIN_TD.json").exists() and (root/"tmp").is_dir() and (root/"olddata").is_dir()
         TransportStore(root).sync(peers[0].read_state(),__import__("peer").LAB_TABLES)
         assert store.validate(rid)
         unsafe=Path(tmp)/"real";unsafe.mkdir();(unsafe/"data").mkdir()
