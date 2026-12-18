@@ -397,7 +397,8 @@ const pass = text => console.log('PASS ' + text);
     await admin.locator('#menu [data-view=setup]').click();
     await admin.locator('#setup-more > summary').click();
     await admin.locator('#ticket-form [name=system]').waitFor();
-    assert.equal(await admin.locator('#ticket-form [name=system]').inputValue(), 'servicenow');
+    // More settings loads the saved ticket settings after it opens: wait for them.
+    await waitFor('the Setup ticket form shows the saved ServiceNow settings', async () => await admin.locator('#ticket-form [name=system]').inputValue() === 'servicenow', 20000);
     assert(await admin.locator('#ticket-form [name=secret] + .reveal-toggle').isVisible(), 'the password field has the eye button');
     await admin.locator('#ticket-test').tap();
     await admin.locator('#ticket-status.ok').getByText('Connected to ServiceNow').waitFor({timeout: 20000});
