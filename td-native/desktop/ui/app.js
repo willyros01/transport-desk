@@ -138,6 +138,7 @@ function showSim(s) {
   // BW landscape: its switch (remembered) and its three lights.
   if (s.bw) {
     $('simBwSwitch').setAttribute('aria-checked', String(s.bw.enabled)); setText($('simBwSwitch'), s.bw.enabled ? 'BW landscape on' : 'BW landscape off');
+    window.tdLabParts = {...window.tdLabParts, bw: 'BW ' + (s.bw.enabled ? 'on' : 'off')}; paintLabParts();
     setText($('simBwState'), s.bw.enabled ? (s.running ? (s.bw.message ? 'on · not answering' : 'on · running') : 'on') : 'off');
     for (const row of $('simBwSystems').children) {
       const port = Number(row.dataset.port), state = s.bw.systems?.find(x => x.port === port)?.state;
@@ -270,6 +271,7 @@ async function simulatorTickets() {
     saved = status;
     const word = !status.enabled ? 'off' : status.answering ? 'answering' : 'starting…';
     setText($('ticketWord'), 'Tickets · Jira 8791 · ServiceNow 8792 · ' + word);
+    window.tdLabParts = {...window.tdLabParts, tickets: 'Tickets ' + (status.enabled ? 'on' : 'off')}; paintLabParts();
     setLight($('ticketLight'), !status.enabled ? '' : status.answering ? 'green' : 'orange');
     setText(toggle, status.enabled ? 'Ticket simulator on' : 'Ticket simulator off'); toggle.setAttribute('aria-checked', String(status.enabled));
     if (!fill || !status.configured) return;
@@ -419,3 +421,6 @@ try { size = Number(localStorage.getItem('td-text-size') || 0); } catch {}
 function applySize() { size = [0, 1, 2].includes(size) ? size : 0; document.documentElement.style.fontSize = [16, 18, 20][size] + 'px'; $('textSize').textContent = ['A', 'A+', 'A++'][size]; }
 applySize();
 $('textSize').onclick = () => { size = (size + 1) % 3; try { localStorage.setItem('td-text-size', String(size)); } catch {} applySize(); };
+
+// 0.5.7: the optional lab parts (BW landscape, ticket simulator) sit in one collapsed section; its title says what is on.
+function paintLabParts() { const parts = window.tdLabParts || {}; const el = document.getElementById('labPartsState'); if (el) el.textContent = [parts.bw || 'BW off', parts.tickets || 'Tickets off'].join(' · '); }
