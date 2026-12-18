@@ -154,7 +154,8 @@ const step = text => console.log(text);
     const bwApproverId = withKen.people.find(p => p.email === bwApprover).id;
     assert.deepEqual(tags(bwApproverId), ['BW: Approver (email)'], 'BW approver: ' + tags(bwApproverId));
     // The People were added through the API: a fresh load of the setup screen shows them with their tags.
-    await admin.reload(); await admin.locator('#transports[data-ready="1"], #setup-title').first().waitFor({timeout: 30000});
+    await admin.reload();
+    await admin.locator('#menu button[data-view=people]').waitFor({state: 'visible', timeout: 30000});
     await admin.locator('#menu button[data-view=people]').click();
     await admin.locator('#people-rows').getByText('BW: Approver (email)').waitFor({timeout: 30000});
     assert((await ok(admin, '/api/setup/people', {})).ok, 'every BW route has a requester and an independent approver');
