@@ -42,8 +42,10 @@ const step = text => console.log(text);
       await page.locator('#set-password-save').click();
       await page.locator('#transports[data-ready="1"]').waitFor({state: 'visible', timeout: 30000});
     };
+    const usedMails = new Set();   // each approval email is answered once: a later request waits for its own email
     const approveByEmail = async (address, transportId) => {
-      const mail = await lab.waitForMail(address, message => message.subject?.includes(transportId) && /TD-REPLY APPROVE/.test(decodeURIComponent(String(message.text))));
+      const mail = await lab.waitForMail(address, message => !usedMails.has(message) && message.subject?.includes(transportId) && /TD-REPLY APPROVE/.test(decodeURIComponent(String(message.text))));
+      usedMails.add(mail);
       const subject = decodeURIComponent(String(mail.text)).match(/TD-REPLY APPROVE [a-f0-9]{64}\.[a-f0-9]{64}/i)[0];
       assert.equal(await lab.incoming(subject, address, 'approved'), 202);
       return mail;
