@@ -17,6 +17,8 @@ const {once} = require('node:events');
 const {pathToFileURL} = require('node:url');
 
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'td-057-small-'));
+// A private home folder for TD (device certificate lookup); Playwright keeps finding its installed browsers.
+if (!process.env.PLAYWRIGHT_BROWSERS_PATH) process.env.PLAYWRIGHT_BROWSERS_PATH = path.join(os.homedir(), process.platform === 'darwin' ? 'Library/Caches' : '.cache', 'ms-playwright');
 process.env.HOME = path.join(work, 'home'); fs.mkdirSync(process.env.HOME);
 process.env.TRANSPORT_DESK_REQUEST_DIR = path.join(work, 'data');
 process.env.TD_VAULT_KEY = Buffer.alloc(32, 57).toString('base64');
