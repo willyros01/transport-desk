@@ -1100,8 +1100,9 @@ async function refreshSetupStatus() {
   setup = await api('/api/setup');
   if (view === 'setup') {
     paintSteps();
-    const checks = people.checks;
-    say($('#people-status'),[checks.people,checks.policy,checks.admin].filter(x=>!x.passed).map(x=>x.detail).join(' '),'error');
+    // People may not be loaded yet (Setup > More settings opened straight from the menu).
+    const checks = people?.checks;
+    if (checks) say($('#people-status'),[checks.people,checks.policy,checks.admin].filter(x=>!x.passed).map(x=>x.detail).join(' '),'error');
   }
   paintBanner();
 }
