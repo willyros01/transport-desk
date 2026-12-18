@@ -638,7 +638,7 @@ function updateQueue(card, queue, open) {
     const row = node('label', null, 'row'), box = node('input'), text = node('div'), right = node('div', null, 'right');
     box.type = 'checkbox';
     box.addEventListener('change', () => { if (box.checked) unticked.delete(row.dataset.key); else unticked.add(row.dataset.key); paintWork(); });
-    text.append(node('span', '', 'tid'), ' ', node('span', '', 'desc'), node('div', '', 'meta'), node('div', '', 'ticket-ref'));
+    text.append(node('span', '', 'tid'), ' ', node('span', '', 'desc'), node('div', '', 'meta'));
     right.append(node('span', '', 'meta'), node('div', '', 'prog'));
     right.lastChild.append(node('i'));
     row.append(box, text, right);
@@ -647,8 +647,12 @@ function updateQueue(card, queue, open) {
     const [box, text, right] = row.children, progress = importing.get(item.requestId);
     box.checked = !item.finished && item.due && !unticked.has(item.requestId); box.disabled = item.finished || !item.due || Boolean(progress && !progress.done);
     put(text.children[0], item.transportId); put(text.children[1], item.description);
-    put(text.children[2], item.requesterName + ' · ' + item.routeLabel);
-    paintTicket(text.children[3], item.ticket, item.ticketUrl);
+    // The ticket link sits on the same line as requester and route, so a row never grows.
+    const meta = text.children[2], label = item.requesterName + ' · ' + item.routeLabel, metaKey = [label, item.ticket || '', item.ticketUrl || ''].join('|');
+    if (meta.dataset.key !== metaKey) {
+      meta.dataset.key = metaKey; meta.replaceChildren(label);
+      if (item.ticket) { const holder = node('span', '', 'ticket-ref'); meta.append(' · ', holder); paintTicket(holder, item.ticket, item.ticketUrl, ''); }
+    }
     const state = progress ? (progress.done ? progress : item.operation === 'Dispatching' || item.operation === 'EvidenceReceived' ? {text: 'Importing…', kind: 'run'} : {text: 'Waiting', kind: ''}) :
       {text: item.due ? 'approved ' + whenShort(item.approvedAt) + (item.approvedBy ? ' by ' + item.approvedBy : '') : 'imports not before ' + whenShort(item.runAt), kind: 'meta'};
     put(right.children[0], state.text);
