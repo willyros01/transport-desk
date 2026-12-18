@@ -119,7 +119,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     const out = [];
     const same = key => JSON.stringify(before[key]) === JSON.stringify(after[key]);
     if (!same('landscapes')) {
-      const names = list => (list || [{id: landscapes.first().id, name: landscapes.first().name}]);
+      const names = list => (list || [{id: landscapes.first().id, name: landscapes.first().name, type: landscapes.first().type}]);
       const old = names(before.landscapes), now = names(after.landscapes), what = [];
       for (const item of now) {
         const was = old.find(entry => entry.id === item.id);
