@@ -1,6 +1,7 @@
 // TD 0.5.7 tickets (items 10, 11, 20): ticket numbers with Jira / ServiceNow links, status notes posted to the ticket,
 // the ticket outage alert, and approving from the ticket — against the lab ticket simulator in TD Simulator
 // (pretend Jira on 8791, pretend ServiceNow on 8792). Plain-English checks; the first failure stops the test.
+// Runs on GitHub with the proven 0.5.6.5 test list (td-e2e.yml). It needs the lab ports 8780, 8781, 3300-3302, 8791 and 8792.
 const fs = require('node:fs'), path = require('node:path'), https = require('node:https'), assert = require('node:assert/strict');
 const {startLab, browserEngine, fitsEverySize, sleep, labPassword, gatewayToken} = require('./test-lab.cjs');
 
