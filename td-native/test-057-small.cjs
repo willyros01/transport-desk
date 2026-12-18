@@ -93,6 +93,7 @@ async function simulatorQr(browser) {
     window.__TAURI__ = {core: {invoke(command, args) {
       if (command === 'component') return Promise.resolve('simulator');
       if (command === 'local_action' && String(args.action).startsWith('sso-')) return window.tdSso(args.action, args.input);
+      if (command === 'local_action' && args.action === 'inspect') return Promise.resolve({component: 'simulator'});
       if (command === 'local_action' && args.action === 'sim-status') return Promise.resolve({running: false});
       return Promise.resolve({});
     }}};
