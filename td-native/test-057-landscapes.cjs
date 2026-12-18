@@ -12,7 +12,7 @@ const {startLab, browserEngine, layoutProblems, fitsEverySize, sleep, labPasswor
 
 const origin = 'https://127.0.0.1:16765', serverUrl = 'https://127.0.0.1:16766', smtpPort = 16465;
 const mailAddress = 'td-lab@example.test', approverEmail = 'bruno.approver@example.test', bwApprover = 'bw.approver@example.test';
-const adminPassword = 'Zebra!River-83-Lab', passwords = {ALICE: 'Cedar!Harbor-41-Lab', KEN: 'Granite!Ridge-55-Lab', MARIA: 'Summit!Meadow-27-Lab'};
+const adminPassword = 'Zebra!River-83-Lab', passwords = {ALICE: 'Cedar!Harbor-41-Lab', KEN: 'Granite!Ridge-55-Lab', MARIA: 'Summit!Meadow-27-Lab', HANS: 'Willow!Canyon-62-Lab'};
 const BASELINE = 'd135ab593c9d3aaf0ed2483a0b3d8ce755571d02';
 const waitFor = async (label, check, ms = 30000, step = 500) => { const until = Date.now() + ms; let last; while (Date.now() < until) { last = await check(); if (last) return last; await sleep(step); } throw Error('Timed out: ' + label); };
 const step = text => console.log(text);
@@ -246,6 +246,32 @@ const step = text => console.log(text);
     const kenRequest = await api(ken, '/api/requests', {routeId: bwFirst.id, transportId: 'BWDK900005', reason: 'not my role'});
     assert.equal(kenRequest.status, 403, 'a BW mover without the requester role cannot request');
     assert(!(await ok(maria, '/api/reports')).rows.some(row => String(row[0]).startsWith('BWDK')), 'reports show MARIA no BW transports');
+
+    // ---------------------------------------------------------------------------------------------------------
+    step('07b SAP HANA content inside normal ABAP transports (HTA): shown plainly; a failed HANA deployment in QAS shows the plain HANA message with the import-log extract');
+    await ok(admin, '/api/admin/people', {role: 'requester', login: 'HANS', email: 'hans@example.test'});
+    assert((await ok(admin, '/api/setup')).operational, 'adding a requester never pauses operations');
+    const hans = await open(ipad);
+    await signInWithLink(hans, 'HANS');
+    const erpFirst = routes.find(route => route.from === 'DEV/100' && !route.forceOnly);
+    const hanaOf = async id => (await ok(admin, '/api/dev')).requests.find(record => record.id === id);
+    const h1 = await ok(hans, '/api/requests', {routeId: erpFirst.id, transportId: 'DEVK900110', reason: 'HANA sales views'});
+    const h1Mail = await approveByEmail(approverEmail, 'DEVK900110');
+    assert(String(h1Mail.text).includes('HANA content: package ZLAB.SALES'), 'the approval email names the HANA package');
+    assert.deepEqual((await hanaOf(h1.id)).hanaContent, ['ZLAB.SALES'], 'the request records its HANA content');
+    const h2 = await ok(hans, '/api/requests', {routeId: erpFirst.id, transportId: 'DEVK900111', reason: 'HANA finance views'});
+    await approveByEmail(approverEmail, 'DEVK900111');
+    await waitFor('both HANA requests are approved into QAS', async () => { const q = (await ok(maria, '/api/dev')).importQueues.find(item => item.target === 'QAS/200'); return q && [h1.id, h2.id].every(id => q.transports.some(t => t.requestId === id)); });
+    await ok(maria, '/api/import', {target: 'QAS/200', requestIds: [h1.id, h2.id]});
+    const hanaView = await ok(maria, '/api/dev');
+    assert.equal(hanaView.attempts.find(a => a.requestId === h1.id)?.code, 0, 'the HANA sales views were imported and deployed');
+    const hanaFailed = hanaView.attempts.find(a => a.requestId === h2.id);
+    assert.equal(hanaFailed?.code, 8, 'the HANA finance views failed in QAS');
+    assert.equal(hanaFailed.afterImport?.text, 'HANA deployment step failed in QAS — ask SAP Basis to check the HANA deployment log.');
+    assert(hanaFailed.afterImport.extract.some(line => /^Step R \(SAP HANA deployment\) in QAS\/200: return code 8$/.test(line)), 'import-log extract: ' + hanaFailed.afterImport.extract.join(' | '));
+    const failedRecord = hanaView.requests.find(record => record.id === h2.id);
+    assert.equal(failedRecord.statusText, 'Failed · Return code 8');
+    assert(failedRecord.statusDetail.startsWith('HANA deployment step failed in QAS'), failedRecord.statusDetail);
 
     // ---------------------------------------------------------------------------------------------------------
     step('08 BW after-import failure (missing source system mapping in BWQ) shows the plain BW message with the import-log extract; return code 4 is "imported with warnings"');

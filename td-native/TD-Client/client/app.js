@@ -459,7 +459,7 @@ function updateApproval(card, record) {
   put(head.children[0], record.transportId); put(head.children[1], record.transportDescription || '');
   show(head.children[2], record.route.isProduction === true);
   const rows = [['Route', record.routeLabel], ['Requested by', record.requesterName + ', ' + whenShort(record.createdAt, true)], ['Reason', record.reason], ...(record.ticket ? [['Ticket', '']] : []),
-    ['Contents', Number.isInteger(record.objectCount) ? plural(record.objectCount, 'object') : 'not known yet'],
+    ['Contents', (Number.isInteger(record.objectCount) ? plural(record.objectCount, 'object') : 'not known yet') + (record.hanaContent?.length ? ' · HANA content: package ' + record.hanaContent.join(', ') : '')],
     ['Imports', done ? record.statusText : !work.importPlan.nextRunAt ? work.importPlan.text : Date.parse(record.runAt) > Date.now() ? 'Not before ' + whenShort(record.runAt, true) : 'Next automatic import, ' + whenShort(work.importPlan.nextRunAt)]];
   if (grid.childElementCount !== rows.length * 2) grid.replaceChildren(...rows.flatMap(() => [node('span'), node('span')]));
   rows.forEach(([label, value], index) => { put(grid.children[index * 2], label); if (label === 'Ticket') paintTicket(grid.children[index * 2 + 1], record.ticket, record.ticketUrl, ''); else { delete grid.children[index * 2 + 1].dataset.ticket; put(grid.children[index * 2 + 1], value); } });

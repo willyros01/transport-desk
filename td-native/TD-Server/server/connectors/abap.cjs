@@ -25,8 +25,17 @@ function stepText(row) { return {message: row.TRSTEP + ' ' + row.TRTIME + ' ' + 
 // system and needs the source-system mapping there (conversion of logical system names). When the import ends with
 // return code 8 or higher in that step, say so plainly and show the import-log rows that TD received.
 function afterImport(landscape, attempt) {
-  if (landscape.type !== 'bw' || !attempt || !Number.isInteger(attempt.code)) return null;
+  if (!attempt || !Number.isInteger(attempt.code)) return null;
   const rows = attempt.evidenceSteps || [];
+  // SAP HANA content (HTA / HTA for HDI) is deployed into SAP HANA during the import: a request with HANA content
+  // whose post-import step ended with return code 8 or more failed in that deployment.
+  if (attempt.hanaContent?.length && attempt.code >= 8 && rows.some(row => row.TRSTEP === 'R' && Number(row.RETCODE) >= 8)) {
+    const where = String(attempt.to || '').split('/')[0];
+    const extract = rows.map(row => 'Step ' + row.TRSTEP + ' (' + (row.TRSTEP === 'R' ? 'SAP HANA deployment' : STEP_NAMES[row.TRSTEP] || 'import step') + ') in ' + row.TARSYSTEM + (row.TRCLI ? '/' + row.TRCLI : '') + ': return code ' + Number(row.RETCODE));
+    if (attempt.message) extract.push('SAP: ' + attempt.message);
+    return {status: 'failed', text: 'HANA deployment step failed in ' + where + ' — ask SAP Basis to check the HANA deployment log.', extract};
+  }
+  if (landscape.type !== 'bw') return null;
   const lines = rows.map(row => 'Step ' + row.TRSTEP + ' (' + (STEP_NAMES[row.TRSTEP] || 'import step') + ') in ' + row.TARSYSTEM + (row.TRCLI ? '/' + row.TRCLI : '') + ': return code ' + Number(row.RETCODE));
   if (attempt.message) lines.push('SAP: ' + attempt.message);
   const system = String(attempt.to || '').split('/')[0];

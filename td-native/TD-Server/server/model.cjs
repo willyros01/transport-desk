@@ -291,7 +291,7 @@ module.exports.cancel=cancel;
 // Informational fields only (object count, overlap warnings); never approvals, route or schedule.
 function annotate(id, fields) {
   const {file, record} = getRequest(id);
-  for (const key of Object.keys(fields)) if (!['objectCount', 'overlap', 'ticketCheck'].includes(key)) throw error(500, 'Unsupported request annotation.');
+  for (const key of Object.keys(fields)) if (!['objectCount', 'hanaContent', 'overlap', 'ticketCheck'].includes(key)) throw error(500, 'Unsupported request annotation.');
   Object.assign(record, fields); write(file, record); return record;
 }
 module.exports.annotate=annotate;

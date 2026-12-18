@@ -14,11 +14,15 @@ PHASES = (
     ("I", "Main import", None, "Import transport object"),
     ("T", "Table entries import", frozenset({"TABU"}), "Apply transported table entries"),
     ("M", "Enqueue activation", frozenset({"ENQU"}), "Activate lock object"),
-    ("R", "XPRA execution", frozenset({"XPRA"}) | frozenset({"ADSO","CUBE","ODSO","IOBJ","TRFN","DTPA","RSPC","ISTD","RSDS","TRCS","HCPR"}), "Run post-import program"),
+    ("R", "XPRA execution", frozenset({"XPRA"}) | frozenset({"ADSO","CUBE","ODSO","IOBJ","TRFN","DTPA","RSPC","ISTD","RSDS","TRCS","HCPR"}) | frozenset({"HOTA","HOTO","HOTP","AMHC"}), "Run post-import program"),
     ("G", "Report and screen generation", GENERATED, "Generate runtime object"),
 )
 PHASE_BY_CODE = {phase[0]: phase for phase in PHASES}
 BW_AFTER_IMPORT = frozenset({"ADSO","CUBE","ODSO","IOBJ","TRFN","DTPA","RSPC","ISTD","RSDS","TRCS","HCPR"})
+# SAP HANA content in ABAP requests (HTA / HTA for HDI): R3TR HOTA, LIMU HOTO, LIMU HOTP, R3TR AMHC. SAP deploys it into
+# SAP HANA during the import ("SAP HANA Deployment"); the lab shows it in the method execution step (the real tp step
+# code is not publicly documented).
+HANA_CONTENT = frozenset({"HOTA","HOTO","HOTP","AMHC"})
 
 
 def import_phases(objects):
@@ -35,6 +39,8 @@ def step_lines(row, objects):
     if code == "R" and {obj[1] for obj in objects} & BW_AFTER_IMPORT:
         # BW objects: their after-import method runs in this step (method execution).
         phase = ("R", "Method execution (after-import methods)", BW_AFTER_IMPORT, "Run after-import method RS_AFTER_IMPORT")
+    elif code == "R" and {obj[1] for obj in objects} & HANA_CONTENT:
+        phase = ("R", "SAP HANA Deployment", HANA_CONTENT, "Deploy SAP HANA repository objects (HTA)")
     if phase:
         _, label, types, activity = phase
         lines[-1] += f"  {label}"

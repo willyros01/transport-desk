@@ -10,7 +10,7 @@ from pathlib import Path
 import threading
 import tempfile
 from datetime import datetime, timezone
-from transport_store import import_phases
+from transport_store import import_phases, HANA_CONTENT
 import os
 import secrets
 import socketserver
@@ -121,9 +121,13 @@ LAB_TABLES={
     "TCERELE":([("VERSION",4),("TRANSLAYER",4),("INTSYS",10),("CONSYS",10)],[["0001","ZDEV","DEV","QAS"],["0002","ZDEV","DEV","PRD"]]),
     "TCEDELI":([("VERSION",4),("FROMSYSTEM",10),("FROMCLIENT",3),("TOSYSTEM",10),("INACTIVE",1)],[["0001","QAS","200","PRD",""],["0001","DEV","100","PRD","X"]]),
     "E070":([("TRKORR",20),("TRFUNCTION",1),("TRSTATUS",1),("TARSYSTEM",10),("AS4USER",12),("STRKORR",20)],
-            [["DEVK900101","K","R","QAS","ALICE",""],["DEVK900102","S","R","","BOB","DEVK900101"],["DEVK900103","K","D","QAS","ALICE",""]]),
-    "E07T":([("TRKORR",20),("LANGU",1),("AS4TEXT",60)],[["DEVK900101","E","Pricing report update"],["DEVK900103","E","Unreleased report"]]),
-    "E071":([("TRKORR",20),("PGMID",4),("OBJECT",4),("OBJ_NAME",120)],[["DEVK900101","R3TR","PROG","ZPRICING"]])
+            [["DEVK900101","K","R","QAS","ALICE",""],["DEVK900102","S","R","","BOB","DEVK900101"],["DEVK900103","K","D","QAS","ALICE",""],
+             ["DEVK900110","K","R","QAS","HANS",""],["DEVK900111","K","R","QAS","HANS",""]]),
+    "E07T":([("TRKORR",20),("LANGU",1),("AS4TEXT",60)],[["DEVK900101","E","Pricing report update"],["DEVK900103","E","Unreleased report"],
+             ["DEVK900110","E","HANA sales views (HTA)"],["DEVK900111","E","HANA finance views (HTA)"]]),
+    "E071":([("TRKORR",20),("PGMID",4),("OBJECT",4),("OBJ_NAME",120)],[["DEVK900101","R3TR","PROG","ZPRICING"],
+             ["DEVK900110","R3TR","HOTA","ZLAB.SALES"],["DEVK900110","LIMU","HOTO","ZLAB.SALES:CV_SALES.calculationview"],
+             ["DEVK900111","R3TR","HOTA","ZLAB.FINANCE"],["DEVK900111","LIMU","HOTO","ZLAB.FINANCE:CV_LEDGER.calculationview"]])
 }
 # A second, separate TMS domain for the BW lab landscape (BWD -> BWQ -> BWP): its own systems, routes, transport
 # directory, queues and lab transports. BW objects carry the after-import method RS_AFTER_IMPORT (step R).
@@ -157,7 +161,9 @@ class Domain:
         self.next = {sid: (systems[i+1][0], systems[i+1][1]) for i, (sid, _) in enumerate(systems[:-1]) if i > 0}
         self.release = (systems[1][0], systems[1][1])
 ERP_DOMAIN=Domain("DOMAIN_TD",[("DEV","100"),("QAS","200"),("PRD","300")],LAB_TABLES,
-    {"systems":["DEV","QAS","PRD"],"queues":{"QAS":[{"TRKORR":"DEVK900101","TARCLI":"200","AS4TEXT":"Pricing report update"}]}},"QAS")
+    {"systems":["DEV","QAS","PRD"],"queues":{"QAS":[{"TRKORR":"DEVK900101","TARCLI":"200","AS4TEXT":"Pricing report update"},
+      {"TRKORR":"DEVK900110","TARCLI":"200","AS4TEXT":"HANA sales views (HTA)"},{"TRKORR":"DEVK900111","TARCLI":"200","AS4TEXT":"HANA finance views (HTA)"}]},
+     "lab_import_outcomes":{"DEVK900111":"hana-deployment-failure"}},"QAS")
 BW_DOMAIN=Domain("DOMAIN_BW",[("BWD","100"),("BWQ","200"),("BWP","300")],BW_TABLES,
     {"systems":["BWD","BWQ","BWP"],"queues":{"BWQ":[dict(TRKORR=r[0],TARCLI="200",AS4TEXT=t[2]) for r,t in zip(BW_TABLES["E070"][1],BW_TABLES["E07T"][1]) if r[2]=="R"]},
      "lab_import_outcomes":{"BWDK900003":"after-import-failure","BWDK900004":"warning"}},"BWQ")
@@ -251,6 +257,14 @@ def dispatch(tlv, state, cfg):
                                 rc, note = "0004", "Warning: target object already exists. The import continued."
                             if outcome == "failure" and step == "R":
                                 rc, note = "0008", "Error: simulated XPRA could not update required configuration. Remaining phases were skipped."
+                            hana = sorted({obj[1] for obj in objects} & HANA_CONTENT)
+                            if step == "R" and hana and not bw:
+                                packages = " ".join(obj[2] for obj in objects if obj[1] in ("HOTA", "AMHC"))
+                                note = "SAP HANA Deployment of package(s) " + packages
+                                if outcome == "hana-deployment-failure":
+                                    rc = "0008"
+                                    note += "\nDeployment of SAP HANA objects failed for package(s) " + packages + " (lab: activation error in " + cfg.sid + ")"
+                                    after_import_error = "Errors occurred during SAP HANA Deployment of " + packages
                             if step == "R" and bw:
                                 note = "Start of the after-import method RS_AFTER_IMPORT for object type(s) " + " ".join(bw) + " (Activation Mode)"
                                 if outcome == "after-import-failure":

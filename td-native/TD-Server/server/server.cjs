@@ -242,7 +242,7 @@ async function start() {
     const evidence = operation.evidence, landscape = landscapes.get(landscapes.list().some(item => item.id === model.landscapeIdOf(record)) ? model.landscapeIdOf(record) : undefined);
     const connector = connectors.forLandscape(landscape);
     // Type-specific plain explanation (BW after-import step), from the import evidence SAP returned.
-    const explained = connector.afterImport?.(landscape, {code: evidence.code, to: operation.target, evidenceSteps: evidence.steps, message: evidence.message}) || null;
+    const explained = connector.afterImport?.(landscape, {code: evidence.code, to: operation.target, evidenceSteps: evidence.steps, message: evidence.message, hanaContent: record.hanaContent || []}) || null;
     const job = {operationId: operation.operationId, transportId: operation.transportId, target: operation.target, jobId: operation.operationId, status: 'Completed', code: evidence.code,
       finishedAt: new Date().toISOString(), steps: evidence.steps.map(row => (connector.stepText || (r => ({message: r.TRSTEP + ' ' + r.TRTIME + ' ' + r.TARSYSTEM, code: Number(r.RETCODE)})))(row)),
       ...(landscapes.several() ? {landscapeId: landscape.id} : {}), ...(explained ? {afterImport: explained, message: evidence.message || ''} : {})};
@@ -428,12 +428,14 @@ async function start() {
             ' and is already imported into ' + target + '. Importing this older transport would overwrite the newer version.'});
       }
     }
-    return {checkedAt: new Date().toISOString(), objectCount: mine.size, warnings};
+    // SAP HANA content inside the ABAP request (HTA / HTA for HDI): its packages (R3TR HOTA) and ABAP-managed HDI containers (R3TR AMHC).
+    const hanaContent = [...new Set([...mine.values()].filter(item => ['HOTA', 'AMHC'].includes(item.objectType)).map(item => item.name))].slice(0, 20);
+    return {checkedAt: new Date().toISOString(), objectCount: mine.size, hanaContent, warnings};
   }
   async function checkOverlap(record) {
     try {
       const result = await overlapFor(record.transportId, record.route.to);
-      return model.annotate(record.id, {objectCount: result.objectCount, overlap: {checkedAt: result.checkedAt, warnings: result.warnings}});
+      return model.annotate(record.id, {objectCount: result.objectCount, ...(result.hanaContent.length ? {hanaContent: result.hanaContent} : {}), overlap: {checkedAt: result.checkedAt, warnings: result.warnings}});
     } catch (failure) {
       return model.annotate(record.id, {overlap: {checkedAt: new Date().toISOString(), warnings: [], error: 'TD could not check for overlapping objects: ' + failure.message}});
     }

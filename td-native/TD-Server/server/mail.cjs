@@ -120,7 +120,7 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
     lines.push('Owner: ' + (record.sapOwner || 'not known'));
     lines.push('Reason: ' + record.reason);
     if (record.ticket) lines.push(ticketLine(record));
-    if (Number.isInteger(record.objectCount)) lines.push('Contents: ' + record.objectCount + (record.objectCount === 1 ? ' object' : ' objects'));
+    if (Number.isInteger(record.objectCount)) lines.push('Contents: ' + record.objectCount + (record.objectCount === 1 ? ' object' : ' objects') + (record.hanaContent?.length ? ' · HANA content: package ' + record.hanaContent.join(', ') : ''));
     lines.push('Imports: ' + (Date.parse(record.runAt) <= Date.now() ? 'at the next enabled run after approval' : 'no earlier than ' + plain.when(record.runAt) + ' once approved'));
     if (role && role !== 'Transport Approver') lines.push('Your step: ' + role);
     for (const warning of record.overlap?.warnings || []) lines.push('Warning: ' + warning.text);
