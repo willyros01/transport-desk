@@ -6,12 +6,12 @@ from rfc_catalog import read, ID
 def logs(conn, request, sid, client):
     if not ID.fullmatch(request): raise ValueError("RFC_INVALID_REQUEST")
     rows=read(conn,"TPALOG","TRKORR = '"+request+"'")
-    return [r for r in rows if r["TRKORR"]==request and r["TRCLI"]==client
+    return [r for r in rows if r["TRKORR"]==request and r["TRCLI"].strip() in (client,"")
             and r["TARSYSTEM"] in (sid,sid+"."+client) and r["TRSTEP"] not in ("E","e","f")]
 
 def import_request(conn, request, sid, client, queue):
     if not ID.fullmatch(request): raise ValueError("RFC_INVALID_REQUEST")
-    matches=[x for x in queue if x["TRKORR"]==request and x["TARCLI"]==client]
+    matches=[x for x in queue if x["TRKORR"]==request and x["TARCLI"] in (client,"")]
     if len(matches)!=1: raise ValueError("RFC_IMPORT_NOT_IN_QUEUE")
     before=logs(conn,request,sid,client)
     if before: raise ValueError("RFC_IMPORT_EXISTING_HISTORY")
@@ -55,7 +55,7 @@ def import_requests(conn, requests, sid, client, queue):
     """
     if not requests or len(set(requests))!=len(requests) or any(not ID.fullmatch(r) for r in requests):
         raise ValueError("RFC_INVALID_REQUEST")
-    order=[x["TRKORR"] for x in queue if x["TARCLI"]==client]
+    order=[x["TRKORR"] for x in queue if x["TARCLI"] in (client,"")]
     for request in requests:
         if order.count(request)!=1: raise ValueError("RFC_IMPORT_NOT_IN_QUEUE")
     ordered=list(requests)

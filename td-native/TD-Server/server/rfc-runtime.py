@@ -25,7 +25,9 @@ def read_queue(conn,target):
     if not isinstance(rows,list):raise ValueError("RFC_INVALID_QUEUE")
     return [dict(TRKORR=str(r["OBJ_NAME"]).strip(),TARCLI=str(r["CLIENT"]).strip(),
                  AS4TEXT=str(r["TEXT"]).strip()) for r in rows
-            if ID.fullmatch(str(r["OBJ_NAME"]).strip()) and str(r["CLIENT"]).strip()==client]
+            if ID.fullmatch(str(r["OBJ_NAME"]).strip()) and str(r["CLIENT"]).strip() in (client,"")]
+# 0.5.7.2: without extended transport control (CTC=0) SAP's import buffer has no client on its entries: such an entry is
+# in the queue of the target too. Before, TD left it out and then said "absent from the target queue".
 
 CURRENT={"function":""}
 

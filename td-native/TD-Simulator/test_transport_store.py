@@ -64,6 +64,16 @@ with tempfile.TemporaryDirectory() as tmp:
         finally:
             conn.close()
         print("PASS mixed RC 4 and RC 8 through RFC and the TD Server import evidence parser")
+        # A real SAP buffer without extended transport control has no client on its entries: they count as in the queue.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("rfc_runtime", str(Path(__file__).resolve().parent.parent / "TD-Server/server/rfc-runtime.py"))
+        runtime = importlib.util.module_from_spec(spec); spec.loader.exec_module(runtime)
+        class Buffer:
+            def call(self, name, **fields):
+                return {"ET_TPBUFFER": [{"OBJ_NAME": "DEVK900201", "CLIENT": "", "TEXT": "no client"}, {"OBJ_NAME": "DEVK900202", "CLIENT": "300", "TEXT": "PRD client"},
+                                        {"OBJ_NAME": "DEVK900203", "CLIENT": "100", "TEXT": "other client"}]}
+        assert [row["TRKORR"] for row in runtime.read_queue(Buffer(), "PRD/300")] == ["DEVK900201", "DEVK900202"]
+        print("PASS an import buffer entry without a client counts as in the queue; another client's entry does not")
         # TDLAB's password works like SU01: the first logon above set it; only a salted hash is kept.
         logon=lambda secret,peer=peers[0]:saprfclib.connect(ashost="127.0.0.1",sysnr=peer.sysnr,client=peer.client,user="TDLAB",passwd=secret,lang="EN",port=peer.server_address[1],max_retries=0,read_timeout=5)
         text=password.file.read_text();record=json.loads(text)
