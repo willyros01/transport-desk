@@ -22,3 +22,16 @@ found no public SAP documentation of an RFC interface an outside program may use
 3. The TMS deploy method of an HDBLM system, and whether it uses CTSDEPLOY.
 4. TPALOG rows for a non-ABAP target (TRCLI value, deployment step code); RC 4 can mean "nothing deployed".
 5. The authorizations the CTS system's technical user needs for non-ABAP queues and imports.
+
+## F-002 Simulator: BW transport directory at the same level as ERP
+
+**What.** Move the simulated BW transport directory from `/usr/local/sap/trans/domain-BW` (nested inside the ERP
+one) to its own directory beside it, for example `/usr/local/sap/trans_BW`, as a separate BW transport domain has on a
+real setup. Existing BW files move automatically. On a Mac, creating the new folder asks for the administrator
+password once. (Willy, 18 Dec 2026: ideal, but not redone in 0.5.7.2 to save build and test cycles.)
+
+## F-003 Simulator: real header for SAP HANA deployment in step logs
+
+**What.** HANA content (HTA) deployment is now logged under the XPRA step (R) header "EXECUTION OF REPORTS AFTER PUT".
+A real log posted online shows the header "deployment of SAP HANA(R) repository objects" (message ETP193). Use that
+header text; keep the step letter until SAP's letter for it is confirmed. (Willy, 18 Dec 2026: deferred with F-002.)
