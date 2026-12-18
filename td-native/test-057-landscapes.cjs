@@ -305,16 +305,16 @@ const step = text => console.log(text);
     }, 150000, 2000);
     assert.equal(seen.foundAttempt.code, 0, 'the transport imported in SAP is recorded with SAP\'s return code');
     assert.equal(seen.foundAttempt.trigger, 'Found imported in SAP import log');
-    assert.equal(seen.goneRecord.statusText, 'Not in the QAS/200 import queue');
+    assert.equal(seen.goneRecord.statusText, 'Not in the ERP · QAS/200 import queue');
     const goneRow = seen.view.importQueues.find(item => item.target === 'QAS/200')?.transports.find(t => t.requestId === goneRequest.id);
     assert(goneRow && goneRow.missing && !goneRow.due, 'the gone transport is shown, but not offered for import');
     const goneRefused = await api(maria, '/api/import', {target: 'QAS/200', requestIds: [goneRequest.id]});
     assert.equal(goneRefused.status, 409, 'Import refuses the gone transport plainly');
     for (const address of ['admin@example.test', 'maria@example.test'])
-      await lab.waitForMail(address, message => message.subject === 'Transport Desk: ' + gone + ' is no longer in the QAS/200 import queue', 30000);
+      await lab.waitForMail(address, message => message.subject === 'Transport Desk: ' + gone + ' is no longer in the ERP · QAS/200 import queue', 30000);
     assert.equal(lab.mailTo(approverEmail, message => message.subject?.includes('is no longer in the')).length, 0, 'only administrators and movers get it');
     await maria.reload(); await maria.locator('#transports[data-ready="1"]').waitFor();
-    await maria.locator('#queues .row', {hasText: gone}).getByText('Not in the QAS/200 import queue').waitFor({timeout: 30000});
+    await maria.locator('#queues .row', {hasText: gone}).getByText('Not in the ERP · QAS/200 import queue').waitFor({timeout: 30000});
     assert(await maria.locator('#queues .row', {hasText: gone}).locator('input').isDisabled(), 'its tick box cannot be ticked');
 
     // ---------------------------------------------------------------------------------------------------------
