@@ -316,7 +316,7 @@ function limited(list, key, button, size = 4) {
 function paintWork() {
   const user = session.user, is = roles(user), page = $('#transports');
   const locked = !work;
-  for (const id of ['processed','reviewed','approvals', 'released', 'my-requests', 'modifiable', 'requester-note', 'mover', 'attention', 'offline', 'ticket-alert']) show($('#' + id), false);
+  for (const id of ['processed','reviewed','approvals', 'released', 'my-requests', 'modifiable', 'requester-note', 'mover', 'attention', 'offline', 'ticket-alert', 'import-alert']) show($('#' + id), false);
   if (locked) { put($('#work-title'), 'Transports'); put($('#work-sub'), ''); return; }
   const inTd = is.approver && user.approvalChannel === 'td', inTicket = is.approver && user.approvalChannel === 'ticket';
   const title = is.requester ? 'Transports' : (inTd || inTicket) && !is.mover ? 'My Approvals' : 'Approved transports';
@@ -330,6 +330,8 @@ function paintWork() {
   show($('#attention'), work.attention.length > 0);
   put($('#attention'), work.attention.map(item => item.transportId + ': ' + item.statusText + '. ' + item.statusDetail).join(' '));
   show($('#ticket-alert'), Boolean(work.ticketAlert)); put($('#ticket-alert'), work.ticketAlert || '');
+  // 0.5.7.1: an import run that did not import everything is never silent (administrators and movers).
+  show($('#import-alert'), Boolean(work.importProblem)); put($('#import-alert'), work.importProblem ? 'The last import run (' + whenShort(work.importProblem.at, true) + ') did not import everything: ' + work.importProblem.text : '');
   put($('#approvals .note'), inTicket ? 'You approve in the ticket. TD reads your decision from it.' : 'Decide here. A rejection requires a reason.');
   if (inTd || inTicket) paintApprovals(approvals, true);
   if (is.approver) paintHistory('reviewed');
