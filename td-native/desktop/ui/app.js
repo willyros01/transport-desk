@@ -261,7 +261,7 @@ async function openLab(page, status) {
 // 0.5.7: lab ticket simulator (pretend Jira on 8791 and ServiceNow on 8792); the switch is remembered across restarts.
 async function simulatorTickets() {
   let saved = null;
-  const toggle = $('ticketToggle'), select = $('ticketPerson');
+  const toggle = $('ticketToggle');
   function copyRow(label, value) {
     const row = document.createElement('div'), field = document.createElement('label'), input = document.createElement('input'), copy = document.createElement('button');
     row.className = 'copyrow'; field.textContent = label; input.readOnly = true; input.value = value; field.append(input);
@@ -269,10 +269,13 @@ async function simulatorTickets() {
     copy.onclick = async () => { input.select(); try { await navigator.clipboard.writeText(value); copy.textContent = 'Copied'; } catch { copy.textContent = 'Selected'; } setTimeout(() => { copy.textContent = 'Copy'; }, 1500); };
     row.append(field, copy); return row;
   }
-  function paintPerson() {
-    const person = saved?.people?.find(item => item.serviceNowUser === select.value);
-    $('ticketCreds').replaceChildren(...(person ? [copyRow('Jira account email', person.jiraEmail), copyRow('Jira API token', person.jiraToken),
-      copyRow('ServiceNow user', person.serviceNowUser), copyRow('ServiceNow password', person.serviceNowPassword)] : []));
+  function paintApi() {
+    const api = saved?.api;
+    $('ticketCreds').replaceChildren(...(api ? [copyRow('Jira account email', api.jiraEmail), copyRow('Jira API token', api.jiraToken),
+      copyRow('ServiceNow user', api.serviceNowUser), copyRow('ServiceNow password', api.serviceNowPassword)] : []));
+    const people = saved?.tdPeople || [];
+    setText($('ticketPeople'), people.length ? 'TD people in the lab tickets: ' + people.map(person => person.name).join(', ') + '.'
+      : 'No TD people found yet. Add people in Transport Desk; they appear in the lab tickets by themselves.');
   }
   function paint(status, fill = false) {
     saved = status;
@@ -283,12 +286,8 @@ async function simulatorTickets() {
     setText(toggle, status.enabled ? 'Ticket simulator on' : 'Ticket simulator off'); toggle.setAttribute('aria-checked', String(status.enabled));
     if (!fill || !status.configured) return;
     $('ticketJiraLink').value = status.jiraLink; $('ticketSnLink').value = status.serviceNowLink; $('ticketCa').value = status.ca;
-    const previous = select.value;
-    select.replaceChildren(...status.people.map(person => new Option(person.name, person.serviceNowUser)));
-    if (status.people.some(person => person.serviceNowUser === previous)) select.value = previous;
-    paintPerson();
+    paintApi();
   }
-  select.onchange = paintPerson;
   toggle.onclick = async () => {
     toggle.disabled = true;
     try { paint(await invoke('tickets-switch', {enabled: !saved?.enabled}), true); }

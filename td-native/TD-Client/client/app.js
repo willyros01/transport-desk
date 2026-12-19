@@ -1014,7 +1014,7 @@ function openPersonEditor(person) {
   form.elements.sapUserId.value = person.sapUserId;
   show($('#edit-person-sap'), !emailOnly);
   form.elements.ticketLogin.value = person.ticketLogin || '';
-  form.elements.ticketLogin.placeholder = person.email || '';
+  form.elements.ticketLogin.placeholder = person.login || person.email || '';   // 0.5.7.3: the company sign-in email is the default
   show($('#edit-person-ticket'), person.roles.includes('Approver') && (people.ticketChannel || person.channel === 'ticket'));
   for (const input of form.querySelectorAll('[name=roles]')) {
     input.checked = person.roles.includes(input.value);

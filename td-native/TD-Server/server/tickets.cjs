@@ -236,9 +236,9 @@ async function ticketDecisions(ticket, value = settings()) {
   if (value.system === 'servicenow') {
     const change = await serviceNowChange(value, ticket);
     const query = encodeURIComponent('sysapproval=' + change.sys_id);
-    const {data} = await request(value, 'GET', '/api/now/table/sysapproval_approver?sysparm_query=' + query + '&sysparm_fields=approver.user_name,state,sys_updated_on');
+    const {data} = await request(value, 'GET', '/api/now/table/sysapproval_approver?sysparm_query=' + query + '&sysparm_fields=approver.user_name,approver.email,state,sys_updated_on');
     const decisions = (Array.isArray(data?.result) ? data.result : []).filter(row => ['approved', 'rejected'].includes(row.state))
-      .map(row => ({login: String(row['approver.user_name'] || '').toLowerCase(), accountId: '', name: '', decision: row.state, at: serviceNowTime(row.sys_updated_on)}))
+      .map(row => ({login: String(row['approver.user_name'] || '').toLowerCase(), email: String(row['approver.email'] || '').toLowerCase(), accountId: '', name: '', decision: row.state, at: serviceNowTime(row.sys_updated_on)}))
       .filter(item => Number.isFinite(item.at)).sort((a, b) => a.at - b.at);
     return {status: change.approval || '', decisions};
   }

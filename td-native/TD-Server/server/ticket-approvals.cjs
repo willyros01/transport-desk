@@ -51,8 +51,10 @@ function note(record, value) {
   annotate(record.id, {ticketCheck: {checkedAt: new Date(tickets.now()).toISOString(), ...value}});
 }
 const matches = (user, decision) => {
-  const login = String(user.ticketLogin || user.email || '').toLowerCase();
-  return Boolean(login) && (decision.login === login || (decision.accountId && decision.accountId.toLowerCase() === login));
+  // 0.5.7.3: without a Ticket login, a person is known in the ticket system by their company sign-in email (as with SSO in
+  // Jira and ServiceNow), otherwise by their TD email. ServiceNow approvals match by user name or by email.
+  const login = String(user.ticketLogin || user.login || user.ssoLink?.login || user.email || '').toLowerCase();
+  return Boolean(login) && (decision.login === login || (decision.email && decision.email === login) || (decision.accountId && decision.accountId.toLowerCase() === login));
 };
 
 function createTicketApprovals({mail, isOperational, health}) {

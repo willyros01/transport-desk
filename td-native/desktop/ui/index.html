@@ -35,13 +35,14 @@
  </div>
  </details>
  <details id="ticketDetails"><summary>Ticket simulator (Jira, ServiceNow)</summary>
-  <p>Lab tickets LAB-101 to LAB-105 (Jira) and CHG0030001 to CHG0030005 (ServiceNow). In TD Setup › More settings › Ticket system, use these values and the CA file. Turning it off closes both ports, like an outage.</p>
+  <p>A pretend Jira and ServiceNow whose people are your TD people (read from TD Server on this computer). In TD Setup › More settings › Ticket system, use the link address, the CA file and the API account below. Turning it off closes both ports, like an outage.</p>
+  <p id="ticketPeople" class="meta"></p>
   <div class="actions"><button id="ticketOpenJira" type="button" class="btn2">Open lab Jira</button><button id="ticketOpenSn" type="button" class="btn2">Open lab ServiceNow</button></div>
   <p id="ticketOpenStatus" class="meta" role="status"></p>
   <label>Jira link address<input id="ticketJiraLink" readonly></label>
   <label>ServiceNow link address<input id="ticketSnLink" readonly></label>
   <label>Ticket service certificate (CA file)<input id="ticketCa" readonly></label>
-  <label>Lab person<select id="ticketPerson"></select></label>
+  <p class="meta"><b>API account for TD</b> (TD uses it to read tickets and post notes)</p>
   <div id="ticketCreds"></div>
  </details>
  <details><summary>Company sign-in (SSO)</summary>
