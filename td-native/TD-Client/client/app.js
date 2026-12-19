@@ -777,12 +777,27 @@ function updateQueue(card, queue, open) {
     box.type = 'checkbox';
     box.addEventListener('change', () => { if (box.checked) unticked.delete(row.dataset.key); else unticked.add(row.dataset.key); paintWork(); });
     text.append(node('span', '', 'tid'), ' ', node('span', '', 'desc'), node('div', '', 'meta'));
-    right.append(node('span', '', 'meta'), node('div', '', 'prog'));
-    right.lastChild.append(node('i'));
+    right.append(node('span', '', 'meta'), node('div', '', 'prog'), node('button', 'Add back to queue', 'secondary addback'), node('span', '', 'meta addback-status'));
+    right.children[1].append(node('i'));
+    // 0.5.7.3: administrators put a transport that left SAP's import queue back with one tap (recorded with a reason).
+    right.children[2].type = 'button';
+    right.children[2].addEventListener('click', async event => {
+      event.preventDefault(); event.stopPropagation();
+      const item = row.item, button = right.children[2], status = right.children[3];
+      button.disabled = true; put(status, 'Adding…');
+      try {
+        await api('/api/admin/add-queue', {routeId: item.routeId, transportId: item.transportId, force: false,
+          reason: 'Added back from the Transports screen: it was no longer in the ' + item.routeLabel.split(' → ').at(-1) + ' import queue.'});
+        put(status, 'Added back to the queue.'); await refreshWork();
+      } catch (failure) { put(status, failure.message); button.disabled = false; }
+    });
     row.append(box, text, right);
     return row;
   }, (row, item) => {
     const [box, text, right] = row.children, progress = importing.get(item.requestId);
+    row.item = item;
+    show(right.children[2], Boolean(item.missing && session?.user?.admin));
+    if (!item.missing && right.children[3].textContent !== 'Added back to the queue.') put(right.children[3], '');
     box.checked = !item.finished && item.due && !unticked.has(item.requestId); box.disabled = item.finished || !item.due || Boolean(progress && !progress.done);
     put(text.children[0], item.transportId); put(text.children[1], item.description);
     // The ticket link sits on the same line as requester and route, so a row never grows.

@@ -540,7 +540,7 @@ async function start() {
       nextRunAt: schedule.upcomingFor(model.landscapeIdOf(target)), nextRunClock: plain.clock(schedule.upcomingFor(model.landscapeIdOf(target))),
       production: model.landscape.routes.some(route => route.to === target && require('./policy.cjs').isProductionRoute(route)),
       transports: waiting.filter(record => record.route.to === target).map(record => ({
-        requestId: record.id, transportId: record.transportId, description: record.transportDescription || '', requesterName: record.requesterName, ticket: record.ticket || '', ticketUrl: record.ticketUrl || '',
+        requestId: record.id, routeId: record.route.id, transportId: record.transportId, description: record.transportDescription || '', requesterName: record.requesterName, ticket: record.ticket || '', ticketUrl: record.ticketUrl || '',
         routeLabel: record.routeLabel, approvedAt: approvedAt(record), approvedClock: plain.clock(approvedAt(record)), approvedBy: (record.override || record.approvals.at(-1))?.actorName || '',
         due: Date.parse(record.runAt) <= Date.now() && record.status !== 'missing', missing: record.status === 'missing', runAtClock: plain.clock(record.runAt), status: record.status, statusText: record.statusText,
         operation: operations.get(record.id)?.status || null}))}));
@@ -857,7 +857,7 @@ async function start() {
         if(!/^[A-Z][A-Z0-9]{2}K[A-Z0-9]{6}$/.test(data.transportId||'')||!reason||reason.length>500||forced!==Boolean(selected.forceOnly))throw model.error(400,'Enter a valid transport, a reason and the explicit force option required by this route.');
         const change={id:randomUUID(),at:new Date().toISOString(),actorId:user.id,subject:user.subject||null,transportId:data.transportId,route:selected,force:forced,reason,status:'Prepared'};
         const auditFile=path.join(model.storeRoot,'queue-changes.json');const storeChange=()=>{const rows=fs.existsSync(auditFile)?model.read(auditFile):[];const at=rows.findIndex(row=>row.id===change.id);if(at<0)rows.push(change);else rows[at]=change;model.write(auditFile,rows);};storeChange();
-        try{const result=await callDev('ADD_QUEUE',{transportId:data.transportId,target:selected.to,from:selected.from,force:forced,reason,actorId:user.id});change.status='Completed';storeChange();await refreshBackend();return json(response,200,result);}
+        try{const result=await callDev('ADD_QUEUE',{transportId:data.transportId,target:selected.to,from:selected.from,force:forced,reason,actorId:user.id});change.status='Completed';storeChange();await refreshBackend();await reconcileQueues(true).catch(()=>{});return json(response,200,result);}   // 0.5.7.3: back in the queue → importable at once
         catch(failure){change.status='Unknown';change.error=failure.message;storeChange();throw failure;}
       }
       if (method === 'GET' && route === '/api/admin/transport-detail') {

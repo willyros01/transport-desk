@@ -331,3 +331,7 @@ button.danger { background: var(--red); border-color: var(--red); }
 .history-list > .month-group { border-top: 1px solid var(--line); padding: 0; }
 .history-list > .month-group > summary { font-weight: 700; padding: .5em 0; cursor: pointer; }
 .history-list .month-rows details { padding-left: 1em; }
+
+/* 0.5.7.3: Add back to queue on a transport that left the import queue (administrators). */
+.right .addback { margin-top: .3em; min-height: 36px; padding: .2em .8em; }
+.right .addback-status:empty { display: none; }

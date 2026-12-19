@@ -319,6 +319,19 @@ const step = text => console.log(text);
     await maria.reload(); await maria.locator('#transports[data-ready="1"]').waitFor();
     await maria.locator('#queues .row', {hasText: gone}).getByText('Not in the ERP · QAS/200 import queue').waitFor({timeout: 30000});
     assert(await maria.locator('#queues .row', {hasText: gone}).locator('input').isDisabled(), 'its tick box cannot be ticked');
+    assert(await maria.locator('#queues .row', {hasText: gone}).getByRole('button', {name: 'Add back to queue'}).isHidden(), 'a mover does not get Add back to queue');
+    // An administrator puts it back with one tap on the row; it is importable again at once.
+    await admin.locator('#menu button[data-view=transports]').click(); await admin.reload(); await admin.locator('#transports[data-ready="1"]').waitFor();
+    const goneLine = admin.locator('#queues .row', {hasText: gone});
+    await goneLine.getByRole('button', {name: 'Add back to queue'}).click();
+    await goneLine.getByText('Added back to the queue.').waitFor({timeout: 30000});
+    await waitFor('the transport is approved and importable again', async () => {
+      const row = (await ok(admin, '/api/dev')).importQueues.find(item => item.target === 'QAS/200')?.transports.find(t => t.requestId === goneRequest.id);
+      return row && !row.missing && row.due;
+    }, 60000, 1000);
+    assert(JSON.parse(fs.readFileSync(lab.stateFile, 'utf8')).queues.QAS.some(row => row.TRKORR === gone), 'it is back in the SAP import queue of QAS');
+    const changes = JSON.parse(fs.readFileSync(path.join(dataRoot, 'queue-changes.json'), 'utf8'));
+    assert(changes.some(change => change.transportId === gone && change.status === 'Completed' && /Added back from the Transports screen/.test(change.reason)), 'the change is recorded with its reason');
 
     // ---------------------------------------------------------------------------------------------------------
     step('08 BW after-import failure (missing source system mapping in BWQ) shows the plain BW message with the import-log extract; return code 4 is "imported with warnings"');
