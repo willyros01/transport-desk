@@ -28,6 +28,8 @@ async function main(){
    if(action==='sim-reset-password')return sim.resetPassword();
    if(action==='sim-bw')return sim.setBw(body.enabled);
    if(action==='sim-open-organizer'){const url='http://127.0.0.1:8780';return {url,opened:await openOnDesktop(url)}}
+   // 0.5.7.3: the lab ticket lists (pretend Jira and ServiceNow) and the lab BTP node queues, fixed addresses only.
+   if(action==='sim-open-lab'){const url={jira:'https://127.0.0.1:8791/',servicenow:'https://127.0.0.1:8792/',ctms:'https://127.0.0.1:8793/'}[body.page];if(!url)throw Error('Unknown lab page.');return {url,opened:await openOnDesktop(url)}}
    if(action==='sim-stop')return sim.stop();
    if(action==='sim-generate')return sim.generate(Number(body.count));
  }

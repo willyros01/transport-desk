@@ -107,6 +107,10 @@ async function action(root, command, input) {
     if (typeof input.enabled !== 'boolean') throw Error('Choose On or Off.');
     c = {...c, enabled: input.enabled};
     write(file, c);
+    if (input.enabled) {   // the browser opens the lab sign-in page without a warning
+      const helper = path.join(__dirname, 'shared', 'certificates.cjs');
+      require(fs.existsSync(helper) ? helper : '../../TD-Server/shared/certificates.cjs').trustOnMac(c.tlsDir);
+    }
     return {...summary(c), ready: false};
   }
   if (command === 'sso-rotate' || command === 'sso-end-sessions' || command === 'sso-user') {

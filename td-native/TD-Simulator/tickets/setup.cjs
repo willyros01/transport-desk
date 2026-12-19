@@ -77,6 +77,7 @@ async function action(root, command, input = {}) {
     if (typeof input.enabled !== 'boolean') throw Error('Choose On or Off.');
     const config = await prepare(root);
     write(path.join(root, 'config.json'), {...config, enabled: input.enabled});
+    if (input.enabled) certificatesHelper().trustOnMac(config.tlsDir);   // browser opens the lab pages without a warning
     return status(root);
   }
   throw Error('Unknown ticket simulator action.');

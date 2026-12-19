@@ -85,4 +85,21 @@ async function ensureCertificates({directory,hostname='localhost',names=[hostnam
  for(const file of [rootKey,rootCert,key,cert])fs.chmodSync(file,0o600);
  return {key,cert,caCert:rootCert,renewed:!covered};
 }
-module.exports={ensureCertificates,renewIfDue,issueLeaf,coverage};
+// 0.5.7.3 (TD Simulator lab parts): on a Mac, add a lab CA (root.crt in `directory`) to the login keychain as trusted, once,
+// so the browser opens the lab pages (pretend Jira, ServiceNow, SAP BTP, sign-in) without a "not secure" warning, the
+// same way TD Client trusts its own CA. macOS asks for the user's password. Tried once per CA (marker file), also when
+// the person declines, so the question never repeats; elsewhere nothing happens. Never throws.
+function trustOnMac(directory){
+  if(process.platform!=='darwin')return {trusted:false,reason:'not a Mac'};
+  const ca=path.join(directory,'root.crt'),marker=path.join(directory,'mac-trust.json');
+  try{
+    const fingerprint=readCert(ca).fingerprint256;
+    const done=fs.existsSync(marker)?JSON.parse(fs.readFileSync(marker,'utf8')):null;
+    if(done?.fingerprint===fingerprint)return {trusted:done.trusted,reason:'asked before'};
+    let trusted=false;
+    try{require('node:child_process').execFileSync('/usr/bin/security',['add-trusted-cert','-r','trustRoot','-k',path.join(require('node:os').homedir(),'Library/Keychains/login.keychain-db'),ca],{stdio:['inherit','pipe','pipe'],timeout:120000});trusted=true}catch{}
+    fs.writeFileSync(marker,JSON.stringify({fingerprint,trusted,at:new Date().toISOString()}),{mode:0o600});
+    return {trusted};
+  }catch(error){return {trusted:false,reason:error.message}}
+}
+module.exports={ensureCertificates,renewIfDue,issueLeaf,coverage,trustOnMac};

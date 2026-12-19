@@ -251,6 +251,13 @@ async function simulatorSso() {
     if (!document.hidden) invoke('sso-status').then(status => paint(status)).catch(() => {});
   }, 2500);
 }
+// 0.5.7.3: open a lab page (ticket lists, BTP node queues) in the computer's browser.
+async function openLab(page, status) {
+  try {
+    const r = await invoke('sim-open-lab', {page});
+    status.textContent = r.opened ? 'Opened ' + r.url + ' in your browser.' : 'Open ' + r.url + ' in a browser on this computer.';
+  } catch (error) { status.textContent = String(error.message || error); }
+}
 // 0.5.7: lab ticket simulator (pretend Jira on 8791 and ServiceNow on 8792); the switch is remembered across restarts.
 async function simulatorTickets() {
   let saved = null;
@@ -326,7 +333,9 @@ async function simulatorCtms() {
     catch (error) { setText($('ctmsStatus'), 'Upload failed: ' + String(error).replace(/^Error: /, '') + (saved?.enabled ? '' : ' Turn the cloud transport simulator on first.')); }
     finally { $('ctmsUpload').disabled = false; }
   };
-  $('ctmsPage').onclick = () => { try { window.open('https://127.0.0.1:8793/', '_blank'); } catch {} };
+  $('ctmsPage').onclick = () => openLab('ctms', $('ctmsStatus'));
+  $('ticketOpenJira').onclick = () => openLab('jira', $('ticketOpenStatus'));
+  $('ticketOpenSn').onclick = () => openLab('servicenow', $('ticketOpenStatus'));
   paint(await invoke('ctms-status'), true);
   setInterval(() => { if (!document.hidden) invoke('ctms-status').then(status => paint(status)).catch(() => {}); }, 2500);
 }

@@ -110,6 +110,7 @@ async function action(root, command, input = {}) {
     if (typeof input.enabled !== 'boolean') throw Error('Choose On or Off.');
     const config = await prepare(root);
     write(path.join(root, 'config.json'), {...config, enabled: input.enabled});
+    if (input.enabled) certificatesHelper().trustOnMac(path.join(root, 'tls'));   // browser opens the node queues page without a warning
     return status(root);
   }
   if (command === 'ctms-upload') return {uploaded: await uploadApp(root, input), ...(await status(root))};

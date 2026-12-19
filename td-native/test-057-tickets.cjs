@@ -18,7 +18,7 @@ const pass = text => console.log('PASS ' + text);
     const clockFile = path.join(require('node:os').tmpdir(), 'td-057-clock-' + process.pid);
     fs.writeFileSync(clockFile, '0');
     const advance = minutes => fs.writeFileSync(clockFile, String(Number(fs.readFileSync(clockFile, 'utf8')) + minutes * 60_000));
-    lab = await startLab({name: 'tickets', origin, serverUrl, smtpPort, mailAddress, generate: 40,
+    lab = await startLab({name: 'tickets', origin, serverUrl, smtpPort, mailAddress, generate: 120,
       env: {TD_SCHEDULER_MS: '600000', TD_TICKET_CHECK_MS: '1500', TD_TICKET_TICK_MS: '500', TD_TEST_CLOCK: clockFile}});
     const ticketsRoot = path.join(lab.tmp, 'tickets'), simulator = require('./TD-Simulator/tickets/setup.cjs');
     const switchTickets = async enabled => {
