@@ -473,6 +473,7 @@ async function lab(engine) {
     const warning = await line.locator('.emergency-panel .warnline').textContent();
     assert(warning.includes(urgent) && warning.includes(devRoute.to) && /without the normal approvals/.test(warning), 'a plain warning names the transport and target');
     assert(await line.locator('.emergency-panel [name=token] + .reveal-toggle').isVisible(), 'the token field has the eye button');
+    await require('./guide-captures.cjs').shot(adminPhone, 'm-emergency', line);
     assert.deepEqual((await layoutProblems(adminPhone, false)).filter(problem => /wide|cut off/.test(problem)), [], 'phone: the panel fits without sideways scrolling');
     await type(line.locator('[name=token]'), 'Wrong-token-0000000');
     await type(line.locator('[name=reason]'), 'Production down');

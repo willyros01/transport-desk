@@ -1,3 +1,4 @@
+const guide = require('./guide-captures.cjs');
 // TD 0.5.7 landscapes (items 3, 7, 12, 13, 14), live against the TD Simulator with its BW landscape switched on:
 // a data folder made by TD 0.5.6.5 (baseline commit d135ab5) is upgraded in place: everything kept, no pause, one ERP
 // landscape; a BW landscape is added in Setup (operations pause once, one confirmation resumes); BW gets its own
@@ -196,6 +197,8 @@ const step = text => console.log(text);
     await waitFor('only BW queues', async () => JSON.stringify(await admin.locator('#queues .qname').allTextContents()) === JSON.stringify(['BW · BWQ', 'BW · BWP']));
     await fitsEverySize(admin, 'Transports with BW chosen (administrator)', ipad.viewport);
     await admin.locator('#landscape-chips .chip', {hasText: 'All'}).click();
+    await waitFor('all four queues again', async () => (await admin.locator('#queues .qname').count()) === 4);
+    await guide.shot(admin, 'm-landscape-queues');
     const alice = await open(phone);
     await signInWithLink(alice, 'ALICE');
     assert.deepEqual(await alice.locator('#landscape-chips .chip').allTextContents(), ['All', 'ERP', 'BW'], 'ALICE belongs to both landscapes');
@@ -352,6 +355,12 @@ const step = text => console.log(text);
 
     // ---------------------------------------------------------------------------------------------------------
     step('09 Reports and emails name the landscape');
+    if (guide.enabled) {
+      await admin.locator('#menu button[data-view=transports]').click();
+      await admin.locator('#transports[data-ready="1"]').waitFor();
+      if (!(await admin.locator('#processed').getAttribute('open') !== null)) await admin.locator('#processed > summary').click();
+      await guide.shot(admin, 'm-processed', '#processed');
+    }
     const report = await ok(admin, '/api/reports?search=BWDK900003');
     assert(report.rows.some(row => row[4] === 'BW · BWD/100' && row[5] === 'BW · BWQ/200'), 'the register names the landscape: ' + JSON.stringify(report.rows[0]?.slice(0, 6)));
     const resultMail = await lab.waitForMail('alice@example.test', m => m.subject?.includes('BWDK900003') && /BW/.test(String(m.text)), 60000);
@@ -391,6 +400,7 @@ const step = text => console.log(text);
     await admin.locator('#menu button[data-view=schedule]').click();
     await admin.locator('#schedule-landscape').waitFor();
     await fitsEverySize(admin, 'Schedule with the landscape choice', ipad.viewport);
+    await guide.shot(admin, 'm-schedule', '#schedule');
 
     // ---------------------------------------------------------------------------------------------------------
     step('12 SAP BTP (Cloud Transport Management): landscape added with the lab service key and CA; wrong key and wrong CA refused plainly; an export-only key cannot import; queues read from cTMS; an uploaded lab app is requested, approved and imported with the right namedUser; a failure in BTP-TEST shows the cTMS log; cTMS off affects only BTP; the service key never appears in logs');
