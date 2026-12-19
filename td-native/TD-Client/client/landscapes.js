@@ -47,7 +47,7 @@ function paintSetupLandscapes(current) {
   if ($('#landscape-rows').dataset.key === key) return;
   $('#landscape-rows').dataset.key = key;
   $('#landscape-rows').replaceChildren(...current.landscapes.map(item => {
-    const row = node('div', null, 'row' + (item.id === current.landscapeId ? ' current' : '')), text = node('div');
+    const row = node('div', null, 'row plain' + (item.id === current.landscapeId ? ' current' : '')), text = node('div');
     text.append(node('b', item.name), ' ', node('span', item.typeLabel, 'meta'),
       node('div', [item.systems.length ? item.systems.join(' → ') : 'No systems yet', item.production.length ? 'production ' + item.production.join(', ') : '',
         item.connected ? '✓ connected' : 'not connected yet'].filter(Boolean).join(' · '), 'meta'));

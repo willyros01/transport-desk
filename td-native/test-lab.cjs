@@ -125,6 +125,13 @@ async function layoutProblems(page, fit) {
       if (/(auto|scroll)/.test(style.overflowY + style.overflowX) && (element.scrollHeight > element.clientHeight + 1 || element.scrollWidth > element.clientWidth + 1)) out.push('inner scroll box: ' + element.tagName + '#' + element.id);
       if (element.getBoundingClientRect().right > innerWidth + 1) out.push('cut off on the right: ' + element.tagName + (element.id ? '#' + element.id : '') + ' ' + (element.textContent || '').trim().slice(0, 30));
     }
+    // 0.5.7.3: a text column squeezed so narrow that its words break one per line (a list row laid out for a tick box
+    // it does not have) fits the window and scrolls nothing, so the checks above never saw it.
+    for (const cell of document.querySelectorAll('main .rows > .row > div')) {
+      if (!cell.getClientRects().length) continue;
+      const text = (cell.innerText || '').trim(), width = cell.getBoundingClientRect().width;
+      if (text.length > 10 && width < 70) out.push('squeezed text column (' + Math.round(width) + ' px wide): ' + text.replace(/\s+/g, ' ').slice(0, 30));
+    }
     return out;
   }, fit);
 }
