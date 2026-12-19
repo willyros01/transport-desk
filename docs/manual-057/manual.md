@@ -1,5 +1,5 @@
 ---
-title: Transport Desk 0.5.7.2
+title: Transport Desk 0.5.7.3
 subtitle: Complete Installation and Operations Manual
 ---
 
@@ -75,7 +75,7 @@ There is one Debian package (.deb) per part, for **amd64** (Intel/AMD) or **arm6
 3. Install it: `sudo apt install ./<file>.deb` (put the real file name in place of `<file>`).
 4. Open the part from the applications menu.
 
-## 2.4 Upgrading to 0.5.7.2
+## 2.4 Upgrading to 0.5.7.3
 
 Do this right after downloading the new installers. Your settings, people and history are kept, and operations do **not** pause after an upgrade from 0.5.6 or 0.5.7.
 

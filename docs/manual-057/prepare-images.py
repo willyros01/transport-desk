@@ -1,6 +1,6 @@
 """Copy the screenshots the manual uses from the test runs into docs/manual-057/images.
 
-The screenshots come from the real 0.5.7.2 app (td-native tests):
+The screenshots come from the real 0.5.7.3 app (td-native tests):
   td-native/test-results/early-look/  test-wizard-ipad, test-everyday-ipad, test-onboarding,
                                       test-desktop-ui, test-simulator-control
   td-native/test-results/             test-e2e-live.cjs with TD_GUIDE_CAPTURES=1 (guide-captures.cjs)
