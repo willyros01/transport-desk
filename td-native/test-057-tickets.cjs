@@ -36,6 +36,12 @@ const pass = text => console.log('PASS ' + text);
       const request = https.request({host: '127.0.0.1', port, path: route, method: 'POST', ca, headers: {'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(body)}}, response => { response.resume(); response.on('end', () => resolve(response.statusCode)); });
       request.on('error', reject); request.end(body); });
     pass('the ticket simulator answers on Jira 8791 and ServiceNow 8792 with its own lab CA');
+    await labAct(8791, '/lab/jira-generate', {count: '5'}); await labAct(8792, '/lab/servicenow-generate', {count: '5'});
+    const jiraList = (await labGet(8791, '/')).text, snList = (await labGet(8792, '/')).text;
+    assert(jiraList.includes('LAB-110') && jiraList.includes('Add 5 lab tickets') && /LAB-110<\/a>[^<]*<span class="st">To Do/.test(jiraList), 'Jira list: 5 more lab tickets, LAB-106 to LAB-110, To Do');
+    assert(snList.includes('CHG0030010') && snList.includes('Add 5 lab tickets'), 'ServiceNow list: 5 more change requests, up to CHG0030010');
+    assert((await jiraPage('LAB-110')).includes('LAB-110') && (await snPage('CHG0030010')).includes('CHG0030010'), 'the new lab tickets open like the others');
+    pass('the lab ticket lists show every ticket with its status, and Add 5 lab tickets adds more in Jira and ServiceNow');
 
     const engine = await browserEngine(); browser = engine.browser;
     const {ipad, phone} = engine;

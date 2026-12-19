@@ -50,6 +50,13 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&am
     'select,button{font:inherit;min-height:44px;padding:6px 12px;border-radius:8px;border:1px solid #89919a;background:#fff}button{background:#0064d9;color:#fff;border-color:#0064d9}button.reject{background:#fff;color:#aa0808;border-color:#aa0808}</style>' +
     '<header>' + escape(title.split(' · ')[0]) + ' · TD Simulator lab</header><main>' + body + '</main></html>';
   const personSelect = '<label>Act as <select name="person">' + people.map(person => '<option value="' + person.key + '">' + escape(person.name) + '</option>').join('') + '</select></label>';
+  // 0.5.7.3: more lab tickets on demand (the list page has "Add 5 lab tickets"), so the lab never runs out.
+  const TITLES = ['Pricing report update', 'Sales configuration update', 'Dictionary activation test', 'Purchase order layout', 'Month-end close fix',
+    'Credit limit check', 'Invoice output form', 'Delivery block rule', 'Tax code mapping', 'Vendor master field', 'Payment run variant',
+    'Material type setting', 'Cost center report', 'Goods receipt message', 'Billing document split', 'Sales order workflow'];
+  const title = () => TITLES[Math.floor(Math.random() * TITLES.length)];
+  const howMany = async request => Math.min(50, Math.max(1, Number(new URLSearchParams(await readBody(request)).get('count')) || 5));
+  const addForm = action => '<form method="post" action="' + action + '"><input type="hidden" name="count" value="5"><button>Add 5 lab tickets</button></form>';
   const adfText = doc => (doc?.content || []).map(block => (block.content || []).map(item => item.text || '').join('')).join('\n');
 
   // ---- Jira Cloud ---------------------------------------------------------------------------------------------
@@ -78,7 +85,14 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&am
   async function jira(request, response) {
     const url = new URL(request.url, jiraBase);
     let match;
-    if (request.method === 'GET' && url.pathname === '/') return send(response, 200, page('Jira', '<div class="card"><h1>Lab tickets</h1><ol>' + data.jira.issues.map(issue => '<li><a href="/browse/' + issue.key + '">' + issue.key + '</a> ' + escape(issue.summary) + '</li>').join('') + '</ol></div>'), 'text/html; charset=utf-8');
+    if (request.method === 'GET' && url.pathname === '/') return send(response, 200, page('Jira', '<div class="card"><h1>Lab tickets</h1><ol>' + data.jira.issues.map(issue => '<li><a href="/browse/' + issue.key + '">' + issue.key + '</a> ' + escape(issue.summary) + ' <span class="st">' + escape(issue.status) + '</span></li>').join('') + '</ol>' + addForm('/lab/jira-generate') + '</div>'), 'text/html; charset=utf-8');
+    if (request.method === 'POST' && url.pathname === '/lab/jira-generate') {
+      const count = await howMany(request);
+      let last = Math.max(100, ...data.jira.issues.map(issue => Number(issue.key.split('-')[1]) || 0));
+      for (let i = 0; i < count; i++) { last++; data.jira.issues.push({id: String(10000 + last), key: 'LAB-' + last, summary: title(), status: 'To Do', created: lab.jiraTime(), histories: [], comments: []}); }
+      save(); console.log('Lab Jira: added ' + count + ' lab tickets (up to LAB-' + last + ').');
+      response.writeHead(303, {Location: '/'}).end(); return;
+    }
     if (request.method === 'GET' && (match = /^\/browse\/([^/]+)$/.exec(url.pathname))) {
       const issue = issueOf(decodeURIComponent(match[1]));
       return issue ? send(response, 200, jiraPage(issue), 'text/html; charset=utf-8') : send(response, 404, page('Jira', '<div class="card"><h1>Issue does not exist</h1></div>'), 'text/html; charset=utf-8');
@@ -162,7 +176,18 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&am
   async function servicenow(request, response) {
     const url = new URL(request.url, snBase);
     let match;
-    if (request.method === 'GET' && url.pathname === '/') return send(response, 200, page('ServiceNow', '<div class="card"><h1>Lab change requests</h1><ol>' + data.servicenow.changes.map(change => '<li><a href="/nav_to.do?uri=' + encodeURIComponent('change_request.do?sysparm_query=number=' + change.number) + '">' + change.number + '</a> ' + escape(change.short_description) + '</li>').join('') + '</ol></div>'), 'text/html; charset=utf-8');
+    if (request.method === 'GET' && url.pathname === '/') return send(response, 200, page('ServiceNow', '<div class="card"><h1>Lab change requests</h1><ol>' + data.servicenow.changes.map(change => '<li><a href="/nav_to.do?uri=' + encodeURIComponent('change_request.do?sysparm_query=number=' + change.number) + '">' + change.number + '</a> ' + escape(change.short_description) + ' <span class="st">' + escape(change.approval) + '</span></li>').join('') + '</ol>' + addForm('/lab/servicenow-generate') + '</div>'), 'text/html; charset=utf-8');
+    if (request.method === 'POST' && url.pathname === '/lab/servicenow-generate') {
+      const count = await howMany(request);
+      let last = Math.max(30000, ...data.servicenow.changes.map(change => Number(change.number.slice(3)) || 0));
+      for (let i = 0; i < count; i++) {
+        last++; const now = lab.serviceNowTime();
+        data.servicenow.changes.push({sys_id: lab.sysId('change-' + last), number: 'CHG' + String(last).padStart(7, '0'), short_description: title(), state: '-3', approval: 'requested',
+          sys_created_on: now, sys_updated_on: now, work_notes: []});
+      }
+      save(); console.log('Lab ServiceNow: added ' + count + ' change requests (up to CHG' + String(last).padStart(7, '0') + ').');
+      response.writeHead(303, {Location: '/'}).end(); return;
+    }
     if (request.method === 'GET' && url.pathname === '/nav_to.do') {
       const target = new URL(url.searchParams.get('uri') || '', snBase), number = (target.searchParams.get('sysparm_query') || '').replace(/^number=/, '');
       const change = target.pathname === '/change_request.do' && changeOf(number);
