@@ -1,27 +1,113 @@
+
 # Transport Desk: future to-do list
 
-Items Willy has kept for later. Newest first.
+Items Willy has kept for later. Newest first. Updated 20 Dec 2026 (F-004 added, F-001 widened to the full SAP HANA
+implementation). Nothing here is to be built until Willy says so.
 
 ---
 
-## F-001: SAP HANA through CTS+ (was 0.5.7 item 16)
+## F-004: Network address changes handled automatically (no retyping, no blank window)
 
-Kept for later by: Willy (Wilfredo Rosales), 18 Dec 2026
+Kept for later by: Willy (Wilfredo Rosales), 20 Dec 2026. Willy: "there must be an automated process to detect this
+so that it is not needed to entered anymore."
 
-**What.** A landscape type "SAP HANA (CTS+)": HANA content attached as files to non-ABAP transport requests on an
-ABAP CTS system, imported into non-ABAP HANA systems (TMS application type HDBLM) from that CTS system; plus a lab
-CTS system with pretend HANA systems in TD Simulator.
+**What happened (20 Dec 2026, TD 0.5.7.3 on his Mac).** The router gave the Mac a new network address. TD Server and
+TD Client kept the old one (https://192.168.68.118:8765). TD Client's background service was running (client.log:
+"TD client 0.5.7.3 at https://192.168.68.118:8765"), but the Transport Desk window opened by "Open Transport Desk"
+stayed completely white with no message, and Safari showed only an error for that address.
+
+**Code facts found.**
+1. desktop/service.cjs `applyOtherDevices()` replaces the address only when the saved one is 127.0.0.1. When an old
+   network address is saved, ticking "Use from other devices on my network" again keeps the old address; the user
+   must untick, save, and tick again.
+2. TD-Client/setup.cjs already reads the Mac's own network name (`scutil --get LocalHostName` + ".local") as the
+   default host name, but the "other devices" choice uses the number (IP address), which can change.
+3. desktop/src-tauri/src/main.rs `open_operations` opens the address in a new window with no check and no error
+   page, so any failure to load shows a blank white window.
+
+**What to build.**
+1. **Use the computer's network name, not its number.** For other devices (iPad, phone) the browser address becomes
+   the computer's own name (Mac: LocalHostName.local; Windows: the computer name, with .local where the network
+   supports it; Linux: hostname.local where Avahi runs). This name does not change when the router hands out a new
+   number, and iPads and iPhones find it by themselves. The number stays as a fallback for networks where names do
+   not work.
+2. **Watch the address.** At every service start and once a minute while running, TD Server and TD Client check the
+   computer's current network address. If it changed: renew the server certificate from the same local root
+   certificate (so the iPad and other devices keep trusting it, nothing to reinstall), cover the name, every current
+   address, 127.0.0.1 and localhost, update TD Server and TD Client together so their addresses always match,
+   restart cleanly, and show the new address in both windows. Nothing to type.
+3. **Fix the re-tick bug** (code fact 1): ticking "Use from other devices on my network" always takes the current
+   name/address.
+4. **No blank window.** Before opening the Transport Desk window, check that the address answers over HTTPS. If it
+   does not, the window (or the control window) says plainly what is wrong and what to do: address not reachable
+   (and the current one), certificate not trusted, TD Client or TD Server not running. If a page stops loading later,
+   show the same plain message instead of white.
+5. **Tests** (GitHub only, added to the existing proven suite): change the test machine's network address and name in
+   the middle of a run and check that TD Server and TD Client follow by themselves within a minute, the certificate
+   covers the new address and is signed by the same root, an iPad-style browser reaches TD at the name and the new
+   address, and the window shows a plain message (never white) when the address cannot be reached. On Mac, Windows
+   and Linux.
+6. **Manual:** the "Use Transport Desk from an iPad" section uses the computer's name; reserving the Mac's address in
+   the router is no longer needed. Same format and wording as the current manual.
+
+**Until it is built (manual workaround).** In TD Server's window untick "Use from other devices on my network", wait
+for "Saved", tick it again; then do the same in TD Client's control window; then press "Open Transport Desk".
+
+---
+
+## F-001: SAP HANA, full implementation (was 0.5.7 item 16; widened to the full scope on 20 Dec 2026)
+
+Kept for later by: Willy (Wilfredo Rosales), 18 Dec 2026; on 20 Dec 2026 he asked for the full HANA implementation
+to be on this list.
+
+**Goal.** Transport Desk moves every kind of SAP HANA change the way companies move them today, with the same
+request, approval, import and evidence flow as ABAP transports, and the TD Simulator has a lab for each kind.
+
+**Where TD stands in 0.5.7.3.**
+- HANA content carried inside ABAP transports (HTA and HTA for HDI) is handled: TD imports the ABAP transport and,
+  when the HANA deployment step (logged under step R) fails, says so plainly ("HANA deployment step failed in ... ask
+  SAP Basis to check the HANA deployment log"). The simulator has HANA lab transports.
+- SAP BTP Cloud Transport Management (cTMS) landscapes are supported (0.5.7.1): MTA files through nodes in delivery
+  order.
+- Not done: native SAP HANA through CTS+ (no ABAP carrier), and HANA-specific handling in cTMS.
+
+**What the full implementation covers.**
+1. **Native SAP HANA through CTS+.** A landscape type "SAP HANA (CTS+)": HANA content attached as files to non-ABAP
+   transport requests on an ABAP CTS system, imported into non-ABAP HANA systems (TMS application type HDBLM) from
+   that CTS system. Kinds to cover, each confirmed against a real system first:
+   a. SAP HANA XS classic delivery units (HANA repository content).
+   b. SAP HANA XS advanced / HDI content delivered as MTA archives (MTAR) through CTS+.
+2. **SAP HANA through SAP BTP Cloud Transport Management.** HANA Cloud HDI containers and XS advanced apps deployed
+   as MTAs through cTMS nodes, using the existing cTMS connector, with HANA deployment results shown plainly.
+3. **HANA content inside ABAP transports (HTA).** Keep what works; add plain evidence of the HANA deployment step on
+   the transport (object list, deployment result) and confirm the step letter and log header on a real system (see
+   F-003).
+4. **Requests, approval and evidence.** HANA requests appear for requesters, approvers (email, In TD, ticket) and the
+   mover exactly like ABAP ones; import history, reports (Excel and CSV) and return-code meanings cover HANA
+   deployments, including "RC 4 can mean nothing was deployed".
+5. **Authorizations.** Add rows to the technical user's authorization matrix for CTS+ and non-ABAP queues and imports
+   on the CTS system, and for cTMS service keys; mark what SAP Basis must confirm by trace (STAUTHTRACE).
+6. **TD Simulator lab.** A lab CTS system with pretend HANA systems (XS classic and XS advanced/HDI), non-ABAP queues,
+   attached files, realistic transport directory files and step logs in SAP's real format (with F-003's header), and
+   HANA in the lab cTMS. Simulator-only setup stays on the Simulator screen, never in TD itself.
+7. **Manual and quick starts.** A HANA chapter for the lab and for real SAP, in the same format and wording as the
+   current manual.
+8. **Tests** (GitHub only, added to the existing proven suite) for each kind above: request, approve, import, failed
+   deployment with a plain message, evidence and reports.
 
 **Why it is not built yet.** The research for 0.5.7 (docs/research-hana-btp.md on branch td057-research, part C)
 found no public SAP documentation of an RFC interface an outside program may use to read or import a non-ABAP
 (HDBLM) import queue. Building it now would mean guessing SAP functions, which TD never does.
 
-**Before building, investigate how it is done today** on a real CTS+ system:
+**Before building, investigate how it is done today** on a real CTS+ system (and for each kind above):
 1. Which RFC-enabled function modules read and import a non-ABAP queue (and their parameters and S_RFC groups).
-2. The E071 object type of a CTS+ attached file.
-3. The TMS deploy method of an HDBLM system, and whether it uses CTSDEPLOY.
+2. The E071 object type of a CTS+ attached file (delivery unit, MTAR).
+3. The TMS deploy method of an HDBLM system (and of an XS advanced system), and whether it uses CTSDEPLOY.
 4. TPALOG rows for a non-ABAP target (TRCLI value, deployment step code); RC 4 can mean "nothing deployed".
 5. The authorizations the CTS system's technical user needs for non-ABAP queues and imports.
+6. How HANA Cloud HDI deployments report their result through cTMS (status values, logs).
+
+---
 
 ## F-002 Simulator: BW transport directory at the same level as ERP
 
@@ -34,4 +120,5 @@ password once. (Willy, 18 Dec 2026: ideal, but not redone in 0.5.7.2 to save bui
 
 **What.** HANA content (HTA) deployment is now logged under the XPRA step (R) header "EXECUTION OF REPORTS AFTER PUT".
 A real log posted online shows the header "deployment of SAP HANA(R) repository objects" (message ETP193). Use that
-header text; keep the step letter until SAP's letter for it is confirmed. (Willy, 18 Dec 2026: deferred with F-002.)
+header text; keep the step letter until SAP's letter for it is confirmed. (Willy, 18 Dec 2026: deferred with F-002.
+Part of F-001 item 3 when the full HANA implementation is built.)
