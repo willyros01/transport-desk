@@ -133,7 +133,7 @@ const ticketPattern = /^[A-Za-z0-9._-]{1,40}$/;
 })();
 
 // ---- Pages, menu and session --------------------------------------------------------------------------------
-const pages = ['first-start', 'sign-in', 'set-password', 'password-view', 'transports', 'schedule', 'people', 'reports', 'setup'];
+const pages = ['first-start', 'sign-in', 'set-password', 'password-view', 'transports', 'schedule', 'people', 'reports', 'backup', 'setup'];
 function showPage(name) {
   if (view === 'setup' && name !== view) { renderSequence++; shown = -1; }
   view = name;
@@ -163,6 +163,7 @@ function paintBanner(current = setup) {
 }
 async function initialize() {
   session = await api('/api/session');
+  if(session.restorePending){show($('#menu'),false);showPage('sign-in');say($('#sign-in-status'),'Restore waiting. Stop TD Simulator and TD Server, then start TD Server.','ok');show($('#local-sign-in'),false);show($('#sso-sign-in'),false);return;}
   const user = session.user, params = new URLSearchParams(location.search);
   // The organization the licence was issued to, next to the logo (nothing before a licence is activated).
   const organization = session.licensing?.activated ? session.licensing.license?.issuedTo || '' : '';
@@ -208,6 +209,7 @@ for (const button of $$('#menu button')) button.addEventListener('click', () => 
   if (target === 'people') openPeople().catch(error => say($('#people .sub'),error.message,'error'));
   if (target === 'schedule') openSchedule();
   if (target === 'reports') openReports();
+  if (target === 'backup' && session?.user?.admin) showPage('backup');
   if (target === 'setup') openSetup();
 });
 $('#banner-action').addEventListener('click', () => openSetup(3));
@@ -219,6 +221,43 @@ $('#sign-out').addEventListener('click', async () => {
   location.replace('/');
 });
 
+// Backup secrets travel over HTTPS to the server; only the encrypted archive is downloaded.
+$('#backup-export').addEventListener('submit', event => {
+  event.preventDefault(); const form=event.currentTarget,button=event.submitter;
+  busy(button,$('#backup-export-status'),'Encrypting backup…',async()=>{
+    const {password,confirmPassword}=form.elements;
+    if(password.value!==confirmPassword.value)throw Error('Enter the same backup password twice.');
+    const result=await api('/api/admin/backup/export',{mode:button.value,password:password.value});
+    const url=URL.createObjectURL(new Blob([result.archive],{type:'application/octet-stream'}));
+    const link=node('a'); link.href=url; link.download='TD-'+button.value+'-'+new Date().toISOString().slice(0,10)+'.tdbak';
+    document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    password.value=confirmPassword.value='';say($('#backup-export-status'),'Backup downloaded. Simulator '+(result.simulator?'included.':'not included.'),'ok');
+  });
+});
+let validatedBackup=null;
+const restoreForm=$('#backup-restore');
+restoreForm.addEventListener('input',()=>{validatedBackup=null;$('#backup-confirm').disabled=true;});
+restoreForm.addEventListener('submit',event=>{
+  event.preventDefault();const button=event.submitter;
+  busy(button,$('#backup-restore-status'),button.value==='validate'?'Validating backup…':'Preparing restore…',async()=>{
+    const file=restoreForm.elements.file.files[0],password=restoreForm.elements.password.value;
+    if(!file||file.size>90*1024*1024)throw Error('Choose a TD backup smaller than 90 MB.');
+    const archive=await file.text();
+    if(button.value==='validate'){
+      validatedBackup=null;$('#backup-confirm').disabled=true;
+      const info=await api('/api/admin/backup/validate',{archive,password});
+      validatedBackup={file,password};$('#backup-confirm').disabled=false;
+      say($('#backup-restore-status'),info.organization+' · '+info.mode+' · '+new Date(info.createdAt).toLocaleString()+' · Simulator '+(info.simulator?'included':'not included')+'. Validated.','ok');
+    }else{
+      if(!validatedBackup||validatedBackup.file!==file||validatedBackup.password!==password)throw Error('Validate the backup again first.');
+      if(!confirm('Replace this environment with the validated backup? All current data will be replaced. Stop TD Simulator and TD Server, then start TD Server to apply.'))return;
+      await api('/api/admin/backup/restore',{archive,password,confirm:true});
+      restoreForm.reset();validatedBackup=null;
+      say($('#backup-restore-status'),'Restore prepared. Stop TD Simulator and TD Server, then start TD Server. Sign in again after startup.','ok');
+      setTimeout(()=>{$('#backup-confirm').disabled=true;},0);
+    }
+  });
+});
 // First start: one screen, one call; both keys are checked by TD Server before anything is saved.
 $('#first-start-form').addEventListener('submit', event => {
   event.preventDefault();

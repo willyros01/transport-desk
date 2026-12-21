@@ -405,10 +405,11 @@ function showService(s) {
   const where = s.bind === '0.0.0.0' ? 'listening on all networks' : s.bind === '127.0.0.1' ? 'this computer only' : 'listening on ' + s.bind;
   const detail = s.running ? [s.url, where, component === 'client' && s.state === 'running' ? 'connected to TD Server' : '', s.pid ? 'process ' + s.pid : ''].filter(Boolean).join(' · ') : '';
   setText($('svcDetail'), detail); show($('svcDetail'), !!detail);
-  const message = s.state === 'unconfigured' ? 'Press Start to use the settings under More settings.' : s.warning || !['running', 'stopped'].includes(s.state) ? s.message || '' : '';
+  const message = s.restorePending ? 'Restore waiting. Stop TD Simulator and TD Server, then start TD Server to apply the validated backup.' : s.state === 'unconfigured' ? 'Press Start to use the settings under More settings.' : s.warning || !['running', 'stopped'].includes(s.state) ? s.message || '' : '';
   setText($('svcMessage'), message); show($('svcMessage'), !!message);
   show($('openOperations'), component === 'client' && !!s.running);
-  show($('serviceStart'), !s.running);
+  show($('initialInstall'), component==='server' && s.firstInstall===true && !s.running && !s.stoppable);
+  show($('serviceStart'), !s.running && !(component==='server' && s.firstInstall===true));
   show($('serviceStop'), !!(s.running || s.stoppable));
   show($('adminRecovery'), component === 'server' && !!s.configured);
   if(operationFailure)feedback($('svcActions'),operationFailure,true);
@@ -437,7 +438,7 @@ function serviceWindow() {
   $('serviceStop').onclick = () => act(group, 'Stopping…', async () => {
     const s = await invoke('service-stop'); showService(s);
     if (s.running) throw Error(name + ' is still running. Try Stop again.');
-    return ['Stopped.'];
+    return [s.restored?'Restore completed. '+(s.simulatorRestored?'Start TD Simulator, then TD Server.':'Start TD Server.'):'Stopped.'];
   });
   $('openOperations').onclick = () => act(group, 'Opening Transport Desk…', async () => {
     openedAddress=await window.__TAURI__.core.invoke('open_operations', {url: serviceInfo.publicOrigin})||serviceInfo.publicOrigin;
@@ -460,6 +461,30 @@ function serviceWindow() {
   $('showCertificate').onclick = () => act($('showCertificate'), 'Finding the certificate…', async () => {
     const r = await invoke('service-show-certificate');
     return [(r.shown ? 'Shown in ' + (navigator.platform.startsWith('Mac') ? 'Finder' : navigator.platform.startsWith('Win') ? 'File Explorer' : 'your file manager') + ': ' : 'The certificate file is ') + r.path];
+  });
+  $('newInstallChoice').onclick=()=>{show($('newInstallForm'),true);show($('initialRestoreForm'),false);};
+  $('restoreChoice').onclick=()=>{show($('initialRestoreForm'),true);show($('newInstallForm'),false);};
+  $('newInstallForm').addEventListener('submit',event=>{
+    event.preventDefault();const form=event.currentTarget;
+    act(sendButton(form),'Validating keys…',async()=>{await invoke('install-new',Object.fromEntries(new FormData(form)));form.reset();await refresh();feedback(group,'Installation activated. Start TD Server, then TD Client.');return ['Installation activated.'];});
+  });
+  const restore=$('initialRestoreForm');let valid=null;
+  restore.addEventListener('input',()=>{valid=null;$('initialRestoreConfirm').disabled=true;});
+  restore.addEventListener('submit',event=>{
+    event.preventDefault();const button=event.submitter,file=restore.elements.file.files[0],password=restore.elements.password.value,setupKey=restore.elements.setupKey.value;
+    act(button,button.value==='validate'?'Validating backup…':'Restoring…',async()=>{
+      if(!file||file.size>90*1024*1024)throw Error('Choose a TD backup smaller than 90 MB.');
+      const archive=await file.text();
+      if(button.value==='validate'){
+        valid=null;$('initialRestoreConfirm').disabled=true;
+        const info=await invoke('install-validate',{archive,password,setupKey});valid={file,password,setupKey};$('initialRestoreConfirm').disabled=false;
+        return ['Validated: '+info.organization+' · '+info.mode+' · Simulator '+(info.simulator?'included':'not included')];
+      }
+      if(!valid||valid.file!==file||valid.password!==password||valid.setupKey!==setupKey)throw Error('Validate the backup again.');
+      if(!confirm('Restore this environment? Stop TD Simulator before proceeding.'))return ['Restore cancelled.'];
+      const r=await invoke('install-restore',{archive,password,setupKey,confirm:true});restore.reset();valid=null;await refresh();
+      feedback(group,'Restored '+r.organization+'. '+(r.simulator?'Start TD Simulator, then ':'')+'Start TD Server.');return ['Restored.'];
+    });
   });
   $('adminRecoveryForm').addEventListener('submit', event => {
     event.preventDefault();

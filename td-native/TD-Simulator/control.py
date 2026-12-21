@@ -1,5 +1,6 @@
 """Private, authenticated loopback service management (not SAP RFC)."""
-import json, hmac, time
+import json, hmac, time, base64
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from generator import generate
 
@@ -25,6 +26,39 @@ def start_control(peer, done, token, port=8781, health=None, bw=None):
                     result={"running":True,"instances":[{"sid":s,"client":c,"port":p} for s,c,p in [("DEV","100",3300),("QAS","200",3301),("PRD","300",3302)]]}
                     if health:result["parts"]=health()
                     if bw:result["bw"]=bw.status()
+                elif self.path=="/backup" and self.command=="GET":
+                    # Only the authenticated live simulator can export its data. Never scan a real SAP directory.
+                    files={};total=0
+                    def add(name, file):
+                        nonlocal total
+                        if not file.is_file() or file.is_symlink():return
+                        data=file.read_bytes();total+=len(data)
+                        if total>40*1024*1024:raise ValueError("Simulator backup exceeds 40 MB.")
+                        files[name]=base64.b64encode(data).decode("ascii")
+                    def trans(prefix, root):
+                        marker=root/".td-simulator"
+                        if marker.is_symlink() or marker.read_text()!="TD simulator only\n":raise ValueError("Not a simulator transport directory.")
+                        add(prefix+"/.td-simulator",marker)
+                        for d in ("actlog","bin","buffer","cofiles","data","log","olddata","sapnames"):
+                            folder=root/d
+                            if folder.is_dir() and not folder.is_symlink():
+                                for file in folder.iterdir():add(prefix+"/"+d+"/"+file.name,file)
+                    from contextlib import nullcontext
+                    with peer.lock, (bw.guard if bw else nullcontext()), (bw.lock if bw else nullcontext()):
+                        folder=peer.state_file.parent
+                        for name in ("state.json","state-bw.json","tdlab-password.json","bw-landscape.json"):
+                            add(name,folder/name)
+                        # RFC password lives in the lab home, including when the custom state path is used.
+                        add("tdlab-password.json",peer.password.file)
+                        for service in ("sso","tickets","ctms"):
+                            for name in ("config.json","data.json","service-key-import.json","service-key-export-only.json"):
+                                add(service+"/"+name,folder/service/name)
+                            for name in ("root.crt","root.key","server.crt","server.key"):
+                                add(service+"/tls/"+name,folder/service/"tls"/name)
+                        root=peer.transport_store.root
+                        trans("trans",root)
+                        if (root/"domain-BW"/".td-simulator").is_file():trans("trans/domain-BW",root/"domain-BW")
+                    result={"files":files}
                 elif self.path=="/generate" and self.command=="POST":
                     length=int(self.headers.get("Content-Length","0"))
                     if not 0<length<=1024:raise ValueError("Invalid request.")

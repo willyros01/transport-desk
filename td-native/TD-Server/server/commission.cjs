@@ -108,6 +108,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
   const stepLabels = ['Connect to SAP', 'People', 'Email', 'Finish'];
   const FINISH = 3;
   function operational() {
+    if(require('./backup.cjs').isPending())return false;
     const state = load();
     return Boolean(startupPassed && require('./licensing.cjs').status().activated && state.commissioned && state.commissioned.fingerprint === fingerprint() && certificateCheck().ok);
   }
@@ -509,6 +510,16 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
     const prior = load().commissioned;
     if (!prior || startupPassed || startupRunning) { if (!prior) startup.nextAttemptAt = null; return status(); }
     startup.attempts++; startup.firstAttemptAt ||= new Date().toISOString(); startup.lastAttemptAt = new Date().toISOString(); startup.nextAttemptAt = null;
+    const restoredFile=path.join(storeRoot,'restored.json');
+    if(fs.existsSync(restoredFile)&&prior.decisions&&prior.fingerprint!==fingerprint()){
+      const current=decisions(),previous=prior.decisions;
+      if(hash({...previous,origins:current.origins})===hash(current)){
+        const state=load();state.commissioned={...prior,decisions:current,fingerprint:fingerprint()};
+        for(const proof of state.proofs||[])if(proof.fingerprint===prior.fingerprint)proof.fingerprint=state.commissioned.fingerprint;
+        if(state.validatedFingerprint===prior.fingerprint)state.validatedFingerprint=state.commissioned.fingerprint;
+        write(file,state);prior.fingerprint=state.commissioned.fingerprint;
+      }
+    }
     if (prior.fingerprint !== fingerprint()) {
       const reason = lockReason();
       startup.lastFailure = 'The setup changed after it was validated.';
@@ -531,7 +542,7 @@ function createCommission({mail, auth, publicOrigin, serverOrigin, certificate, 
       const failed = result.checks.filter(check => !check.passed);
       if (failed.length) throw error(503, failed.map(check => check.label + ': ' + check.detail).join(' '));
       if (result.fingerprint !== load().commissioned?.fingerprint) throw error(409, 'The setup changed during the startup checks: ' + changes(load().commissioned?.decisions, decisions()).join(' '));
-      startupPassed = true; startup.lastFailure = null;
+      startupPassed = true; startup.lastFailure = null; fs.rmSync(path.join(storeRoot,'restored.json'),{force:true});
       console.log('Startup checks passed; operations are available.');
     } catch (failure) {
       startup.lastFailure = failure.message;

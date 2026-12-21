@@ -25,6 +25,7 @@ for (const stream of [process.stdout, process.stderr]) {
 }
 process.env.TRANSPORT_DESK_REQUEST_DIR = path.join(root, 'data');
 if (configuration.vaultBackend) process.env.TD_VAULT_BACKEND = configuration.vaultBackend;
+if(component!=='client'&&(fs.existsSync(path.join(root,'td-restore.pending'))||fs.existsSync(path.join(root,'td-restore.journal')))) await require('./server/backup.cjs').applyPending();
 const savedEnvironment = component === 'client' ? {} : require('./server/vault.cjs').open().serviceEnvironment || {};
 const sharedEnv = () => ({...savedEnvironment, ...process.env, TD_PUBLIC_ORIGIN: configuration.publicOrigin,
   TD_NETWORK_MODE:configuration.networkMode||'manual',TD_NETWORK_FALLBACK:configuration.networkFallback||'',

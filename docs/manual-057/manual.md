@@ -1,5 +1,5 @@
 ---
-title: Transport Desk 0.5.7.4
+title: Transport Desk 0.5.7.5
 subtitle: Complete Installation and Operations Manual
 ---
 
@@ -75,7 +75,7 @@ There is one Debian package (.deb) per part, for **amd64** (Intel/AMD) or **arm6
 3. Install it: `sudo apt install ./<file>.deb` (put the real file name in place of `<file>`).
 4. Open the part from the applications menu.
 
-## 2.4 Upgrading to 0.5.7.4
+## 2.4 Upgrading to 0.5.7.5
 
 Do this right after downloading the new installers. Your settings, people and history are kept, and operations do **not** pause after an upgrade from 0.5.6 or 0.5.7.
 
@@ -96,7 +96,7 @@ Do this right after downloading the new installers. Your settings, people and hi
    - Ubuntu: the file `vault-key` in TD Server's `data` folder. Back it up together with the data folder.
 5. In a lab, start TD Simulator first. Open TD Server and press **Start**, then TD Client and press **Start**.
 
-**What 0.5.7.4 adds:** TD Server and TD Client automatically follow a changing local network address, without replacing the existing trusted root certificate. See section 5.
+**What 0.5.7.5 adds:** TD Server and TD Client automatically follow a changing local network address, without replacing the existing trusted root certificate. See section 5.
 
 **What 0.5.7 adds to an upgraded installation:**
 
@@ -1032,3 +1032,17 @@ These points cannot be proven with the TD Simulator. They must be confirmed on t
 4. **Queue comparison:** TD's import queues match STMS during commissioning, for every landscape.
 5. **Release in TD** (if used): BAPI_CTREQUEST_RELEASE releases the tasks and the request as expected, with S_TRANSPRT ACTVT 43, confirmed by trace.
 6. **SAP BTP:** the service key's plan allows imports, and each importing person's BTP user appears in Cloud Transport Management's log.
+
+
+# Backup & Restore (Administrator)
+
+1. Sign in to TD Client as an administrator and select **Backup & Restore** beside Reports.
+2. Enter and confirm a strong backup password (12–256 characters). Choose **Export Configuration** to save settings, users, roles, local password hashes, SAP and BTP connection credentials, SSO, email and schedules, without transport request history. Choose **Export Complete Environment** to include transport history, audit records and the authenticated running local TD Simulator (if one is running).
+3. Keep the downloaded .tdbak file and its password in separate safe locations. The file is password encrypted. A stopped simulator is not included; no production SAP transport directory is copied.
+4. For an already licensed installation, select **Restore Backup**, choose the file and enter its password. Select **Validate Backup** and check the organization, scope, date and simulator inclusion. Only a backup with the same valid license is accepted. Restore replaces the current TD data, including local credentials, with the selected backup. An automatic rollback copy remains in the private runtime folder.
+5. Select **Restore** and confirm. Stop TD Simulator first (if running), then stop TD Server; the server applies the staged restore when stopped or at its next startup. If the backup included the simulator, start TD Simulator first after the restore has been applied, then start TD Server and open TD Client. Sign in with the restored account.
+6. For a fresh installation, open **TD Server** on the destination computer. Choose **Restore backup** instead of **New installation**. Select the .tdbak file, enter its password and the matching Owner-issued administrator setup key; validate, then restore. The signed license is restored from the archive and is verified against the embedded Owner public authority. No private Owner signing key is copied.
+7. Confirm the destination network configuration, start the restored components in the normal order, and wait for the startup checks. The restored simulator uses its own private transport folder; real SAP transport directories are not modified. The target machine keeps its own TD HTTPS certificates and OS key store. Trust the new TD root certificate on client devices if necessary. External service callback URLs, destination-dependent IP addresses, SNC libraries, external environment variables, and company-managed credentials may require adjustment. Check SAP, email, SSO and BTP connectivity.
+8. Automatic imports are suspended after restoration. Check the restored queues, request history and schedules before re-enabling automatic imports. Stop the old TD instance before using the restored one to avoid duplicate imports. Keep the original backup until the new environment is validated.
+
+The backup uses a versioned, operating-system-independent encrypted file format. The 0.5.7.5 backup supports archives up to approximately 86 MB; large environments must retain independent system backups. Simulator data is only available when TD Server and the running simulator share the local simulator control service. The archive never includes actual SAP transport files, OS-specific vault keys, the server TLS private key, or active browser sessions.

@@ -10,7 +10,7 @@ function openOnDesktop(target,reveal=false){
 }
 async function main(){
  const action=process.argv[2],body=JSON.parse(fs.readFileSync(0,'utf8')||'{}');
- if(action==='inspect')return {component,home:os.homedir(),version:'0.5.7.4'};
+ if(action==='inspect')return {component,home:os.homedir(),version:'0.5.7.5'};
  if(component==='simulator'){
    const sim=require('./simulator.cjs');
    if (['sso-status','sso-setup','sso-switch','sso-secret','sso-rotate','sso-end-sessions','sso-user'].includes(action)) {
@@ -35,6 +35,7 @@ async function main(){
  }
  if(['server','client'].includes(component)){
    const service=require('./service.cjs');
+   if(['install-new','install-validate','install-restore'].includes(action)&&component==='server')return service.firstInstall(body,action.slice(8));
    if(action==='service-defaults')return service.defaults();
    if(action==='service-status')return service.status();
    if(action==='operations-address')return service.operationsAddress();

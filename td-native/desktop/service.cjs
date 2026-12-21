@@ -182,14 +182,15 @@ function reason(result){
 
 // ---- status -------------------------------------------------------------------------------
 async function status(){
+ const initial=component==='server'?{firstInstall:!fs.existsSync(path.join(root,'data','activation.json')),restorePending:fs.existsSync(path.join(root,'td-restore.pending'))}:{};
  const c=config();
  const processes=ourProcesses();
  if(!c){
-  if(processes.length)return {configured:false,running:false,state:'leftover',stoppable:true,processes,message:Name+' is running without a configuration (process '+processes[0].pid+'). Press Stop.'};
-  return {configured:false,running:false,state:'unconfigured',message:'Configuration required'};
+  if(processes.length)return {...initial,configured:false,running:false,state:'leftover',stoppable:true,processes,message:Name+' is running without a configuration (process '+processes[0].pid+'). Press Stop.'};
+  return {...initial,configured:false,running:false,state:'unconfigured',message:'Configuration required'};
  }
  const listen=listenOf(c),url=addressOf(c);
- const base={configured:true,url,publicOrigin:c.publicOrigin,serverUrl:c.serverUrl,networkFallback:c.networkFallback,networkMode:c.networkMode,bind:listen.bind,port:listen.port,processes,stoppable:processes.length>0};
+ const base={...initial,configured:true,url,publicOrigin:c.publicOrigin,serverUrl:c.serverUrl,networkFallback:c.networkFallback,networkMode:c.networkMode,bind:listen.bind,port:listen.port,processes,stoppable:processes.length>0};
  const at=(p)=>{const l=p.listening[0];return l?' on '+l.address+' port '+l.port:''};
  const result=await probe(c,{listen});
  if(result.ok){
@@ -241,6 +242,14 @@ async function stopProcesses(processes){
  const recordPath=path.join(root,'processes',component+'.json');
  try{if(!alive(JSON.parse(fs.readFileSync(recordPath)).pid))fs.rmSync(recordPath)}catch{}
 }
+async function finishStop(s){
+ if(component==='server'&&s.restorePending){
+  process.env.TRANSPORT_DESK_REQUEST_DIR=path.join(root,'data');
+  const c=config();if(c?.vaultBackend)process.env.TD_VAULT_BACKEND=c.vaultBackend;
+  const result=await require(path.join(application,'server','backup.cjs')).applyPending();
+  return {...await status(),restored:!!result,simulatorRestored:!!result?.simulator};
+ }return s;
+}
 async function stop(){
  const restarting=readRecord();
  if(restarting?.launcher&&restarting.entry&&path.resolve(restarting.entry)===path.resolve(expected)&&
@@ -252,12 +261,12 @@ async function stop(){
  if(!processes.length){
   const s=await status();
   if(s.running||s.state==='other-td')throw Error(s.state==='other-td'?s.message:'The running service is not managed by this installation.');
-  return s;
+  return finishStop(s);
  }
  await stopProcesses(processes);
  const s=await status();
  if(s.running||s.state==='other-td')throw Error('This installation stopped, but a different service is still responding at '+s.url+'.');
- return s;
+ return finishStop(s);
 }
 
 // ---- configure ----------------------------------------------------------------------------
@@ -382,4 +391,27 @@ async function recoverAdministrator(input) {
   require(path.join(server, 'identities.cjs')).setPassword(identity.id, input.password);
   return {userId: identity.id};
 }
-module.exports={defaults,status,configure,start,stop,recoverAdministrator,operationsAddress};
+// First installation is a local TD Server action, never a remote unauthenticated restore endpoint.
+async function firstInstall(input,action){
+ if(component!=='server')throw Error('Use TD Server on the server computer.');
+ if(ourProcesses().length)throw Error('Stop TD Server before initial installation or restore.');
+ const c=config();
+ process.env.TRANSPORT_DESK_REQUEST_DIR=path.join(root,'data');
+ if(c?.vaultBackend)process.env.TD_VAULT_BACKEND=c.vaultBackend;
+ const server=path.join(application,'server'), licensing=require(path.join(server,'licensing.cjs'));
+ if(licensing.status().activated||fs.existsSync(path.join(root,'data','activation.json')))throw Error('Installation already has a license. Use Backup & Restore in TD Client.');
+ const backup=require(path.join(server,'backup.cjs'));
+ if(action==='validate'||action==='restore'){
+  const p=backup.decode(input.archive,input.password);const info=backup.authorize(p,{fresh:true,setupKey:input.setupKey});
+  if(action==='validate')return info;
+  if(input.confirm!==true)throw Error('Confirm restore first.');
+  backup.stage(p,{fresh:true,setupKey:input.setupKey});await backup.applyPending();return {restored:true,...info};
+ }
+ if(action!=='new')throw Error('Unknown installation action.');
+ if(backup.isPending())throw Error('A restore is waiting. Apply it before a new installation.');
+ const model=require(path.join(server,'model.cjs')),access=require(path.join(server,'access.cjs'));
+ model.initialize();access.initializeAccess();
+ const auth=await require(path.join(server,'auth.cjs')).createAuth(c?.publicOrigin||'https://127.0.0.1:8765',access.accounts);
+ return auth.firstStart({headers:{},socket:{remoteAddress:'local-desktop'}},{appendHeader(){}},input);
+}
+module.exports={defaults,status,configure,start,stop,recoverAdministrator,operationsAddress,firstInstall};

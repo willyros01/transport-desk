@@ -75,15 +75,21 @@ function open() {
   cipher.setAuthTag(Buffer.from(data.tag, 'base64'));
   return JSON.parse(Buffer.concat([cipher.update(Buffer.from(data.content, 'base64')), cipher.final()]).toString('utf8'));
 }
-function save(value) {
+function seal(value, aad = 'TransportDesk vault v1') {
   cachedKey ??= vaultKey();
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', cachedKey, nonce);
-  cipher.setAAD(Buffer.from('TransportDesk vault v1'));
+  cipher.setAAD(Buffer.from(aad));
   const content = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()]);
-  write(vaultFile, {version: 1, nonce: nonce.toString('base64'), content: content.toString('base64'),
-    tag: cipher.getAuthTag().toString('base64')});
+  return {version: 1, nonce: nonce.toString('base64'), content: content.toString('base64'), tag: cipher.getAuthTag().toString('base64')};
 }
+function unseal(data, aad = 'TransportDesk vault v1') {
+  cachedKey ??= vaultKey();
+  const cipher = createDecipheriv('aes-256-gcm', cachedKey, Buffer.from(data.nonce, 'base64'));
+  cipher.setAAD(Buffer.from(aad)); cipher.setAuthTag(Buffer.from(data.tag, 'base64'));
+  return JSON.parse(Buffer.concat([cipher.update(Buffer.from(data.content, 'base64')), cipher.final()]));
+}
+function save(value) { write(vaultFile, seal(value)); }
 function prepareServiceKey() {
   if (process.platform !== 'darwin') return;
   cachedKey ??= vaultKey();
@@ -100,4 +106,4 @@ function saveServiceEnvironment() {
     /^TD_(?:SIM_|OIDC_|DIRECTORY_|RFC_|JCO_|SMTP_|IMAP_|ICLOUD_|GRAPH_|WORKSPACE_|MAIL_GATEWAY|JAVA$)/.test(key)));
   save(current);
 }
-module.exports = {open, save, prepareServiceKey, saveServiceEnvironment};
+module.exports = {open, save, seal, unseal, prepareServiceKey, saveServiceEnvironment};

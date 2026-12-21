@@ -13,6 +13,7 @@ const {timingSafeEqual,randomUUID} = require('node:crypto');
 
 const override = require('./override.cjs');
 const licensing = require('./licensing.cjs');
+const backup = require('./backup.cjs');
 const {createCommission} = require('./commission.cjs');
 const plain = require('./plain.cjs');
 const landscapes = require('./landscapes.cjs');
@@ -558,6 +559,7 @@ async function start() {
       .map(id => ({transportId: id, description: released.get(id).description || '', releasedAt: released.get(id).releasedAt || null,
         releasedClock: plain.clock(released.get(id).releasedAt), routeId: route.id, routeLabel: plain.routeLabel(route), forceOnly: Boolean(route.forceOnly), landscapeId: model.landscapeIdOf(route)})));
   }
+  let backupBusy=false;
   const web = http.createServer(tls, async (request, response) => {
     try {
       const raw = request.url;
@@ -577,8 +579,9 @@ async function start() {
         return;
       }
       if (method === 'GET' && route === '/api/health') {
-        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.5.7.4', operational: commission.operational()});
+        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.5.7.5', operational: commission.operational(), restorePending: backup.isPending()});
       }
+      if (backup.isPending() && route !== '/api/session') throw model.error(423, 'Restore is waiting. Stop TD Server and TD Simulator, then start TD Server to apply it.');
       if (method === 'GET' && route === '/auth/silent') {
         try {
           if (!await auth.begin(response, returnTo, {silent: true}))
@@ -601,7 +604,7 @@ async function start() {
         return json(response, 200,
           {mode: auth.mode, localLoginAvailable: !user && await auth.localLoginAvailable(),
             ssoAvailable: !user && await auth.ssoAvailable(), ssoConfigured: auth.hasSso, ssoButton: auth.hasSso ? plain.signInLabel(require('./sso-config.cjs').settings().issuer) : '',
-            bootstrapRequired: access.bootstrapRequired(), licensing: licensing.status(),
+            bootstrapRequired: access.bootstrapRequired(), licensing: licensing.status(), restorePending: backup.isPending(),
             user: user ? {id: user.id, name: user.name, admin: user.admin, authType: user.authType, sapUserId: user.sapUserId, permissions: user.permissions, approvalChannel: inTdSomewhere(user)} : null});
       }
       const reviewAssets = {'/api/batch-review':['batch-review.html','text/html'],
@@ -625,8 +628,14 @@ async function start() {
       if (method === 'POST' && !worker && request.headers.origin !== publicOrigin) {
         throw model.error(403, 'The request origin was rejected.');
       }
+      if (route.startsWith('/api/admin/backup/')) {
+        licensing.assertActivated();
+        const actor=auth.session(request)?.user;
+        if(!actor)throw model.error(401,'Sign in to continue.');
+        if(!actor.admin)throw model.error(403,'Administrator access required.');
+      }
       // Certificate files (0.5.7: sign-in service CA, certificate for people's devices, ticket service CA) need a larger body.
-      const data = method === 'POST' ? await body(request, route.startsWith('/api/admin/tickets') ? 131072 : ['/api/admin/sso-setup', '/api/admin/device-certificate'].includes(route) ? 65536 : 8192) : null;
+      const data = method === 'POST' ? await body(request, route.startsWith('/api/admin/backup/') ? Math.ceil(backup.LIMIT*4/3)+65536 : route.startsWith('/api/admin/tickets') ? 131072 : ['/api/admin/sso-setup', '/api/admin/device-certificate'].includes(route) ? 65536 : 8192) : null;
       if (method === 'POST' && route === '/auth/first-start') return json(response, 201, await auth.firstStart(request, response, data));
       licensing.assertActivated();
       if (method === 'POST' && ['/api/batch-review', '/api/batch-review/submit'].includes(route)) {
@@ -658,6 +667,22 @@ async function start() {
       const identity = auth.session(request);
       const user = identity?.user;
       if (!user) throw model.error(401, 'Sign in to continue.');
+      if (method === 'POST' && route.startsWith('/api/admin/backup/')) {
+        if (!user.admin) throw model.error(403, 'Administrator access required.');
+        if (backupBusy) throw model.error(409, 'Another backup operation is running.');
+        const idle=()=>{if(scheduler.running||pendingOverlap.size||refreshInFlight||model.snapshot().operations?.some(o=>o.status==='Dispatching'))throw model.error(409,'Wait until SAP activity has finished, then try again.');};
+        backupBusy=true;
+        try {
+          if(route.endsWith('/export')) { idle();return json(response,200,await backup.create(data.mode,data.password,idle)); }
+          const p=backup.decode(data.archive,data.password);
+          if(route.endsWith('/validate')) return json(response,200,backup.authorize(p));
+          if(route.endsWith('/restore')) {
+            if(data.confirm!==true)throw model.error(400,'Confirm replacement of the current environment.');
+            idle();return json(response,200,{...backup.stage(p),restorePending:true});
+          }
+          throw model.error(404,'Backup endpoint not found.');
+        } finally {backupBusy=false;}
+      }
       if (method === 'POST' && route === '/auth/password') return json(response, 200, auth.changePassword(request, response, data));
       if (method === 'GET' && route === '/api/setup') {
         if (user.admin) return json(response, 200, {...commission.status(), certificateRenewal: certificateStatus});
@@ -923,7 +948,7 @@ async function start() {
   web.requestTimeout = 30_000;
   web.headersTimeout = 15_000;
   web.listen(port, process.env.TD_SERVER_BIND || '127.0.0.1', () => {
-    console.log('TD server 0.5.7.4 listening at ' + serverOrigin);
+    console.log('TD server 0.5.7.5 listening at ' + serverOrigin);
     // A failed SAP refresh must not stop the startup checks: they retry on their own schedule.
     (async()=>{if(require('./sap-connection.cjs').configuration().host)await refreshBackend().catch(e=>console.error('SAP refresh at start:',e.message));await commission.startup();})().catch(e=>console.error('Startup check:',e.message));
     console.log('Next automatic import:',schedule.upcoming||'none');

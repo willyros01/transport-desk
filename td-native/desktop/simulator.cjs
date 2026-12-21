@@ -175,6 +175,7 @@ async function stop(){
 function prepareTransportDirectory(){
  const target=process.platform==='win32'?'C:\\usr\\sap\\trans':process.platform==='darwin'?'/usr/local/sap/trans':'/usr/sap/trans';
  if(process.env.TD_LAB_TRANS_DIR)return process.env.TD_LAB_TRANS_DIR;
+ const restored=path.join(root,'trans');if(fs.existsSync(path.join(restored,'.td-simulator')))return restored;
  if(fs.existsSync(target))return target;
  try{fs.mkdirSync(target,{recursive:true,mode:0o700});return target}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e}
  if(process.platform==='win32')throw Error('Create C:\\usr\\sap\\trans with administrator permission and grant your account access, then retry.');

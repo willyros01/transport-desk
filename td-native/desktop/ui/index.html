@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Transport Desk</title><link rel="stylesheet" href="style.css"><script defer src="qr.js"></script><script defer src="app.js"></script>
-<header class="shell"><img src="td-approved-logo.png" alt="Transport Desk"><h1 id="title">Transport Desk</h1><span class="top-right">0.5.7.4 · <button id="textSize" type="button" class="link" aria-label="Text size">A</button></span></header>
+<header class="shell"><img src="td-approved-logo.png" alt="Transport Desk"><h1 id="title">Transport Desk</h1><span class="top-right">0.5.7.5 · <button id="textSize" type="button" class="link" aria-label="Text size">A</button></span></header>
 <main>
 <p id="notice" role="status">Checking application…</p>
 <section id="owner" hidden><h2>Owner licensing</h2><p id="status"></p>
@@ -91,6 +91,21 @@
   <p id="svcDetail" class="meta" hidden></p>
   <p id="svcMessage" class="meta warn" hidden></p>
   <div id="svcActions" class="actions"><button id="openOperations" type="button" class="btn" hidden>Open Transport Desk</button><button id="serviceStart" type="button" class="btn" hidden>Start</button><button id="serviceStop" type="button" class="btn2" hidden>Stop</button></div>
+ </div>
+ <div id="initialInstall" class="card" hidden>
+  <h2>Install Transport Desk</h2><p>Choose a new installation or restore an existing TD backup.</p>
+  <div class="actions"><button type="button" id="newInstallChoice" class="btn">New installation</button><button type="button" id="restoreChoice" class="btn2">Restore backup</button></div>
+  <form id="newInstallForm" hidden autocomplete="off">
+   <label>License key<textarea name="licenseKey" required></textarea></label>
+   <label>Administrator setup key<textarea name="setupKey" required></textarea></label>
+   <label>SAP login name<input name="login" maxlength="12" required></label><label>Email<input name="email" type="email" required></label>
+   <label>Administrator password<input name="password" type="password" minlength="12" required></label><button type="submit" class="btn">Activate and create administrator</button>
+  </form>
+  <form id="initialRestoreForm" hidden autocomplete="off">
+   <label>Backup file<input name="file" type="file" accept=".tdbak" required></label><label>Backup password<input name="password" type="password" required></label>
+   <label>Administrator setup key issued with the backup license<textarea name="setupKey" required></textarea></label>
+   <div class="actions"><button type="submit" value="validate" class="btn">Validate Backup</button><button id="initialRestoreConfirm" type="submit" value="restore" class="btn2" disabled>Restore</button></div>
+  </form>
  </div>
  <div class="card">
   <label class="tick"><input type="checkbox" id="otherDevices"> Use from other devices on my network (iPad, phone)</label>
