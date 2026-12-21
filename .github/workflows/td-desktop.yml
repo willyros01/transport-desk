@@ -76,10 +76,10 @@ jobs:
           node test-e2e-live.cjs
           node test-wizard-ipad.cjs
           node test-everyday-ipad.cjs
-          node test-057-landscapes.cjs
+          timeout 12m node test-057-landscapes.cjs
           node test-057-schedule.cjs
           node test-057-small.cjs
-          node test-057-tickets.cjs
+          timeout 10m node test-057-tickets.cjs
           node test-057-network.cjs
       - name: Regenerate large-print manuals and quick starts
         working-directory: td-native

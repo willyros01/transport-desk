@@ -24,12 +24,13 @@ const step = text => console.log(text);
   const baseline = fs.mkdtempSync(path.join(os.tmpdir(), 'td-baseline-0565-'));
   // GitHub checks out only the newest commit: fetch the baseline commit when it is missing.
   execFileSync('sh', ['-c', 'git -C "$0" cat-file -e ' + BASELINE + '^{commit} 2>/dev/null || git -C "$0" fetch --quiet --depth=1 origin ' + BASELINE, path.resolve(__dirname, '..')]);
-  execFileSync('sh', ['-c', 'git -C "$1" archive ' + BASELINE + ' td-native/TD-Server | tar -x -C "$0"', baseline, path.resolve(__dirname, '..')]);
+  execFileSync('sh', ['-c', 'git -C "$1" archive ' + BASELINE + ' td-native/TD-Server td-native/desktop/service.cjs | tar -x -C "$0"', baseline, path.resolve(__dirname, '..')]);
   const baselineServer = path.join(baseline, 'td-native', 'TD-Server');
   for (const part of ['server', 'shared']) fs.cpSync(path.join('TD-Server', part, 'node_modules'), path.join(baselineServer, part, 'node_modules'), {recursive: true});
   try {
     step('TD 0.5.7 landscapes: upgrade, BW landscape, per-landscape roles and schedule');
     lab = await startLab({name: 'landscapes', origin, serverUrl, smtpPort, mailAddress, generate: 20, serverSource: baselineServer,
+      serverServiceSource: path.join(baseline, 'td-native', 'desktop', 'service.cjs'),
       env: {TD_SCHEDULER_MS: '3000', TD_LAB_BW: '1'}});
     const engine = await browserEngine(); browser = engine.browser;
     const {ipad, phone} = engine;
@@ -96,6 +97,7 @@ const step = text => console.log(text);
     const licence = fs.readFileSync(path.join(app, 'server', 'license-public.json'));
     fs.rmSync(app, {recursive: true, force: true});
     fs.cpSync('TD-Server', app, {recursive: true});
+    fs.copyFileSync('desktop/service.cjs', path.join(lab.worker, 'service.cjs'));
     fs.writeFileSync(path.join(app, 'server', 'license-public.json'), licence);
     assert(lab.service(lab.worker, 'start').running, 'TD Server 0.5.7 runs');
     const dataRoot = path.join(lab.home, '.transportdesk-cs', 'data');
@@ -532,3 +534,4 @@ const step = text => console.log(text);
     fs.rmSync(baseline, {recursive: true, force: true});
   }
 })();
+

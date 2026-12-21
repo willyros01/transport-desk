@@ -10,7 +10,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const passphrase = 'test-owner-passphrase-123', labPassword = 'test-only-pass', controlToken = 'test-only-control-token';
 const gatewayToken = 'test-only-gateway-token-'.padEnd(48, 'Y');
 
-async function startLab({name, origin, serverUrl, smtpPort, mailAddress, smtpSecret = null, generate = 0, env: extraEnv = {}, serverSource = 'TD-Server'}) {
+async function startLab({name, origin, serverUrl, smtpPort, mailAddress, smtpSecret = null, generate = 0, env: extraEnv = {}, serverSource = 'TD-Server', serverServiceSource = 'desktop/service.cjs'}) {
   const tmp = fs.mkdtempSync(path.join(fs.realpathSync.native(process.env.RUNNER_TEMP || os.tmpdir()), 'td-' + name + '-'));
   const home = path.join(tmp, 'home'); fs.mkdirSync(home);
   const python = path.resolve('TD-Simulator/.venv/bin/python');
@@ -19,6 +19,8 @@ async function startLab({name, origin, serverUrl, smtpPort, mailAddress, smtpSec
   env.NODE_EXTRA_CA_CERTS = path.join(tmp, 'smtp-cert.pem');
   const stage = (component, src) => { const p = path.join(tmp, component); fs.mkdirSync(p); fs.cpSync(src, path.join(p, 'application'), {recursive: true}); for (const f of ['control.cjs', 'service.cjs']) fs.copyFileSync('desktop/' + f, path.join(p, f)); fs.writeFileSync(path.join(p, 'COMPONENT'), component); return p; };
   const owner = stage('owner', 'TD-Owner'), worker = stage('server', serverSource), client = stage('client', 'TD-Client');
+  // An upgrade starts the historic server with its matching desktop controller.
+  fs.copyFileSync(serverServiceSource, path.join(worker, 'service.cjs'));
   const control = (action, input = {}) => JSON.parse(execFileSync(process.execPath, [path.join(owner, 'control.cjs'), action], {input: JSON.stringify(input), env, encoding: 'utf8', timeout: 60000}));
   const service = (p, fn, arg) => JSON.parse(execFileSync(process.execPath, ['-e', 'Promise.resolve(require("./service.cjs").' + fn + '(' + JSON.stringify(arg) + ')).then(x=>console.log(JSON.stringify(x))).catch(e=>{console.error(e);process.exit(1)})'], {cwd: p, env, encoding: 'utf8', timeout: 90000}));
   const lab = {tmp, home, env, owner, worker, client, service, origin, serverUrl, mailAddress, gatewayToken, labPassword, messages: [], pending: new Set(), sim: null, smtp: null, simOut: ''};
@@ -37,6 +39,15 @@ async function startLab({name, origin, serverUrl, smtpPort, mailAddress, smtpSec
   };
   lab.stopSimulator = async () => { if (lab.sim && lab.sim.exitCode === null) { const exit = new Promise(resolve => lab.sim.once('exit', resolve)); lab.sim.kill('SIGTERM'); await exit; } };
   lab.stateFile = path.join(tmp, 'state.json');
+  lab.stop = async browser => {
+    if (browser) await browser.close().catch(() => {});
+    for (const p of [client, worker]) try { service(p, 'stop'); } catch {}
+    lab.smtp?.close();
+    await Promise.allSettled([...lab.pending]);
+    await lab.stopSimulator();
+    fs.rmSync(tmp, {recursive: true, force: true});
+  };
+  try {
   await lab.startSimulator();
   if (generate) assert.equal((await (await lab.call('generate', {count: generate})).json()).generated, generate);
 
@@ -87,15 +98,8 @@ async function startLab({name, origin, serverUrl, smtpPort, mailAddress, smtpSec
   lab.caFile = service(client, 'defaults').serverCaCert;
   service(client, 'configure', {bind: '127.0.0.1', publicOrigin: origin, serverUrl, serverCaCert: lab.caFile}); assert(service(client, 'start').running, 'TD Client runs');
 
-  lab.stop = async browser => {
-    if (browser) await browser.close().catch(() => {});
-    for (const p of [client, worker]) try { service(p, 'stop'); } catch {}
-    lab.smtp?.close();
-    await Promise.allSettled([...lab.pending]);
-    await lab.stopSimulator();
-    fs.rmSync(tmp, {recursive: true, force: true});
-  };
   return lab;
+  } catch (error) { await lab.stop().catch(cleanupError => console.error('Lab cleanup:', cleanupError.message)); throw error; }
 }
 
 // WebKit with touch; Chromium touch emulation only where WebKit cannot be installed (never in CI).
@@ -152,3 +156,4 @@ async function noLabValues(page, label) {
 }
 
 module.exports = {startLab, browserEngine, fitsEverySize, layoutProblems, noLabValues, LAB_VALUES, sleep, labPassword, gatewayToken};
+

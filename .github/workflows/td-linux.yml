@@ -2,6 +2,13 @@ name: Linux 0.5.7.4 build and installed acceptance
 on:
   push:
     branches: [td-0574-build]
+    # Tested Linux installers need not be rebuilt for a test-harness-only repair.
+    paths:
+      - 'td-native/TD-Client/**'
+      - 'td-native/TD-Server/**'
+      - 'td-native/TD-Simulator/**'
+      - 'td-native/TD-Owner/**'
+      - 'td-native/desktop/**'
   workflow_dispatch:
 permissions:
   contents: read
