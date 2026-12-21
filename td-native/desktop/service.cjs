@@ -238,8 +238,8 @@ async function stopProcesses(processes){
   if(Date.now()>deadline)throw Error(Name+' is still shutting down. Wait a moment, then try again.');
   await sleep(200);
  }
- const record=path.join(root,'processes',component+'.json');
- try{if(!alive(JSON.parse(fs.readFileSync(record)).pid))fs.rmSync(record)}catch{}
+ const recordPath=path.join(root,'processes',component+'.json');
+ try{if(!alive(JSON.parse(fs.readFileSync(recordPath)).pid))fs.rmSync(recordPath)}catch{}
 }
 async function stop(){
  const restarting=readRecord();

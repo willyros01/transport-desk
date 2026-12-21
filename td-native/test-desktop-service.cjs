@@ -58,6 +58,7 @@ try{
  let s=service(C,'start');
  assert.equal(s.state,'running');assert(s.message.includes('listening on '+lan+' port '+P),s.message);
  assert.deepEqual(s.processes[0].listening,[{address:lan,port:P}]);
+ assert.equal(service(C,'operationsAddress').url,'https://'+lan+':'+P);
  const willyPid=s.pid;
  console.log('PASS Willy\'s setup: TD Server on this computer only, TD Client on the LAN address '+lan+', Start passes its HTTPS check');
 
@@ -121,6 +122,7 @@ try{
  service(S,'stop');
  s=service(C,'status');
  assert.equal(s.state,'server-unavailable');assert(s.message.includes('TD Server is not answering at https://127.0.0.1:'+Q),s.message);
+ assert.match(failure(C,'operationsAddress'),/TD Server is not answering/);
  service(C,'stop');
  let message=failure(C,'start');
  assert(message.includes('TD Server is not running or not answering at https://127.0.0.1:'+Q)&&message.includes('Start TD Server first'),message);

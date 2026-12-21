@@ -47,6 +47,30 @@ jobs:
           npm ci --prefix TD-Client/shared
       - name: Isolated network-change regression
         run: node test-057-network.cjs
+  network_native_check:
+    name: F-004 native Mac window compilation
+    if: ${{ !inputs.installer_trial && github.ref_name == 'td057-network-recovery' }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: td-native/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate native icon and validate Rust code (no installer)
+        env:
+          TD_COMPONENT: client
+        run: |
+          npm install --no-save @tauri-apps/cli@2
+          node scripts/icon.cjs
+          npx tauri icon td-icon.svg
+          mkdir -p payload
+          touch payload/COMPONENT
+          cargo check --manifest-path src-tauri/Cargo.toml
   regression:
     if: ${{ !inputs.installer_trial }}
     runs-on: ubuntu-24.04
