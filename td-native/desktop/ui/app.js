@@ -405,7 +405,7 @@ function showService(s) {
   const where = s.bind === '0.0.0.0' ? 'listening on all networks' : s.bind === '127.0.0.1' ? 'this computer only' : 'listening on ' + s.bind;
   const detail = s.running ? [s.url, where, component === 'client' && s.state === 'running' ? 'connected to TD Server' : '', s.pid ? 'process ' + s.pid : ''].filter(Boolean).join(' · ') : '';
   setText($('svcDetail'), detail); show($('svcDetail'), !!detail);
-  const message = s.restorePending ? 'Restore waiting. Stop TD Simulator and TD Server, then start TD Server to apply the validated backup.' : s.state === 'unconfigured' ? 'Press Start to use the settings under More settings.' : s.warning || !['running', 'stopped'].includes(s.state) ? s.message || '' : '';
+  const message = s.restorePending ? 'Restore waiting. Stop TD Simulator and TD Server, then start TD Server to apply the validated backup.' : s.state === 'unconfigured' ? (component==='server' && s.firstInstall===true ? 'Choose New installation or Restore backup. Review More settings if needed.' : 'Press Start to use the settings under More settings.') : s.warning || !['running', 'stopped'].includes(s.state) ? s.message || '' : '';
   setText($('svcMessage'), message); show($('svcMessage'), !!message);
   show($('openOperations'), component === 'client' && !!s.running);
   show($('initialInstall'), component==='server' && s.firstInstall===true && !s.running && !s.stoppable);
