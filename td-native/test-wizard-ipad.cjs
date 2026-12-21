@@ -180,7 +180,7 @@ const oldTotals = {screens: 9, fields: OLD.reduce((n, row) => n + row[1], 0), ta
     const seconds = Math.round((Date.now() - started) / 100) / 10;
     assert((await api('/api/setup')).body.operational, 'operations enabled');
     assert(await page.locator('#menu').isVisible(), 'the menu appears for the administrator');
-    assert.deepEqual(await page.locator('#menu button').allTextContents(), ['Transports', 'Schedule', 'People', 'Reports', 'Setup']);
+    assert.deepEqual(await page.locator('#menu button').allTextContents(), ['Transports', 'Schedule', 'People', 'Reports', 'Backup & Restore', 'Setup']);
     const now = {screens: count.screens.size, fields: count.fields, taps: count.taps};
     console.log('Measured on ' + engine.engineName + ' (iPad gen 7, touch): ' + now.screens + ' screens, ' + now.fields + ' fields typed, ' + now.taps + ' taps, ' + seconds + ' s (automation, no thinking time)');
     console.log('0.5.5 for the same setup: ' + oldTotals.screens + ' screens, ' + oldTotals.fields + ' fields typed, ' + oldTotals.taps + ' taps (counted from its screens and test-e2e-live steps)');
@@ -192,7 +192,16 @@ const oldTotals = {screens: 9, fields: OLD.reduce((n, row) => n + row[1], 0), ta
     fs.mkdirSync('test-results', {recursive: true});
     fs.writeFileSync(path.join('test-results', 'wizard-counts.json'), JSON.stringify({engine: engine.engineName, now: {...now, seconds}, old: oldTotals, oldDetail: OLD}, null, 1));
     await checkScreen('Approved transports (administrator)');
-    await shot('09-menu-transports', 'Top menu for administrators: Transports · People · Reports · Setup; the administrator lands on the approved transports.');
+    await shot('09-menu-transports', 'Top menu for administrators: Transports · Schedule · People · Reports · Backup & Restore · Setup; the administrator lands on the approved transports.');
+
+    await page.locator('#menu button[data-view=backup]').tap();
+    await page.locator('#backup').waitFor({state: 'visible'});
+    assert(await page.getByRole('button',{name:'Export Configuration',exact:true}).isVisible());
+    assert(await page.getByRole('button',{name:'Export Complete Environment',exact:true}).isVisible());
+    assert(await page.locator('#backup-confirm').isDisabled(), 'restore must be validated first');
+    await page.locator('#menu button[data-view=transports]').tap();
+    await page.locator('#transports').waitFor({state: 'visible'});
+    console.log('PASS Backup & Restore opens from the administrator menu and offers both backup modes; Restore requires validation');
 
     console.log('The new local person gets a one-time, signed link and sets their own password');
     const linkMail = await lab.waitForMail('alice@example.test', message => message.subject === 'Transport Desk: set your password');
@@ -208,6 +217,7 @@ const oldTotals = {screens: 9, fields: OLD.reduce((n, row) => n + row[1], 0), ta
     await alice.locator('#set-password-save').tap();
     await alice.locator('#released').waitFor({state: 'visible', timeout: 30000});
     assert.equal(await alice.locator('#work-title').textContent(), 'Transports', 'ALICE is signed in on her transports');
+    assert.equal(await alice.locator('#menu button[data-view=backup]').isVisible(), false, 'non-administrators cannot see Backup & Restore');
     await alice.goto(link);
     await alice.locator('#set-password-form [name=password]').fill('Another-Password-123');
     await alice.locator('#set-password-save').tap();
