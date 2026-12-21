@@ -38,9 +38,9 @@ function plan(c,component,n,peer){
  if(!c?.networkConfigured||c.tlsSource!=='local'||!['server','client'].includes(component))return null;
  const paired=localPair(peer.server,peer.client);
  const oldHost=new URL(c.publicOrigin).hostname;
- // Upgrade a stale saved numeric address only with evidence this is a same-computer installation.
+ // Upgrade a legacy numeric address only with evidence this is a same-computer installation.
  // Never reinterpret a corporate DNS name or a manually configured remote TD endpoint.
- const legacy=c.networkMode===undefined&&paired&&net.isIP(oldHost)===4&&!loopback(oldHost)&&!n.ips.includes(oldHost)&&(peer.server.publicOrigin===peer.client.publicOrigin||peer.server.networkMode==='automatic');
+ const legacy=c.networkMode===undefined&&paired&&net.isIP(oldHost)===4&&!loopback(oldHost)&&(peer.server.publicOrigin===peer.client.publicOrigin||peer.server.networkMode==='automatic');
  if(c.networkMode!=='automatic'&&!legacy)return null;
  if(!n.lan||!n.host)throw Error('No Wi-Fi or Ethernet address is available. Connect to the network; saved settings and certificate trust were preserved.');
  const next={...c,networkMode:'automatic'};
@@ -69,10 +69,11 @@ async function refreshConfiguration(root,component,{networkSnapshot=snapshot,pee
  if(same)return {configuration:old,changed:false};
  const names=[next.hostname,new URL(next.serverUrl).hostname,'localhost',next.networkName].filter(Boolean);
  if(!fs.existsSync(old.caCert)||!fs.existsSync(path.join(path.dirname(old.cert),'root.key')))throw Error('The existing certificate authority is missing. Restore it before changing network settings.');
+ const originalRoot=new X509Certificate(fs.readFileSync(old.caCert)).fingerprint256;
  const certs=await require('./certificates.cjs').ensureCertificates({directory:path.dirname(old.cert),hostname:next.hostname,names,ips:next.networkAddresses});
  const updated={...next,key:certs.key,cert:certs.cert,caCert:certs.caCert};
  // Never regenerate a missing authority during automatic recovery.
- if(!sameCA(old.caCert,certs.caCert))throw Error('The existing certificate authority could not be preserved.');
+ if(originalRoot!==new X509Certificate(fs.readFileSync(certs.caCert)).fingerprint256)throw Error('The existing certificate authority could not be preserved.');
  if(!same||certs.renewed)writeJSON(file,updated);
  return {configuration:updated,changed:!same||certs.renewed};
 }

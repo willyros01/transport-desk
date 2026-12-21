@@ -1,5 +1,5 @@
 ---
-title: Transport Desk 0.5.7.3
+title: Transport Desk 0.5.7.4
 subtitle: Complete Installation and Operations Manual
 ---
 
@@ -75,7 +75,7 @@ There is one Debian package (.deb) per part, for **amd64** (Intel/AMD) or **arm6
 3. Install it: `sudo apt install ./<file>.deb` (put the real file name in place of `<file>`).
 4. Open the part from the applications menu.
 
-## 2.4 Upgrading to 0.5.7.3
+## 2.4 Upgrading to 0.5.7.4
 
 Do this right after downloading the new installers. Your settings, people and history are kept, and operations do **not** pause after an upgrade from 0.5.6 or 0.5.7.
 
@@ -94,7 +94,9 @@ Do this right after downloading the new installers. Your settings, people and hi
    - Mac: in your login Keychain (keep the same Mac user account).
    - Windows: the file `vault-key` in TD Server's `data` folder, locked to your Windows user. Start TD Server under the same Windows account.
    - Ubuntu: the file `vault-key` in TD Server's `data` folder. Back it up together with the data folder.
-5. Open TD Server and press **Start**, then TD Client and press **Start**.
+5. In a lab, start TD Simulator first. Open TD Server and press **Start**, then TD Client and press **Start**.
+
+**What 0.5.7.4 adds:** TD Server and TD Client automatically follow a changing local network address, without replacing the existing trusted root certificate. See section 5.
 
 **What 0.5.7 adds to an upgraded installation:**
 
@@ -173,9 +175,9 @@ Approvers who only approve by email or in the ticket get no certificate: they ne
 
 TD Server and TD Client each have a small window. It starts and stops the background service and shows its state. Closing the window does not stop the service.
 
-![The TD Server window: green light, Running, address and process; "Use from other devices" ticked. The address in the picture comes from the test computer; on Willy's Mac it is https://192.168.68.118:8765.](images/server-window.png)
+![The TD Server window: green light, Running, address and process; "Use from other devices" ticked. The address in the picture is an example. Use the name and current fallback shown on your own computer.](images/server-window.png)
 
-![The TD Client window: Running, listening on all networks, connected to TD Server; Open Transport Desk; Show certificate file (root.crt). The address in the picture comes from the test computer; on Willy's Mac it is https://192.168.68.118:8765.](images/client-window.png)
+![The TD Client window: Running, listening on all networks, connected to TD Server; Open Transport Desk; Show certificate file (root.crt). The address in the picture is an example. Use the name and current fallback shown on your own computer.](images/client-window.png)
 
 ## 4.1 The status light
 
@@ -185,13 +187,13 @@ TD Server and TD Client each have a small window. It starts and stops the backgr
 | Red | Stopped | The service is not running. A reason is shown if TD knows one. |
 | Orange | Not responding | A TD process is there but does not answer. The window says what to do, usually "Press Stop, then Start." |
 
-The window checks the state again every 10 seconds, also when you press nothing.
+The window checks the state again every 5 seconds, also when you press nothing.
 
 ## 4.2 Start, Stop and Open Transport Desk
 
 1. Open TD Server and press **Start**. Wait for the green light.
 2. Open TD Client and press **Start**. On one computer it finds TD Server by itself.
-3. In TD Client, press **Open Transport Desk**. Your web browser opens Transport Desk.
+3. In TD Client, press **Open Transport Desk**. TD checks the configured HTTPS address before opening the Transport Desk window. If it is unreachable, the control window explains what to check.
 4. To stop a service, press **Stop** in its window.
 
 Start TD Server before TD Client. If TD Server is not running, TD Client says: "TD Server is not running or not answering at … Start TD Server first, then start TD Client."
@@ -296,7 +298,7 @@ The iPad screens for these steps cannot be captured by the tests, so they are de
 
 ## 5.4 Keep the address the same
 
-TD checks its network address when started and periodically while running. On a network that resolves the computer’s name, a router address change does not change the browser link. The local root certificate remains the same, and TD updates its HTTPS certificate for current addresses. If the name cannot be resolved, use the current numeric address shown by TD Client. A fixed router reservation is normally unnecessary.
+TD checks its network address at startup and every 15 seconds while running. On a network that resolves the computer’s name, a router address change does not change the browser link. The local root certificate remains the same, and TD updates its HTTPS certificate for current addresses. If the name cannot be resolved, use the current numeric address shown by TD Client. A fixed router reservation is normally unnecessary.
 
 If the computer name itself changes, open the new address shown in TD Client. Company-managed DNS and certificate settings are never automatically replaced. For company sign-in, the identity provider must allow the canonical HTTPS callback address; a renamed computer or an old callback containing an IP address may require the identity-provider administrator to update the registration. Existing emails with the former IP address may need to be reissued.
 

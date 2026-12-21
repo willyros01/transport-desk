@@ -41,6 +41,12 @@ async function until(fn,desc){let last;const deadline=Date.now()+55000;while(Dat
   fs.writeFileSync(path.join(root,'runtime.json'),JSON.stringify({component:name,root,networkConfigured:true,tlsSource:'local',hostname:'192.168.68.118',publicOrigin:'https://192.168.68.118:'+p,serverUrl:'https://127.0.0.1:'+q,serverPort:q,clientPort:p,serverBind:'127.0.0.1',clientBind:'0.0.0.0',serverCaCert:path.join(rootS,'tls','root.crt'),key:cert.key,cert:cert.cert,caCert:cert.caCert}));
  }
  const config=root=>JSON.parse(fs.readFileSync(path.join(root,'runtime.json'),'utf8'));
+ // A 0.5.7.3 installation whose numeric LAN address is still valid must migrate on upgrade too.
+ const old=config(rootS),oldClient=config(rootC);
+ const host=new URL(old.publicOrigin).hostname;
+ const planned=require('./TD-Server/shared/network-recovery.cjs').plan(old,'server',
+  {host:'td-lab.local',name:'td-lab.local',lan:host,ips:['127.0.0.1',host]}, {server:old,client:oldClient});
+ assert.equal(planned.publicOrigin,'https://td-lab.local:'+p);
  const roots=[rootS,rootC].map(r=>fs.readFileSync(config(r).caCert));
  const children=[];
  function launch(name,root){const child=spawn(process.execPath,[path.join(packages[name],'run.cjs')],{env:{...env,TD_RUNTIME_DIR:root},stdio:['ignore','pipe','pipe'],windowsHide:true});children.push(child);child.stdout.on('data',d=>process.stdout.write(d));child.stderr.on('data',d=>process.stderr.write(d));return child}

@@ -577,7 +577,7 @@ async function start() {
         return;
       }
       if (method === 'GET' && route === '/api/health') {
-        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.5.7.3', operational: commission.operational()});
+        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.5.7.4', operational: commission.operational()});
       }
       if (method === 'GET' && route === '/auth/silent') {
         try {
@@ -923,7 +923,7 @@ async function start() {
   web.requestTimeout = 30_000;
   web.headersTimeout = 15_000;
   web.listen(port, process.env.TD_SERVER_BIND || '127.0.0.1', () => {
-    console.log('TD server 0.5.7.3 listening at ' + serverOrigin);
+    console.log('TD server 0.5.7.4 listening at ' + serverOrigin);
     // A failed SAP refresh must not stop the startup checks: they retry on their own schedule.
     (async()=>{if(require('./sap-connection.cjs').configuration().host)await refreshBackend().catch(e=>console.error('SAP refresh at start:',e.message));await commission.startup();})().catch(e=>console.error('Startup check:',e.message));
     console.log('Next automatic import:',schedule.upcoming||'none');

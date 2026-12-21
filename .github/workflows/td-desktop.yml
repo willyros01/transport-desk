@@ -1,7 +1,7 @@
-name: TD 0.5.7.3 Mac and Windows build
+name: TD 0.5.7.4 Mac and Windows build
 on:
   push:
-    branches: [td-0573-build]
+    branches: [td-0574-build]
   workflow_dispatch:
 concurrency:
   group: td-desktop-${{ github.ref }}
@@ -10,6 +10,26 @@ permissions:
   contents: read
   actions: read
 jobs:
+  network_recovery:
+    name: F-004 network recovery (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: td-native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          npm ci --prefix TD-Server/shared
+          npm ci --prefix TD-Client/shared
+          node test-057-network.cjs
   linux_amd64:
     name: linux_amd64
     runs-on: ubuntu-24.04
@@ -60,10 +80,23 @@ jobs:
           node test-057-schedule.cjs
           node test-057-small.cjs
           node test-057-tickets.cjs
+          node test-057-network.cjs
+      - name: Regenerate large-print manuals and quick starts
+        working-directory: td-native
+        run: |
+          cp test-results/early-look/w1-server.png ../docs/manual-057/images/server-window.png
+          cp test-results/early-look/w2-client.png ../docs/manual-057/images/client-window.png
+          sudo apt-get install -y poppler-utils
+          NODE_PATH="$PWD/node_modules" node ../docs/manual-057/build-pdf.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: td-manuals-0.5.7.4
+          path: docs/manual-057/TD-*.pdf
+          if-no-files-found: error
   windows:
     name: windows
     runs-on: windows-latest
-    needs: linux_amd64
+    needs: [linux_amd64, network_recovery]
     timeout-minutes: 90
     defaults:
       run:
@@ -176,14 +209,14 @@ jobs:
           run-id: 49160199564
           pattern: td-installer-windows-latest-*
           path: ${{ runner.temp }}/previous
-      - name: Windows shortcuts - install 0.5.7.3 over 0.5.6.5 through every page, Start menu, all four side by side
+      - name: Windows shortcuts - install 0.5.7.4 over 0.5.6.5 through every page, Start menu, all four side by side
         shell: pwsh
         working-directory: td-native/desktop
         run: scripts/test-windows-shortcuts.ps1 -Installers release-stage -Previous "$env:RUNNER_TEMP/previous" -Version 0.5.7
   mac_universal:
     name: mac_universal
     runs-on: macos-26
-    needs: linux_amd64
+    needs: [linux_amd64, network_recovery]
     timeout-minutes: 180
     defaults:
       run:

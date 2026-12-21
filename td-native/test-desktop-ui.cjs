@@ -58,7 +58,11 @@ function control(action, input = {}, where = payload) {
       await window.addInitScript(component => {
         window.__TAURI__ = {core: {invoke(command, args) {
           if (command === 'component') return Promise.resolve(component);
-          if (command === 'open_operations'||command==='operations_error'||command==='close_operations') return Promise.resolve();
+          if (command === 'open_operations') return window.tdControl('operations-address', {}).then(result=>result.url);
+          if (command === 'operations_error') {
+            const failure=window.pendingNativeFailure;window.pendingNativeFailure=null;return Promise.resolve(failure);
+          }
+          if (command === 'close_operations') return Promise.resolve();
           return window.tdControl(args.action, args.input);
         }}};
       }, component);
@@ -174,6 +178,18 @@ function control(action, input = {}, where = payload) {
       await fits(client, 'TD Client window');
       await shot(client, 'w2-client.png', 'TD Client running on all networks, connected to TD Server, iPad address and Show certificate file (root.crt)');
       console.log('PASS client window fits 1100×800 at A, A+ and A++');
+      // Use the real HTTPS preflight; then exercise the control window's native-load failure callback.
+      await client.getByRole('button', {name: 'Open Transport Desk'}).click();
+      await cFeedback.getByText('Transport Desk is opening.', {exact:true}).waitFor();
+      await client.evaluate(()=>{window.pendingNativeFailure='Transport Desk could not load the configured address. Check the trusted root certificate.'});
+      await client.locator('#svcActions + .action-feedback.error').getByText('Check the trusted root certificate.', {exact:false}).waitFor({timeout:15000});
+      await control('service-stop',{},payload);
+      await client.locator('#svcMessage').getByText('TD Server is not answering', {exact:false}).waitFor({timeout:15000});
+      await client.getByRole('button', {name: 'Open Transport Desk'}).click();
+      await client.locator('#svcActions + .action-feedback.error').getByText('TD Server is not answering', {exact:false}).waitFor({timeout:15000});
+      await control('service-start',{},payload);
+      await cWord.getByText('Running', {exact:true}).waitFor({timeout:15000});
+      console.log('PASS control window displays a native-load error and blocks Open when HTTPS cannot reach TD Server');
 
       // An older save could leave a LAN browser address with TD Client on this computer only ("listening on 127.0.0.1"):
       // the box is then not ticked and the window says iPads cannot reach it; ticking fixes it.
