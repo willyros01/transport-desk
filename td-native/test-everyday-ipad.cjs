@@ -20,8 +20,10 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
   let lab, browser; const errors = [], captions = [], flows = [];
   try {
     console.log('Everyday screens on an iPad and a phone');
+    // Seed 57 generates eight released ALICE requests among the 80 fresh records,
+    // enough for the four-transport scenario even after the commissioning import.
     // The automatic import runs every 10 minutes here, so approved transports wait for the mover.
-    lab = await startLab({name: 'everyday', origin, serverUrl, smtpPort, mailAddress, generate: 30, env: {TD_SCHEDULER_MS: '600000'}});
+    lab = await startLab({name: 'everyday', origin, serverUrl, smtpPort, mailAddress, generate: 30, fixtureSeed: 57, env: {TD_SCHEDULER_MS: '600000'}});
     const engine = await browserEngine();
     browser = engine.browser;
     console.log('Browser: ' + engine.engineName);
@@ -446,3 +448,4 @@ const waitFor = async (label, check, ms = 30000, step = 500) => { const until = 
     if (lab) await lab.stop(browser);
   }
 })().catch(failure => { console.error(failure); process.exitCode = 1; });
+

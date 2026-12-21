@@ -10,7 +10,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const passphrase = 'test-owner-passphrase-123', labPassword = 'test-only-pass', controlToken = 'test-only-control-token';
 const gatewayToken = 'test-only-gateway-token-'.padEnd(48, 'Y');
 
-async function startLab({name, origin, serverUrl, smtpPort, mailAddress, smtpSecret = null, generate = 0, env: extraEnv = {}, serverSource = 'TD-Server', serverServiceSource = 'desktop/service.cjs'}) {
+async function startLab({name, origin, serverUrl, smtpPort, mailAddress, smtpSecret = null, generate = 0, fixtureSeed = null, env: extraEnv = {}, serverSource = 'TD-Server', serverServiceSource = 'desktop/service.cjs'}) {
   const tmp = fs.mkdtempSync(path.join(fs.realpathSync.native(process.env.RUNNER_TEMP || os.tmpdir()), 'td-' + name + '-'));
   const home = path.join(tmp, 'home'); fs.mkdirSync(home);
   const python = path.resolve('TD-Simulator/.venv/bin/python');
@@ -31,7 +31,12 @@ async function startLab({name, origin, serverUrl, smtpPort, mailAddress, smtpSec
 
   lab.call = (route, body) => fetch('http://127.0.0.1:8781/' + route, {method: body ? 'POST' : 'GET', headers: {Authorization: 'Bearer ' + controlToken, 'Content-Type': 'application/json'}, body: body ? JSON.stringify(body) : undefined});
   lab.startSimulator = async () => {
-    lab.sim = spawn(python, ['TD-Simulator/start_lab.py', '--state-file', path.join(tmp, 'state.json')], {env: {...env, TD_LAB_TRANS_DIR: path.join(tmp, 'trans'), TD_LAB_RFC_PASSWORD: labPassword, TD_LAB_CONTROL_TOKEN: controlToken}, stdio: ['ignore', 'pipe', 'ignore']});
+    const args = ['TD-Simulator/start_lab.py', '--state-file', lab.stateFile];
+    // Use a reproducible catalog only for tests that opt in; restarting never creates more records.
+    if (fixtureSeed !== null && !fs.existsSync(lab.stateFile)) {
+      args.push('--generate', String(50 + generate), '--seed', String(fixtureSeed));
+    }
+    lab.sim = spawn(python, args, {env: {...env, TD_LAB_TRANS_DIR: path.join(tmp, 'trans'), TD_LAB_RFC_PASSWORD: labPassword, TD_LAB_CONTROL_TOKEN: controlToken}, stdio: ['ignore', 'pipe', 'ignore']});
     lab.sim.stdout.on('data', chunk => { lab.simOut += chunk; });
     let ready = false;
     for (let i = 0; i < 80 && !ready; i++) { try { ready = (await lab.call('status')).ok; } catch {} if (!ready) await sleep(250); }
@@ -49,7 +54,7 @@ async function startLab({name, origin, serverUrl, smtpPort, mailAddress, smtpSec
   };
   try {
   await lab.startSimulator();
-  if (generate) assert.equal((await (await lab.call('generate', {count: generate})).json()).generated, generate);
+  if (generate && fixtureSeed === null) assert.equal((await (await lab.call('generate', {count: generate})).json()).generated, generate);
 
   // Mail: what TD sends lands in lab.messages; replies go to TD through its mail gateway.
   const {simpleParser} = require(path.join(worker, 'application/server/node_modules/mailparser'));
