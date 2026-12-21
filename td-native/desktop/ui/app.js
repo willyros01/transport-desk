@@ -368,7 +368,7 @@ function simulatorWindow() {
 }
 
 // ---- TD Server / TD Client -------------------------------------------------------------------
-let serviceInfo = {}, serviceSetup = {};
+let serviceInfo = {}, serviceSetup = {}, operationsOpen = false, openedAddress='';
 const formInput = () => { const input = Object.fromEntries(new FormData($('serviceForm'))); input.otherDevices = $('otherDevices').checked; return input; };
 function fillForm(d) {
   const f = $('serviceForm'); serviceSetup = d;
@@ -383,11 +383,23 @@ function showOtherDevices() {
     ? 'On the iPad open ' + address + '. First install this certificate on the iPad:'
     : 'Address for iPad and phone: ' + address + '. Tick the same box in TD Client.');
   show($('otherDevicesInfo'), on);
+  const fallback=serviceSetup.networkFallback;
+  setText($('networkFallback'),fallback?'Current IP fallback: '+address.replace(new URL(address).hostname,fallback):'');
+  show($('networkFallback'),on&&!!fallback);
   show($('showCertificate'), on && component === 'client');
 }
 const WORDS = {running: ['green', 'Running'], stopped: ['red', 'Stopped'], unconfigured: ['red', 'Stopped'], 'port-busy': ['red', 'Stopped'], 'address-unavailable': ['red', 'Stopped']};
 function showService(s) {
-  serviceInfo = s;
+  const previous=serviceInfo; serviceInfo = s;
+  if(s.configured&&serviceSetup.saved&&(s.publicOrigin!==serviceSetup.publicOrigin||s.serverUrl!==serviceSetup.serverUrl||s.bind!==serviceSetup.bind||s.networkFallback!==serviceSetup.networkFallback)){
+    invoke('service-defaults').then(d=>{if(!busy)fillForm(d)}).catch(()=>{});
+  }
+  let operationFailure='';
+  if(operationsOpen&&(!s.running||s.state==='server-unavailable'||(previous.publicOrigin&&s.publicOrigin!==previous.publicOrigin)||(previous.networkFallback&&previous.networkFallback!==s.networkFallback&&openedAddress.includes(previous.networkFallback)))){
+    operationsOpen=false;
+    window.__TAURI__.core.invoke('close_operations').catch(()=>{});
+    operationFailure=s.running&&s.state!=='server-unavailable'?'The network address changed. Press Open Transport Desk to reconnect.':(s.message||'Transport Desk is not reachable. Start TD Server and TD Client.');
+  }
   const [color, word] = WORDS[s.state] || ['orange', 'Not responding'];
   setState($('svcLight'), $('svcWord'), word, color);
   const where = s.bind === '0.0.0.0' ? 'listening on all networks' : s.bind === '127.0.0.1' ? 'this computer only' : 'listening on ' + s.bind;
@@ -399,6 +411,7 @@ function showService(s) {
   show($('serviceStart'), !s.running);
   show($('serviceStop'), !!(s.running || s.stoppable));
   show($('adminRecovery'), component === 'server' && !!s.configured);
+  if(operationFailure)feedback($('svcActions'),operationFailure,true);
 }
 async function save(input) {
   const result = await invoke('service-configure', input);
@@ -407,8 +420,14 @@ async function save(input) {
 }
 function serviceWindow() {
   const group = $('svcActions'), name = component === 'client' ? 'TD Client' : 'TD Server';
-  refresh = async () => { try { showService(await invoke('service-status')); } catch (error) { setText($('svcMessage'), 'Status unavailable: ' + error); show($('svcMessage'), true); } };
-  setInterval(() => { if (!busy && !document.hidden) refresh(); }, 10000);
+  refresh = async () => { try {
+    showService(await invoke('service-status'));
+    if(component==='client'){
+      const failure=await window.__TAURI__.core.invoke('operations_error').catch(()=>null);
+      if(failure){operationsOpen=false;feedback(group,failure,true);}
+    }
+  } catch (error) { setText($('svcMessage'), 'Status unavailable: ' + error); show($('svcMessage'), true); } };
+  setInterval(() => { if (!busy && (!document.hidden||operationsOpen)) refresh(); }, 5000);
   $('serviceStart').onclick = () => act(group, 'Starting and checking HTTPS…', async () => {
     if (!serviceInfo.configured) await save(formInput());
     const s = await invoke('service-start'); showService(s);
@@ -421,8 +440,9 @@ function serviceWindow() {
     return ['Stopped.'];
   });
   $('openOperations').onclick = () => act(group, 'Opening Transport Desk…', async () => {
-    await window.__TAURI__.core.invoke('open_operations', {url: serviceInfo.publicOrigin});
-    return ['Transport Desk opened.'];
+    openedAddress=await window.__TAURI__.core.invoke('open_operations', {url: serviceInfo.publicOrigin})||serviceInfo.publicOrigin;
+    operationsOpen=true;
+    return ['Transport Desk is opening.'];
   });
   // The one choice for other devices is saved at once (and a running copy restarts with it).
   $('otherDevices').addEventListener('change', () => busy ? ($('otherDevices').checked = !$('otherDevices').checked) : act(group, 'Saving…', async () => {
@@ -432,7 +452,8 @@ function serviceWindow() {
   $('serviceForm').addEventListener('submit', event => {
     event.preventDefault();
     act(sendButton(event.currentTarget), 'Saving configuration…', async () => {
-      const r = await save(formInput());
+      const input=formInput();if(!serviceSetup.networkMode||serviceSetup.networkMode!=='automatic'||['bind','publicOrigin','serverUrl','serverCaCert'].some(k=>input[k]!==String(serviceSetup[k]||'')))delete input.otherDevices;
+      const r = await save(input);
       return [r.restarted ? 'Configuration saved. ' + name + ' restarted with the new settings.' : 'Configuration saved.'];
     });
   });

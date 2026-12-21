@@ -106,7 +106,7 @@ async function start() {
   const ticketService = require('./ticket-service.cjs').createTicketService({mail, isOperational: () => commission.operational()});
   const releaseInTd = require('./release.cjs');
   const releases = releaseInTd.createRelease({callDev: (operation, fields) => callDev(operation, fields), refreshBackend: force => refreshBackend(force)});
-  let importTail = Promise.resolve();
+  let importTail = Promise.resolve(), networkShuttingDown=false;
   const interval = Number(process.env.TD_SCHEDULER_MS || 10_000);
   if (!Number.isInteger(interval) || interval < 1000) throw new Error('Use a scheduler interval of at least 1000 milliseconds.');
   const schedule = require('./schedule.cjs').createSet(model,interval);
@@ -322,6 +322,7 @@ async function start() {
   }
   // The automatic import run (every interval): every approved, due transport, one call per target.
   async function runWorker() {
+    if(networkShuttingDown)return {code:0,output:'Network settings changing.',results:[]};
     if (!commission.operational()) return {code: 0, output: 'Operations are locked: ' + commission.lockReason().reason, results: []};
     if (scheduler.running) return {code: 0, output: 'An import run is already in progress.', results: []};
     // 0.5.7: each landscape follows its own schedule (the default unless it has an override).
@@ -916,7 +917,7 @@ async function start() {
   secureServer = web;
 
   setInterval(() => runWorker().catch(failure => reportRunProblem('The scheduled import run could not run: ' + failure.message)), interval).unref();
-  setInterval(() => reconcileQueues().catch(failure => console.error('Queue check failed:', failure.message)), 15_000).unref();
+  setInterval(() => !networkShuttingDown && reconcileQueues().catch(failure => console.error('Queue check failed:', failure.message)), 15_000).unref();
   // Once a day: renew the certificate if due (hot reload) and warn about an expiring company certificate.
   setInterval(() => renewCertificate().then(companyCertificateWarning), Number(process.env.TD_CERT_CHECK_MS || 86_400_000)).unref();
   web.requestTimeout = 30_000;
@@ -926,6 +927,21 @@ async function start() {
     // A failed SAP refresh must not stop the startup checks: they retry on their own schedule.
     (async()=>{if(require('./sap-connection.cjs').configuration().host)await refreshBackend().catch(e=>console.error('SAP refresh at start:',e.message));await commission.startup();})().catch(e=>console.error('Startup check:',e.message));
     console.log('Next automatic import:',schedule.upcoming||'none');
+  });
+  // The launcher uses IPC (also on Windows) to change addresses without interrupting an SAP import.
+  process.on('message', async message=>{
+    if(message?.type==='network-refresh'){
+      try{tls.key=fs.readFileSync(process.env.TD_TLS_KEY);tls.cert=fs.readFileSync(process.env.TD_TLS_CERT);web.setSecureContext(tls);}
+      catch(error){console.error('Could not reload the network certificate: '+error.message);}
+    }
+    if(message?.type==='network-restart'&&!networkShuttingDown){
+      networkShuttingDown=true;
+      const drained=new Promise(resolve=>web.close(resolve));
+      await drained;
+      while(scheduler.running)await new Promise(resolve=>setTimeout(resolve,200));
+      await importTail;
+      process.exit(0);
+    }
   });
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
     web.close();

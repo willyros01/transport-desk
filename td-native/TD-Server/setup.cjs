@@ -21,7 +21,7 @@ async function main(){
   const publicUrl=new URL(publicOrigin),serverAddress=new URL(serverUrl);
   input={...old,component:fixedComponent,hostname:publicUrl.hostname,publicOrigin,serverUrl,
     clientPort:port(publicUrl.port||443),serverPort:port(serverAddress.port||443),
-    clientBind:bind,serverBind:bind,serverCaCert:supplied.serverCaCert||null,tlsSource:'local',networkConfigured:true};
+    clientBind:bind,serverBind:bind,serverCaCert:supplied.serverCaCert||null,tlsSource:'local',networkConfigured:true,networkMode:supplied.networkMode||'manual',localServerManaged:!!supplied.localServerManaged};
  }
 
  if(options.includes('--wizard')&&process.stdin.isTTY){

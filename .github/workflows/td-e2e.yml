@@ -24,6 +24,29 @@ permissions:
   contents: read
   actions: read
 jobs:
+  network_recovery:
+    name: F-004 network recovery (${{ matrix.os }})
+    if: ${{ !inputs.installer_trial && startsWith(github.ref_name, 'td057-') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: td-native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: TLS dependencies
+        run: |
+          npm ci --prefix TD-Server/shared
+          npm ci --prefix TD-Client/shared
+      - name: Isolated network-change regression
+        run: node test-057-network.cjs
   regression:
     if: ${{ !inputs.installer_trial }}
     runs-on: ubuntu-24.04

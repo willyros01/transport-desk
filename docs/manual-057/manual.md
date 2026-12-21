@@ -257,7 +257,7 @@ Use this when the administrator cannot sign in. You need the administrator setup
 
 # 5. Use Transport Desk from an iPad
 
-These are the exact steps and values for Willy's Mac, whose network address is **192.168.68.118**.
+These steps use the computer’s network name rather than a router-assigned number. The example **willy-mac.local** is illustrative; use the name shown by your TD windows.
 
 ## 5.1 The simplest way
 
@@ -268,10 +268,10 @@ These are the exact steps and values for Willy's Mac, whose network address is *
 | Window | Setting | Value |
 | --- | --- | --- |
 | TD Server | Listening address | This computer only (127.0.0.1) |
-| TD Server | Browser HTTPS address | https://192.168.68.118:8765 |
+| TD Server | Browser HTTPS address | https://willy-mac.local:8765 |
 | TD Server | TD Server HTTPS address | https://127.0.0.1:8766 |
 | TD Client | Listening address | All networks on this computer (0.0.0.0) |
-| TD Client | Browser HTTPS address | https://192.168.68.118:8765 |
+| TD Client | Browser HTTPS address | https://willy-mac.local:8765 |
 | TD Client | TD Server HTTPS address | https://127.0.0.1:8766 |
 | TD Client | Server public CA certificate file | TD Server's root.crt (filled in by itself) |
 
@@ -291,12 +291,14 @@ The iPad screens for these steps cannot be captured by the tests, so they are de
 ## 5.3 Open Transport Desk on the iPad
 
 1. On the iPad, open **Safari** or **Chrome**.
-2. Type **https://192.168.68.118:8765** and open it.
+2. Type **https://willy-mac.local:8765** and open it.
 3. Sign in. Add it to the Home Screen if you like.
 
 ## 5.4 Keep the address the same
 
-The iPad address works only while the Mac keeps 192.168.68.118. In your Wi-Fi router, **reserve** this address for the Mac (often called "DHCP reservation" or "fixed IP"). If the Mac's address ever changes, untick and tick the box again in both windows, and use the new address on the iPad.
+TD checks its network address when started and periodically while running. On a network that resolves the computer’s name, a router address change does not change the browser link. The local root certificate remains the same, and TD updates its HTTPS certificate for current addresses. If the name cannot be resolved, use the current numeric address shown by TD Client. A fixed router reservation is normally unnecessary.
+
+If the computer name itself changes, open the new address shown in TD Client. Company-managed DNS and certificate settings are never automatically replaced. For company sign-in, the identity provider must allow the canonical HTTPS callback address; a renamed computer or an old callback containing an IP address may require the identity-provider administrator to update the registration. Existing emails with the former IP address may need to be reissued.
 
 # 6. TD Simulator (lab only)
 

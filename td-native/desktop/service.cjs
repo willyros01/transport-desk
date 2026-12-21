@@ -33,17 +33,22 @@ const reachable=(publicOrigin,bind)=>!LOOPBACK.has(new URL(publicOrigin).hostnam
  * The one choice "Use from other devices on my network": on = the LAN browser address (TD Client listening on all
  * networks), off = this computer only. Settings without the choice are kept as entered.
  */
-function applyOtherDevices(input){
- if(input.otherDevices===undefined)return input;
+async function applyOtherDevices(input){
+ if(input.otherDevices===undefined)return {...input,networkMode:'manual'};
  const on=input.otherDevices===true||input.otherDevices==='on',{otherDevices,...rest}=input;
  let url;try{url=new URL(rest.publicOrigin)}catch{return rest}
- if(on&&LOOPBACK.has(url.hostname)){
-  const lan=network().lanAddress();
-  if(!lan)throw Error('No Wi-Fi or Ethernet network address was found. Connect this computer to your network first. Nothing was saved.');
-  url.hostname=lan.address;
- }else if(!on)url.hostname='127.0.0.1';
- rest.publicOrigin=url.origin;
- if(component==='client')rest.bind=on?(LOOPBACK.has(rest.bind)||!rest.bind?'0.0.0.0':rest.bind):'127.0.0.1';
+ if(on){
+  const current=await require('./application/shared/network-recovery.cjs').snapshot();
+  if(!current.host)throw Error('No Wi-Fi or Ethernet network address was found. Connect this computer to your network first. Nothing was saved.');
+  const local=network().localServer();
+  // The verified local server is the authority for the shared browser origin.
+  if(component==='client'&&local&&rest.serverCaCert===local.ca&&rest.serverUrl===local.url){
+   url=new URL(local.publicOrigin);rest.localServerManaged=true;
+  }else url.hostname=current.host;
+ }else url.hostname='127.0.0.1';
+ rest.publicOrigin=url.origin;rest.networkMode=on?'automatic':'loopback';
+ if(component==='client')rest.bind=on?'0.0.0.0':'127.0.0.1';
+ if(component==='server'&&on&&!LOOPBACK.has(rest.bind)){rest.bind='0.0.0.0';const a=new URL(rest.serverUrl);if(!LOOPBACK.has(a.hostname)){a.hostname=url.hostname;rest.serverUrl=a.origin;}}
  return rest;
 }
 
@@ -53,7 +58,7 @@ function defaults(){
  const publicOrigin=saved?.publicOrigin||(component==='client'&&local?.publicOrigin)||'https://127.0.0.1:8765';
  return {addresses:[...addresses,ALL_NETWORKS],saved:!!saved,bind:saved?.[component+'Bind']||'127.0.0.1',publicOrigin,
   serverUrl:saved?.serverUrl||local?.url||'https://127.0.0.1:8766',serverCaCert:saved?.serverCaCert||local?.ca||'',
-  lan,otherDevices:!!saved&&reachable(publicOrigin,listenOf(saved).bind),
+  lan,networkFallback:saved?.networkFallback,networkMode:saved?.networkMode,otherDevices:!!saved&&reachable(publicOrigin,listenOf(saved).bind),
   rootCertificate:saved?.tlsSource==='company'?saved.caCert:path.join(root,'tls','root.crt'),localServer:component==='client'&&!!local};
 }
 
@@ -184,7 +189,7 @@ async function status(){
   return {configured:false,running:false,state:'unconfigured',message:'Configuration required'};
  }
  const listen=listenOf(c),url=addressOf(c);
- const base={configured:true,url,publicOrigin:c.publicOrigin,bind:listen.bind,port:listen.port,processes,stoppable:processes.length>0};
+ const base={configured:true,url,publicOrigin:c.publicOrigin,serverUrl:c.serverUrl,networkFallback:c.networkFallback,networkMode:c.networkMode,bind:listen.bind,port:listen.port,processes,stoppable:processes.length>0};
  const at=(p)=>{const l=p.listening[0];return l?' on '+l.address+' port '+l.port:''};
  const result=await probe(c,{listen});
  if(result.ok){
@@ -219,6 +224,11 @@ async function status(){
 
 // ---- stop ---------------------------------------------------------------------------------
 async function stopProcesses(processes){
+ const record=readRecord();
+ if(record?.launcher&&record.entry&&path.resolve(record.entry)===path.resolve(expected)&&
+    normal(commandLine(record.launcher)).includes(normal(path.join(application,'run.cjs')))){
+  fs.writeFileSync(path.join(root,'processes','network-stop-'+record.launcher),String(record.launcher),{mode:0o600});
+ }
  for(const {pid} of processes){
   if(!belongsHere(pid))throw Error('Process '+pid+' does not belong to this installed application. Nothing was stopped.');
   try{process.kill(pid,'SIGTERM')}catch(e){if(e.code!=='ESRCH')throw e}
@@ -232,6 +242,11 @@ async function stopProcesses(processes){
  try{if(!alive(JSON.parse(fs.readFileSync(record)).pid))fs.rmSync(record)}catch{}
 }
 async function stop(){
+ const restarting=readRecord();
+ if(restarting?.launcher&&restarting.entry&&path.resolve(restarting.entry)===path.resolve(expected)&&
+    normal(commandLine(restarting.launcher)).includes(normal(path.join(application,'run.cjs')))){
+  fs.writeFileSync(path.join(root,'processes','network-stop-'+restarting.launcher),String(restarting.launcher),{mode:0o600});
+ }
  const c=config();if(!c&&!ourProcesses().length)throw Error('No configuration exists.');
  const processes=ourProcesses();
  if(!processes.length){
@@ -253,7 +268,7 @@ function setupError(error){
 async function configure(input){
  const before=await status();
  const ours=before.processes||[],restart=before.running||ours.length>0;
- input=applyOtherDevices(input);
+ input=await applyOtherDevices(input);
  let bind=input.bind,port;
  try{port=Number(new URL(component==='server'?input.serverUrl:input.publicOrigin).port||443)}catch{port=null}
  if(port&&bind&&net.isIP(bind)&&!ours.some(p=>p.listening.some(l=>l.port===port))&&await portState(bind,port)==='busy')
@@ -303,7 +318,8 @@ async function checkServerFirst(c){
  if(result.health.publicOrigin&&result.health.publicOrigin!==c.publicOrigin)throw Error('TD Server expects the browser address '+result.health.publicOrigin+', but TD Client uses '+c.publicOrigin+'. Use the same browser address in both windows and press Confirm configuration.');
 }
 async function start(){
- const c=config();if(!c)throw Error('Configure this installation first.');
+ let c=config();if(!c)throw Error('Configure this installation first.');
+ if(!ourProcesses().length){const r=await require('./application/shared/network-recovery.cjs').refreshConfiguration(root,component);c=r.configuration||c;}
  if(!certificateCovers(c))throw Error('The certificate does not cover '+new URL(addressOf(c)).hostname+'. Press Confirm configuration to renew it.');
  let s=await status();
  if(s.running)return s;
@@ -327,6 +343,27 @@ async function start(){
  throw Error(Name+' did not answer at '+addressOf(c)+' within 20 seconds and was stopped. '+(s.message&&s.state!=='stopped'?s.message:plainFailure(logSince(sizes),c)));
 }
 
+/** Preflight the actual browser address using the configured CA. No TLS bypass or unrelated host. */
+async function operationsAddress(){
+ if(component!=='client')throw Error('Only TD Client opens Transport Desk.');
+ const c=config();if(!c)throw Error('Configure and start TD Client first.');
+ const current=await status();
+ if(!current.running||current.state==='server-unavailable')throw Error(current.message||'Start TD Server, then TD Client.');
+ const u=new URL(c.publicOrigin);
+ const candidates=[u.origin];
+ if(c.networkMode==='automatic'){
+  for(const host of [c.networkFallback,'127.0.0.1'].filter(Boolean)){const a=new URL(u.origin);a.hostname=host;candidates.push(a.origin);}
+ }
+ let last;
+ for(const candidate of [...new Set(candidates)]){
+  const a=new URL(candidate);
+  last=await probe(c,{url:candidate,listen:{bind:a.hostname,port:Number(a.port||443)},timeout:2500});
+  if(last.ok&&last.health.publicOrigin===c.publicOrigin)return {url:candidate,publicOrigin:c.publicOrigin};
+  if(last.status===502)throw Error('TD Client is running, but TD Server is not answering at '+c.serverUrl+'. Start TD Server.');
+ }
+ throw Error('Transport Desk cannot be reached at '+c.publicOrigin+' ('+reason(last||{})+'). '+(c.networkFallback?'Current network address: '+c.networkFallback+'. ':'')+'Check TD Client, TD Server and the trusted root certificate.');
+}
+
 async function recoverAdministrator(input) {
   if (component !== 'server') throw Error('Use TD Server on the server computer.');
   if (!config()) throw Error('Configure TD Server first.');
@@ -345,4 +382,4 @@ async function recoverAdministrator(input) {
   require(path.join(server, 'identities.cjs')).setPassword(identity.id, input.password);
   return {userId: identity.id};
 }
-module.exports={defaults,status,configure,start,stop,recoverAdministrator};
+module.exports={defaults,status,configure,start,stop,recoverAdministrator,operationsAddress};

@@ -37,6 +37,7 @@ async function main(){
    const service=require('./service.cjs');
    if(action==='service-defaults')return service.defaults();
    if(action==='service-status')return service.status();
+   if(action==='operations-address')return service.operationsAddress();
    if(action==='service-configure')return service.configure(body);
    if(action==='service-start')return service.start();
    if(action==='service-stop')return service.stop();

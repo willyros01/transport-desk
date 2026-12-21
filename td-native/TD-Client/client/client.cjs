@@ -10,6 +10,16 @@ if (upstream.protocol !== 'https:' || upstream.username || upstream.password || 
 }
 const publicOrigin = new URL(process.env.TD_PUBLIC_ORIGIN || 'https://localhost:8765');
 if (publicOrigin.protocol !== 'https:') throw new Error('TD_PUBLIC_ORIGIN must use HTTPS.');
+const allowedHosts=new Set();
+function updateAliases(fallback){
+ allowedHosts.clear();allowedHosts.add(publicOrigin.host);
+ if(process.env.TD_NETWORK_MODE==='automatic'){
+  for(const name of [fallback,'127.0.0.1','localhost'].filter(Boolean)){
+   const alias=new URL(publicOrigin.origin);alias.hostname=name;allowedHosts.add(alias.host);
+  }
+ }
+}
+updateAliases(process.env.TD_NETWORK_FALLBACK);
 const caFile=Object.hasOwn(process.env,'TD_SERVER_CA_CERT')?process.env.TD_SERVER_CA_CERT:process.env.TD_CA_CERT;
 const ca=caFile?fs.readFileSync(caFile):undefined;
 const assets = new Map([
@@ -25,7 +35,7 @@ const assets = new Map([
 const server = https.createServer({
   key: fs.readFileSync(process.env.TD_TLS_KEY), cert: fs.readFileSync(process.env.TD_TLS_CERT), minVersion: 'TLSv1.2'
 }, (request, response) => {
-  if (request.headers.host !== publicOrigin.host || !request.url?.startsWith('/') || request.url.startsWith('//') || request.url.includes('\\')) {
+  if (!allowedHosts.has(request.headers.host) || !request.url?.startsWith('/') || request.url.startsWith('//') || request.url.includes('\\')) {
     response.writeHead(400).end('Use the configured client address.');
     return;
   }
@@ -61,6 +71,11 @@ const server = https.createServer({
     return;
   }
   const headers = {...request.headers, host: upstream.host};
+  // An IP fallback is an explicitly permitted local origin, not a general CSRF bypass.
+  if(request.method==='POST'&&request.headers.host!==publicOrigin.host){
+    if(request.headers.origin!=='https://'+request.headers.host)return response.writeHead(403).end('The request origin was rejected.');
+    headers.origin=publicOrigin.origin;
+  }
   delete headers.connection;
   const proxy = https.request(new URL(request.url, upstream), {
     method: request.method, ca, headers, timeout: 30_000
@@ -106,7 +121,7 @@ async function renewCertificate() {
 setInterval(renewCertificate, Number(process.env.TD_CERT_CHECK_MS || 86_400_000)).unref();
 renewCertificate().finally(() => server.listen(Number(process.env.TD_CLIENT_PORT || publicOrigin.port || 443), process.env.TD_CLIENT_BIND || '0.0.0.0',
   () => console.log('TD client 0.5.7.3 at ' + publicOrigin.origin)));
-for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
+function shutdown() {
   // A connection waiting for its first TLS bytes can otherwise outlive a stop.
   const drain = setTimeout(() => {
     for (const socket of connections) socket.destroy();
@@ -116,4 +131,12 @@ for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => {
     clearTimeout(drain);
     process.exit(0);
   });
+}
+for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, shutdown);
+process.on('message', message=>{
+ if(message?.type==='network-restart')shutdown();
+ if(message?.type==='network-refresh'){
+  try{server.setSecureContext({key:fs.readFileSync(process.env.TD_TLS_KEY),cert:fs.readFileSync(process.env.TD_TLS_CERT),minVersion:'TLSv1.2'});updateAliases(message.fallback);}
+  catch(error){console.error('Could not reload the network certificate: '+error.message);}
+ }
 });

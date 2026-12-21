@@ -58,7 +58,7 @@ function control(action, input = {}, where = payload) {
       await window.addInitScript(component => {
         window.__TAURI__ = {core: {invoke(command, args) {
           if (command === 'component') return Promise.resolve(component);
-          if (command === 'open_operations') return Promise.resolve();
+          if (command === 'open_operations'||command==='operations_error'||command==='close_operations') return Promise.resolve();
           return window.tdControl(args.action, args.input);
         }}};
       }, component);
@@ -139,8 +139,9 @@ function control(action, input = {}, where = payload) {
     if (lan) {
       await page.locator('#otherDevices').check();
       await feedback.getByText('TD Server restarted with the new settings.', {exact: true}).waitFor({timeout: 60000});
-      assert.equal(await input.inputValue(), 'https://' + lan + ':19765');
-      await page.locator('#otherDevicesInfo').getByText('Address for iPad and phone: https://' + lan + ':19765. Tick the same box in TD Client.', {exact: true}).waitFor();
+      const browserAddress=await input.inputValue();
+      assert.equal(browserAddress,'https://'+(await require('./TD-Server/shared/network-recovery.cjs').snapshot()).host+':19765');
+      await page.locator('#otherDevicesInfo').getByText('Address for iPad and phone: '+browserAddress+'. Tick the same box in TD Client.', {exact: true}).waitFor();
       await word.getByText('Running', {exact: true}).waitFor();
       await fits(page, 'TD Server window');
       await shot(page, 'w1-server.png', 'TD Server running, "Use from other devices" ticked with the iPad address');
@@ -151,14 +152,14 @@ function control(action, input = {}, where = payload) {
       const cWord = client.locator('#svcWord'), cFeedback = client.locator('#svcActions + .action-feedback'), cBox = client.locator('#otherDevices');
       await cWord.getByText('Stopped', {exact: true}).waitFor();
       assert.equal(await client.locator('#serviceForm [name=serverUrl]').isVisible(), false, 'TD Server on this computer is found automatically');
-      assert.equal(await client.locator('#serviceForm [name=publicOrigin]').inputValue(), 'https://' + lan + ':19765', 'TD Client suggests the browser address TD Server expects');
+      assert.equal(await client.locator('#serviceForm [name=publicOrigin]').inputValue(), browserAddress, 'TD Client suggests the browser address TD Server expects');
       await cBox.check();
       await cFeedback.getByText('Saved.', {exact: true}).waitFor({timeout: 60000});
       assert.equal(await client.locator('#serviceForm [name=bind]').inputValue(), '0.0.0.0');
-      await client.locator('#otherDevicesInfo').getByText('On the iPad open https://' + lan + ':19765. First install this certificate on the iPad:', {exact: true}).waitFor();
+      await client.locator('#otherDevicesInfo').getByText('On the iPad open '+browserAddress+'. First install this certificate on the iPad:', {exact: true}).waitFor();
       await client.getByRole('button', {name: 'Start', exact: true}).click();
       await cFeedback.getByText('Started.', {exact: true}).waitFor({timeout: 60000});
-      assert.match(await client.locator('#svcDetail').textContent(), new RegExp('^https://' + lan.replaceAll('.', '\\.') + ':19765 · listening on all networks · connected to TD Server · process \\d+$'));
+      assert.match(await client.locator('#svcDetail').textContent(), new RegExp('^' + browserAddress.replaceAll('.', '\\.') + ' · listening on all networks · connected to TD Server · process \\d+$'));
       assert(await client.getByRole('button', {name: 'Open Transport Desk'}).isVisible());
       const listening = (await control('service-status', {}, clientPayload)).processes.flatMap(p => p.listening);
       assert.deepEqual(listening, [{address: '0.0.0.0', port: 19765}], 'TD Client really listens on all networks');
@@ -179,7 +180,7 @@ function control(action, input = {}, where = payload) {
       const runtime = path.join(home, '.transportdesk-client', 'runtime.json');
       await client.getByRole('button', {name: 'Stop', exact: true}).click();
       await cFeedback.getByText('Stopped.', {exact: true}).waitFor();
-      fs.writeFileSync(runtime, JSON.stringify({...JSON.parse(fs.readFileSync(runtime)), clientBind: '127.0.0.1'}));
+      fs.writeFileSync(runtime, JSON.stringify({...JSON.parse(fs.readFileSync(runtime)), clientBind: '127.0.0.1',networkMode:'manual'}));
       await client.reload();
       await cWord.getByText('Stopped', {exact: true}).waitFor();
       assert.equal(await cBox.isChecked(), false, 'not ticked while other devices cannot reach it');
@@ -194,9 +195,9 @@ function control(action, input = {}, where = payload) {
 
       // Unticking in TD Client while TD Server expects the LAN address: plain reason, nothing saved, the box shows what is saved.
       await cBox.uncheck();
-      await client.locator('#svcActions + .action-feedback.error').getByText(new RegExp('expects (the browser|client) address https://' + lan.replaceAll('.', '\\.') + ':19765')).waitFor({timeout: 60000});
+      await client.locator('#svcActions + .action-feedback.error').getByText(new RegExp('expects (the browser|client) address ' + browserAddress.replaceAll('.', '\\.'))).waitFor({timeout: 60000});
       assert.equal(await cBox.isChecked(), true, 'nothing was saved, and the box shows the saved choice again');
-      assert.equal(await client.locator('#serviceForm [name=publicOrigin]').inputValue(), 'https://' + lan + ':19765');
+      assert.equal(await client.locator('#serviceForm [name=publicOrigin]').inputValue(), browserAddress);
       await cWord.getByText('Running', {exact: true}).waitFor();
       await client.getByRole('button', {name: 'Stop', exact: true}).click();
       await cFeedback.getByText('Stopped.', {exact: true}).waitFor();
