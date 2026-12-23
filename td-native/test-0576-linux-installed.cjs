@@ -181,6 +181,8 @@ function mailServer() {
     assert.equal(check.organization, expected.organization); assert.equal(check.simulator, true); assert.equal(check.current.activated, false);
     const result = control('server', 'full-restore-apply', {archive, password: expected.backupPassword, confirm: true});
     assert(result.simulatorCheck?.ok, JSON.stringify(result.simulatorCheck));
+    // TEST K: the restored records are private to this account (no other account on the computer can read or restore them).
+    for (const d of [path.join(serverRoot, 'data'), lab, ownerStore]) assert.equal(fs.statSync(d).mode & 0o077, 0, d + ' is private to ' + os.userInfo().username);
     pass('TEST B on the installed Linux TD Server window actions: complete Mac backup restored into a never-configured account without creating an administrator, without a setup key and without a new activation (simulator check ' + JSON.stringify(result.simulatorCheck.queues) + ')');
     startMailServer();
     const sim = control('simulator', 'sim-start');
