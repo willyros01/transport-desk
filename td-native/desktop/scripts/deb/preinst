@@ -1,0 +1,36 @@
+#!/bin/sh
+# Transport Desk 0.5.7.6, every TD package: before an upgrade replaces the files, stop a running copy of this TD app
+# (its window and its background service). It is not started again by itself. Safe to repeat; never fails the install.
+case "$1" in install|upgrade) ;; *) exit 0 ;; esac
+pkg="${DPKG_MAINTSCRIPT_PACKAGE:-}"
+[ -n "$pkg" ] || exit 0
+files=$(dpkg-query -L "$pkg" 2>/dev/null || true)
+marker=$(printf '%s\n' "$files" | grep '/payload/COMPONENT$' | head -n 1)
+[ -n "$marker" ] || exit 0          # not installed before: nothing of it can be running
+payload=$(dirname "$marker")
+bin=$(printf '%s\n' "$files" | grep '^/usr/bin/' | head -n 1)
+find_pids() {
+  for d in /proc/[0-9]*; do
+    pid=${d#/proc/}
+    [ "$pid" = "$$" ] && continue
+    cmd=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null) || continue
+    [ -n "$cmd" ] || continue
+    case "$cmd" in *"$payload/"*) echo "$pid"; continue ;; esac
+    if [ -n "$bin" ]; then case "$cmd" in "$bin"|"$bin "*|*" $bin"|*" $bin "*) echo "$pid"; continue ;; esac; fi
+    exe=$(readlink "$d/exe" 2>/dev/null)
+    case "$exe" in "$payload/"*) echo "$pid"; continue ;; esac
+    if [ -n "$bin" ] && [ "$exe" = "$bin" ]; then echo "$pid"; fi
+  done
+}
+pids=$(find_pids)
+[ -n "$pids" ] || exit 0
+echo "Transport Desk: stopping the running $pkg before its files are replaced (start it again after the installation)."
+i=0
+while [ -n "$pids" ] && [ $i -lt 60 ]; do
+  kill -TERM $pids 2>/dev/null || true
+  sleep 0.5
+  i=$((i + 1))
+  pids=$(find_pids)
+done
+[ -n "$pids" ] && kill -KILL $pids 2>/dev/null || true
+exit 0

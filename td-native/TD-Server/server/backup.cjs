@@ -172,11 +172,13 @@ async function applyPayload(p,progress=()=>{}){
  const journal=journalFile();
  try{
  progress('Writing the backup records');
- fs.mkdirSync(path.dirname(root()),{recursive:true,mode:0o700});
+ fs.mkdirSync(root(),{recursive:true,mode:0o700});
  fs.mkdirSync(stageRoot,{mode:0o700});writeTree(stageRoot,p.files);
- // Preserve only the destination's machine-bound key; seal the portable secret values with it.
+ // Preserve only the destination's machine-bound key (created now on a computer that has none yet); seal the
+ // portable secret values with it.
+ const sealed=require('./vault.cjs').seal(p.vault);
  if(fs.existsSync(path.join(root(),'vault-key')))fs.copyFileSync(path.join(root(),'vault-key'),path.join(stageRoot,'vault-key'));
- writeJSON(path.join(stageRoot,'secrets.json'),require('./vault.cjs').seal(p.vault));
+ writeJSON(path.join(stageRoot,'secrets.json'),sealed);
  // Disable automatic import on restoration until the administrator verifies the destination.
  for(const name of fs.readdirSync(stageRoot).filter(n=>/^schedule(?:-[a-z0-9-]+)?\.json$/.test(n))){const file=path.join(stageRoot,name),s=JSON.parse(fs.readFileSync(file));writeJSON(file,{...s,enabled:false});}
  if(!fs.existsSync(path.join(stageRoot,'schedule.json')))writeJSON(path.join(stageRoot,'schedule.json'),{enabled:false,mode:'legacy',minutes:15,times:[],days:[0,1,2,3,4,5,6],date:'',revision:0});
@@ -252,6 +254,7 @@ const EXCLUDED=[
  [/(?:^|\/)[^/]+\.log$/,'program logs (transport logs and return codes are in the transport records)'],
  [/(?:^|\/)[^/]+\.[0-9a-f-]{36}\.tmp$/,'unfinished atomic write'],
  [/^sessions?(?:\/|\.json$)/,'sign-in sessions (people sign in again)'],
+ [/^backup-before-0\.5\.7\//,'one-time copy made when an older TD was upgraded to 0.5.7 (the current records are backed up)'],
 ];
 function classify(name){if(allowed(name,'complete'))return 'backup';const e=EXCLUDED.find(([re])=>re.test(name));return e?'excluded':null;}
-module.exports={simulatorRunning,LIMIT,SUPPORTED,version,encode,decode,create,summary,details,current,authorize,stage,isPending,applyPending,applyLocal,undo,checkpoint,labCheck,classify,EXCLUDED,allowed,labAllowed};
+module.exports={recover,liveLock,simulatorRunning,LIMIT,SUPPORTED,version,encode,decode,create,summary,details,current,authorize,stage,isPending,applyPending,applyLocal,undo,checkpoint,labCheck,classify,EXCLUDED,allowed,labAllowed};

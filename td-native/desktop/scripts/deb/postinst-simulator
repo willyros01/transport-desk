@@ -1,0 +1,36 @@
+#!/bin/sh
+# Transport Desk 0.5.7.6, TD Simulator package: prepare the simulator-only SAP transport directory /usr/sap/trans,
+# so the simulator never needs an administrator password later.
+#  - Created only when it does not exist: owned by the person who installed the package (GDebi runs the installation
+#    through pkexec: PKEXEC_UID; sudo: SUDO_UID), mode 700, marked with .td-simulator. No fixed user name, no 777.
+#  - An existing folder with the TD Simulator mark is left as it is (upgrades, repeated installs).
+#  - An existing folder without the mark may belong to a real SAP system: it is never touched; the simulator then uses
+#    its own folder in the home directory and says so.
+# Never fails the installation.
+case "$1" in configure) ;; *) exit 0 ;; esac
+target=/usr/sap/trans
+mark="$target/.td-simulator"
+uid="${PKEXEC_UID:-${SUDO_UID:-}}"
+if [ -L "$target" ]; then
+  echo "TD Simulator: $target is a link and is left untouched. The simulator uses its own folder in your home directory."; exit 0
+fi
+if [ -e "$target" ]; then
+  if [ -f "$mark" ] && [ ! -L "$mark" ] && [ "$(cat "$mark" 2>/dev/null)" = "TD simulator only" ]; then
+    echo "TD Simulator: $target is already prepared for the simulator and is left as it is."; exit 0
+  fi
+  echo "TD Simulator: $target already exists without the TD Simulator mark (it may belong to a real SAP system). It is left untouched; the simulator uses its own folder in your home directory."; exit 0
+fi
+case "$uid" in ''|0|*[!0-9]*)
+  echo "TD Simulator: $target was not created because the installing person is not known (installed by root). The simulator uses its own folder in your home directory; nothing needs to be repaired."; exit 0 ;;
+esac
+entry=$(getent passwd "$uid") || { echo "TD Simulator: user $uid not found; $target was not created."; exit 0; }
+gid=$(printf '%s' "$entry" | cut -d: -f4)
+name=$(printf '%s' "$entry" | cut -d: -f1)
+if [ -L /usr/sap ]; then echo "TD Simulator: /usr/sap is a link and is left untouched."; exit 0; fi
+if ! { [ -d /usr/sap ] || mkdir -m 755 /usr/sap; } || ! mkdir -m 700 "$target"; then
+  echo "TD Simulator: $target could not be created. The simulator uses its own folder in your home directory."; exit 0
+fi
+printf 'TD simulator only\n' > "$mark" && chmod 600 "$mark" && chown -R "$uid:$gid" "$target" || {
+  rm -rf "$target"; echo "TD Simulator: $target could not be prepared. The simulator uses its own folder in your home directory."; exit 0; }
+echo "TD Simulator: prepared $target for $name (simulator only, private to that account)."
+exit 0

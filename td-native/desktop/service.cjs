@@ -415,6 +415,8 @@ function keptHere(c){
 async function fullRestore(input,action){
  if(component!=='server')throw Error('Use TD Server on the server computer.');
  const {backup,c}=serverModules();
+ // An unfinished earlier restore (power cut, crash) is first rolled back to the data from before it.
+ if(!backup.liveLock())backup.recover();
  if(action==='undo'){
   if(input.confirm!==true)throw Error('Confirm the undo first.');
   if(ourProcesses().length)await stopProcesses(ourProcesses());

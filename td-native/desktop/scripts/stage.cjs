@@ -36,6 +36,11 @@ if(process.platform==='win32'){
  config.mainBinaryName=names[component];
  config.bundle.windows={nsis:{installerHooks:'../scripts/windows-shortcuts.nsh',installMode:'currentUser'}};
 }
-if(process.platform==='linux') config.mainBinaryName=names[component].toLowerCase();
+if(process.platform==='linux'){
+ config.mainBinaryName=names[component].toLowerCase();
+ // 0.5.7.6: every TD package stops its running copy before an upgrade replaces the files; the TD Simulator package
+ // also prepares the simulator-only /usr/sap/trans for the person installing it (GDebi asks for the password then).
+ config.bundle.linux={deb:{preInstallScript:'../scripts/deb/preinst',...(component==='simulator'?{postInstallScript:'../scripts/deb/postinst-simulator'}:{})}};
+}
 fs.writeFileSync(path.join(desktop,'src-tauri','component.conf.json'),JSON.stringify(config,null,2));
 console.log('Staged '+component+'; set TD_COMPONENT='+component+' for compilation.');

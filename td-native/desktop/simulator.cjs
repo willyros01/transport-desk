@@ -90,6 +90,7 @@ function record(){const r=readJSON(recordFile);return r&&Number.isInteger(r.pid)
 /** The simulator's true state from the control service and each RFC port. Never throws. */
 async function status(){
  const current={...await check(),passwordSet:fs.existsSync(passwordFile)},enabled=bwWanted();
+ const folder=transportNote();if(folder)current.note=[current.note,folder].filter(Boolean).join(' ');
  const ports=enabled?await Promise.all(BW_SYSTEMS.map(s=>rfcCheck(s[2]))):BW_SYSTEMS.map(()=>'off');
  current.bw={enabled,systems:BW_SYSTEMS.map(([sid,client,port],i)=>({sid,client,port,state:ports[i]}))};
  if(current.running&&enabled&&ports.some(p=>p!=='answering'))current.bw.message='BW landscape: '+BW_SYSTEMS.filter((s,i)=>ports[i]!=='answering').map(s=>s[0]+'/'+s[1]+' (port '+s[2]+')').join(', ')+' not answering.';
@@ -172,18 +173,36 @@ async function stop(){
  const left=record();if(left&&!alive(left.pid))fs.rmSync(recordFile,{force:true});
  return {running:false,state:'stopped',message:'Landscape stopped'};
 }
+// 0.5.7.6: where the simulator keeps its pretend SAP transport directory, and why (shown in the window).
+const transportNoteFile=path.join(root,'transport-directory.json');
+const MARKER='TD simulator only\n';
+const marked=dir=>{try{const m=path.join(dir,'.td-simulator');return !fs.lstatSync(m).isSymbolicLink()&&fs.readFileSync(m,'utf8')===MARKER}catch{return false}};
+function remember(dir,note){try{fs.writeFileSync(transportNoteFile,JSON.stringify({dir,note}),{mode:0o600})}catch{}return dir}
+function transportNote(){const r=readJSON(transportNoteFile);return r&&typeof r.note==='string'?r.note:''}
 function prepareTransportDirectory(){
- const target=process.platform==='win32'?'C:\\usr\\sap\\trans':process.platform==='darwin'?'/usr/local/sap/trans':'/usr/sap/trans';
+ const target=process.env.TD_TEST_SAP_TRANS_TARGET||(process.platform==='win32'?'C:\\usr\\sap\\trans':process.platform==='darwin'?'/usr/local/sap/trans':'/usr/sap/trans');
  if(process.env.TD_LAB_TRANS_DIR)return process.env.TD_LAB_TRANS_DIR;
- const restored=path.join(root,'trans');if(fs.existsSync(path.join(restored,'.td-simulator')))return restored;
- if(fs.existsSync(target))return target;
- try{fs.mkdirSync(target,{recursive:true,mode:0o700});return target}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e}
+ const own=path.join(root,'trans');
+ if(marked(own))return remember(own,'');   // restored from a backup, or chosen earlier because the SAP folder was not available
+ if(fs.existsSync(target)){
+  if(marked(target))return remember(target,'');
+  // A real SAP transport directory (no TD marker) is never used, changed or given other permissions.
+  fs.mkdirSync(own,{recursive:true,mode:0o700});
+  return remember(own,target+' already exists without the TD Simulator mark (it may belong to a real SAP system), so it is left untouched. The simulator uses its own folder '+own+' instead.');
+ }
+ try{fs.mkdirSync(target,{recursive:true,mode:0o700});return remember(target,'')}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e}
+ if(process.platform==='linux'){
+  // 0.5.7.6: the TD Simulator package creates /usr/sap/trans during installation (GDebi asks for the password then).
+  // Without it (installed another way), no password prompt is needed: the simulator uses its own folder.
+  fs.mkdirSync(own,{recursive:true,mode:0o700});
+  return remember(own,target+' could not be created without administrator permission. The simulator uses its own folder '+own+' instead; nothing needs to be repaired. Reinstalling the TD Simulator package with the Software Install or GDebi window creates '+target+'.');
+ }
  if(process.platform==='win32')throw Error('Create C:\\usr\\sap\\trans with administrator permission and grant your account access, then retry.');
  const uid=process.getuid(),gid=process.getgid();
  const script='set -eu; test ! -e '+target+'; test ! -L '+target+'; mkdir -p '+path.dirname(target)+'; test "$(cd '+path.dirname(target)+' && pwd -P)" = '+path.dirname(target)+'; mkdir -m 700 '+target+'; chown '+uid+':'+gid+' '+target;
- const result=process.platform==='darwin'?spawnSync('/usr/bin/osascript',['-e','do shell script '+JSON.stringify(script)+' with administrator privileges'],{encoding:'utf8'}):spawnSync('pkexec',['/bin/sh','-c',script],{encoding:'utf8'});
+ const result=spawnSync('/usr/bin/osascript',['-e','do shell script '+JSON.stringify(script)+' with administrator privileges'],{encoding:'utf8'});
  if(result.status!==0)throw Error('Administrator permission required to create '+target+'. Existing SAP directories are never modified.');
- return target;
+ return remember(target,'');
 }
 function logSince(offset){
  try{const fd=fs.openSync(logFile,'r');try{const size=fs.fstatSync(fd).size,length=Math.min(size-offset,65536),buffer=Buffer.alloc(Math.max(0,length));fs.readSync(fd,buffer,0,buffer.length,size-buffer.length);return buffer.toString('utf8')}finally{fs.closeSync(fd)}}catch{return ''}
@@ -234,4 +253,4 @@ async function start(){
 }
 /** Reset TDLAB password: forget the hash so TD's next logon sets the password again (as Basis would in SU01). */
 function resetPassword(){fs.rmSync(passwordFile,{force:true});return {passwordSet:false}}
-module.exports={status,start,stop,resetPassword,setBw,generate:count=>call('generate',{count},60000)};
+module.exports={prepareTransportDirectory,status,start,stop,resetPassword,setBw,generate:count=>call('generate',{count},60000)};

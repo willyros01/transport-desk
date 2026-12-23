@@ -520,6 +520,14 @@ try{
  await signIn(requester,requesterId,'Maple!Harbor-57-Lab');
  await verifyBatchReview();
  console.log('PASS live five-component onboarding, startup gate, RFC discovery and restart');
+ // 0.5.7.6: every file TD Server keeps after this full lab run is in the complete backup or deliberately left out.
+ {
+   const coverage=require(path.join(worker,'application','server','backup.cjs')),rows=[],unknown=[];
+   (function walk(dir,prefix){for(const e of fs.readdirSync(dir,{withFileTypes:true})){const name=prefix+e.name;if(e.isDirectory())walk(path.join(dir,e.name),name+'/');else{const c=coverage.classify(name);rows.push((c||'NOT COVERED')+'  '+name);if(!c)unknown.push(name);}}})(dataRoot,'');
+   fs.mkdirSync('test-results',{recursive:true});fs.writeFileSync(path.join('test-results','backup-coverage.txt'),rows.sort().join('\n')+'\n');
+   assert.deepEqual(unknown,[],'files TD writes that are neither backed up nor deliberately excluded');
+   console.log('PASS backup coverage: all '+rows.length+' files TD Server wrote in the full lab run are in the complete backup ('+rows.filter(r=>r.startsWith('backup')).length+') or deliberately left out ('+rows.filter(r=>r.startsWith('excluded')).length+')');
+ }
 }catch(e){if(browser){for(const context of browser.contexts())for(const page of context.pages()){console.error('UI feedback:',await page.locator('#message, .status:not(:empty)').allTextContents().catch(()=>[]));await page.screenshot({path:path.join('test-results','failure.png'),fullPage:true}).catch(()=>{});}}
  for(const log of [path.join(home,'.transportdesk-client','desktop-launch.log'),path.join(home,process.platform==='darwin'?'Library/Application Support/TransportDesk-CS':'.transportdesk-cs','desktop-launch.log')]){
   if(fs.existsSync(log))console.error(path.basename(path.dirname(log))+':',fs.readFileSync(log,'utf8').slice(-2600));
