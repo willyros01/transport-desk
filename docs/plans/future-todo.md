@@ -31,7 +31,14 @@ session has no password window (polkit agent), so pkexec fails and GDebi exits s
 and ARM64) desktop without a password window, not only this VM. The 0.5.7.6 tests did not catch it: CI allowed GDebi
 without a password through a test-only polkit rule.
 
-**Workaround used (no rebuild).** One-time polkit rule on the VM: /etc/polkit-1/rules.d/49-td-gdebi.rules allows
+**Findings on the VM, 23 Dec 2026 (facts).** Double-click then Install: no dpkg entry and no pkexec entry in the journal,
+so the install never started; a later attempt left GDebi hung. GDebi started from an ssh command with DISPLAY=:2 did install
+TD-Owner 0.5.7+6 once. GDebi printed "vte_pty_spawn_sync ... runtime check failed ((spawn_flags & forbidden_spawn_flags())
+== 0)": its built-in terminal could not start the installer on Ubuntu 24.04. Likely a GDebi fault with the 24.04 terminal
+library, to be confirmed. Willy's first 0.5.7.5 install by double-click worked. In the end the 4 packages were installed
+with sudo apt-get, and every test change on the VM was removed (polkit rule, xhost, policykit-1-gnome, xarchiver, 7zip).
+
+**Workaround tried (later removed).** One-time polkit rule on the VM: /etc/polkit-1/rules.d/49-td-gdebi.rules allows
 action com.ubuntu.pkexec.gdebi.gtk for user ubuntu (that user already has sudo without a password).
 
 **Required in the next build.** Willy's rule: double-click the file and it installs, remote screen or not, the same on
