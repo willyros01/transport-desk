@@ -192,6 +192,24 @@ function mailServer() {
     pass('Restored TD started for other devices at ' + status.publicOrigin + ' (this computer’s own address, not the Mac’s), certificate from this computer');
     return;
   }
+  if (phase === 'tailnet') {
+    // Section 5.5: a computer whose devices reach it only through a private network such as Tailscale. The browser
+    // address is set by hand to that network's address (here a test interface named tailscale0, like Tailscale's).
+    const address = process.argv[4];
+    const origin = 'https://' + address + ':8765';
+    for (const app of ['client', 'server']) control(app, 'service-stop');
+    control('server', 'service-configure', {bind: '127.0.0.1', publicOrigin: origin, serverUrl: 'https://127.0.0.1:8766'});
+    assert(control('server', 'service-start').running, 'TD Server starts with the Tailscale browser address');
+    const d = control('client', 'service-defaults');
+    control('client', 'service-configure', {bind: '0.0.0.0', publicOrigin: origin, serverUrl: 'https://127.0.0.1:8766', serverCaCert: d.serverCaCert});
+    assert(control('client', 'service-start').running, 'TD Client starts listening on all networks');
+    const status = control('client', 'service-status');
+    assert.equal(status.publicOrigin, origin, 'the address typed by hand is kept');
+    fs.copyFileSync(control('client', 'service-defaults').rootCertificate, path.join(dir, 'root.crt'));
+    fs.writeFileSync(path.join(dir, 'device.json'), JSON.stringify({origin}));
+    pass('Browser address set by hand to the private-network (Tailscale-style) address ' + origin + ' and kept; TD Server and TD Client restarted with it');
+    return;
+  }
   if (phase === 'device') {
     // Another machine: only the browser address and the TD root certificate (as an iPad or a Windows PC would install it).
     const device = JSON.parse(fs.readFileSync(path.join(dir, 'device.json'), 'utf8')), ca = fs.readFileSync(path.join(dir, 'root.crt'));
