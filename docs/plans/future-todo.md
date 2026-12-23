@@ -1,10 +1,48 @@
 
 # Transport Desk: future to-do list
 
-Items Willy has kept for later. Newest first. Updated 23 Dec 2026 (F-005 to F-007 added); 20 Dec 2026 (F-004 added, F-001 widened to the full SAP HANA
+Items Willy has kept for later. Newest first. Updated 23 Dec 2026 (F-005 to F-008 added); 20 Dec 2026 (F-004 added, F-001 widened to the full SAP HANA
 implementation). Nothing here is to be built until Willy says so.
 
 ---
+
+## F-008: One address record kept by TD Server (true client-server for addresses and certificates)
+
+Decided by: Willy (Wilfredo Rosales), 23 Dec 2026, for the build after 0.5.7.7.
+
+**Problem (facts, 0.5.7.7).** The same addresses are kept in up to four separate places, each written by its own window,
+and nothing keeps them in step: TD Server runtime.json (browser address, TD Server address, listening address),
+TD Client runtime.json (its own copy of the browser address, TD Server's address and TD Server's certificate file),
+TD Simulator ~/.td-rfc-lab/sso/config.json (sign-in service address and the TD return address), and the simulator's
+SAP addresses (DEV, QAS, PRD) in TD Server's vault. Only two links exist: the 0.5.7.7 sign-in return address follows
+TD Server's address, and TD Client must use the same browser address as TD Server.
+
+**Principle (Willy).** A true client-server app: TD Server keeps all data, including every address and the browsing
+certificate. The client keeps nothing except its connection to TD Server and asks TD Server for everything else; the
+certificate for browsing is passed only from TD Server to TD Client, which just uses it. One place to configure.
+
+**Design.**
+- TD Server keeps one address record: every TD part (TD Server, TD Client, TD Simulator, TD Owner), on one or several
+  computers, with every address each computer has, labelled (this computer only, home or office network, Tailscale or
+  other VPN, cloud private, public), ports, certificate fingerprint, last seen.
+- TD Server is the only place where addresses are chosen: one Network page listing every address with a plain
+  explanation of who can reach it, a recommendation (for example "your devices reach this VM only through Tailscale")
+  and a status light per part. No address fields in TD Client or TD Simulator.
+- TD Client keeps only "where is TD Server" (automatic on the same computer; on another computer found by network
+  discovery or typed once, confirmed with a 6-digit pairing code). It receives the browser address and the browsing
+  certificate from TD Server and just uses them.
+- TD Simulator (same or another computer) joins the same way. TD Server sets the SAP connections (DEV, QAS, PRD) and the
+  lab sign-in addresses from the record and sends TD's return address to the simulator.
+- Each part uses the first registered address of another part that answers. When an address changes, the part reports
+  it and TD Server updates everything that depends on it (TD Client, simulator SAP connections, sign-in addresses,
+  certificate); an authenticated address change does not pause operations, the administrator gets a note.
+- Company systems are never changed automatically: real SAP systems, company sign-in, company DNS, the mail server.
+- Built as a separate module (for example shared/address-registry.cjs) that the rest of TD only asks ("where is TD
+  Server", "where is the simulator's DEV system", "tell me when an address changes"); transports, approvals, imports,
+  SAP calls, email, backups and licences are not touched. Behind an on/off switch: off = today's behaviour and tests
+  unchanged; on by default only after all tests pass both ways.
+- Tests: all parts on one computer; parts on three separate machines (containers); Tailscale-style address; address
+  change while running; cloud VM with only a private address; pairing refused for a stranger.
 
 ## F-007: TD never needs /usr/sap/trans; the simulator keeps its transport folder in its own home folder
 
