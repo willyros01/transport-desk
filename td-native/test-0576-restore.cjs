@@ -17,6 +17,10 @@ const results = path.resolve('test-results', '0576');
 fs.mkdirSync(results, {recursive: true});
 const log = [];
 const pass = text => { console.log('PASS ' + text); log.push('PASS ' + text); };
+// Where the test is, printed every 30 seconds, so a slow or stuck step is visible in the GitHub log.
+let doing = 'starting', since = Date.now();
+const step = what => { doing = what; since = Date.now(); console.log('… ' + what); };
+setInterval(() => console.log('… still: ' + doing + ' (' + Math.round((Date.now() - since) / 1000) + ' s)'), 30000).unref();
 const serverHome = home => path.join(home, process.platform === 'darwin' ? 'Library/Application Support/TransportDesk-CS' : '.transportdesk-cs');
 const BACKUP_PASSWORD = 'Restore-test-only-2026!', ADMIN_PASSWORD = 'Original-Admin-Zebra-42', OWNER_PASSPHRASE = 'Owner-test-passphrase-0576', OWNER_BACKUP_PASSWORD = 'Owner-backup-test-0576!';
 const python = installed ? path.join(installed, 'simulator', 'runtime', process.arch, 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3')
@@ -41,12 +45,14 @@ function envFor(home, extra = {}) {
   return e;
 }
 function control(payload, home, action, input = {}, extra = {}) {
+  step(path.basename(payload) + ' ' + action + ' (' + path.basename(home) + ')');
   const r = spawnSync(node(payload), [path.join(payload, 'control.cjs'), action], {input: JSON.stringify(input), env: envFor(home, extra), encoding: 'utf8', timeout: 120000, maxBuffer: 256 * 1024 * 1024});
   if (r.status !== 0) throw Object.assign(Error((r.stderr || '').trim() || 'control failed: ' + action), {status: r.status});
   return JSON.parse(r.stdout);
 }
 // Server code run inside the staged server application, with the desktop's own data folder.
 function server(home, code, extra = {}) {
+  step('server code (' + path.basename(home) + ')');
   const r = spawnSync(node(serverPayload), ['-e', 'const fs=require("fs"),path=require("path"),assert=require("assert/strict"),b=require("./server/backup.cjs"),m=require("./server/model.cjs"),v=require("./server/vault.cjs"),l=require("./server/licensing.cjs");(async()=>{' + code + '})().then(x=>console.log(JSON.stringify(x===undefined?null:x))).catch(e=>{console.error(e.stack||e);process.exit(1)})'],
     {cwd: path.join(serverPayload, 'application'), env: envFor(home, {TRANSPORT_DESK_REQUEST_DIR: path.join(serverHome(home), 'data'), ...extra}), encoding: 'utf8', timeout: 120000, maxBuffer: 64 * 1024 * 1024});
   if (r.status !== 0) throw Error(r.stderr || String(r.error));
@@ -72,6 +78,7 @@ function prepareAuthority(publicJson) {
 }
 
 async function startSimulator(home) {
+  step('start simulator (' + path.basename(home) + ')');
   const lab = path.join(home, '.td-rfc-lab'), token = 'test-0576-control-' + crypto.randomBytes(6).toString('hex');
   fs.mkdirSync(lab, {recursive: true}); fs.writeFileSync(path.join(lab, 'desktop-control-token'), token);
   const script = installed ? path.join(installed, 'simulator', 'application', 'start_lab.py') : 'TD-Simulator/start_lab.py';
@@ -224,7 +231,8 @@ async function restoreTests(source) {
   assert.equal(runtime.publicOrigin, 'https://127.0.0.1:' + ports[0], 'destination network settings are not replaced by the source computer’s');
   const started = control(serverPayload, target, 'service-start');
   assert(started.running, 'TD Server starts with the restored data');
-  const health = await new Promise((resolve, reject) => require('node:https').get({host: '127.0.0.1', port: ports[1], path: '/api/health', ca: fs.readFileSync(path.join(serverHome(target), 'tls', 'root.crt')), servername: undefined, headers: {Host: '127.0.0.1:' + ports[1]}}, r => { let b = ''; r.on('data', c => b += c); r.on('end', () => resolve(JSON.parse(b))); }).on('error', reject));
+  step('HTTPS health of the restored TD Server');
+  const health = await new Promise((resolve, reject) => require('node:https').get({host: '127.0.0.1', port: ports[1], path: '/api/health', timeout: 20000, ca: fs.readFileSync(path.join(serverHome(target), 'tls', 'root.crt')), headers: {Host: '127.0.0.1:' + ports[1]}}, r => { let b = ''; r.on('data', c => b += c); r.on('end', () => resolve(JSON.parse(b))); }).on('timeout', function () { this.destroy(Error('health check timed out')); }).on('error', reject));
   assert.equal(health.version, '0.5.7.6'); assert.equal(health.publicOrigin, 'https://127.0.0.1:' + ports[0]);
   pass('TEST D: configured running installation: restore stops TD Server, keeps this computer’s addresses and certificates, restored data starts and answers over HTTPS');
 

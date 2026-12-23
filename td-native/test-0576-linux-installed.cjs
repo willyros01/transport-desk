@@ -142,13 +142,20 @@ function mailServer() {
     pass('TD 0.5.7.5 activated, configured and running as ' + os.userInfo().username + ' (TD Server, TD Client, TD Simulator), with data to keep');
     return;
   }
+  if (phase === 'snapshot') {
+    // Taken right before the upgrade, while TD 0.5.7.5 is still running: the records the upgrade must keep.
+    fs.writeFileSync(path.join(dir, 'before-upgrade.json'), JSON.stringify(fingerprint(), null, 1));
+    pass('Records of the running TD 0.5.7.5 noted right before the upgrade (' + Object.keys(fingerprint()).length + ' files)');
+    return;
+  }
   if (phase === 'verify-upgrade') {
     for (const app of ['server', 'client', 'simulator', 'owner']) assert.equal(control(app, 'inspect').version, '0.5.7.6', app + ' upgraded');
     const before = JSON.parse(fs.readFileSync(path.join(dir, 'before-upgrade.json'), 'utf8')), after = fingerprint();
     assert.deepEqual(Object.keys(after).sort(), Object.keys(before).sort(), 'the same TD records after the upgrade');
     // TD Server records, Owner records and certificates byte for byte; the simulator's own files may be rewritten by the
     // simulator itself when the upgrade stops it, so they must all still be there.
-    for (const k of Object.keys(before)) if (!k.startsWith('lab:')) assert.equal(after[k], before[k], 'unchanged by the upgrade: ' + k);
+    const changed = Object.keys(before).filter(k => !k.startsWith('lab:') && after[k] !== before[k]);
+    assert.deepEqual(changed, [], 'records changed by the upgrade');
     pass('Upgrade 0.5.7.5 → 0.5.7.6 kept every TD record (' + Object.keys(before).length + ' files: licence, users, settings, certificates, simulator data) unchanged');
     const sim = control('simulator', 'sim-start');
     assert(sim.running, 'TD Simulator 0.5.7.6 starts'); assert(!sim.note, 'no folder problem: ' + sim.note);

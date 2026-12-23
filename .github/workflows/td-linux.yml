@@ -209,11 +209,12 @@ jobs:
           printf '%s\n' 'polkit.addRule(function(action, subject) {' '  if (action.id == "com.ubuntu.pkexec.gdebi.gtk" && (subject.user == "tduser" || subject.user == "tdfresh")) return polkit.Result.YES;' '});' | sudo tee /etc/polkit-1/rules.d/49-td-ci-gdebi.rules
           sudo systemctl restart polkit || true
           mkdir -p /tmp/td-tests && cp test-0576-linux-installed.cjs /tmp/td-tests/ && (cd /tmp/td-tests && npm install --no-save --silent playwright) && chmod -R a+rX /tmp/td-tests
-          ls -R "$RUNNER_TEMP/new" | head -20
+          find "$RUNNER_TEMP/new" -name "*.deb"
       - name: As on the VM - TD 0.5.7.5 installed, /usr/sap/trans made by hand, TD running as an ordinary account with data
         if: ${{ matrix.mode == 'upgrade' }}
         run: |
-          sudo apt-get install -y "$RUNNER_TEMP"/previous/*/*.deb
+          mapfile -t previous < <(find "$RUNNER_TEMP/previous" -name "*.deb" | sort); test "${#previous[@]}" = 4
+          sudo apt-get install -y "${previous[@]}"
           sudo install -d -m 700 -o tduser -g tduser /usr/sap/trans
           printf 'TD simulator only\n' | sudo -u tduser tee /usr/sap/trans/.td-simulator >/dev/null
           # Test only: the Mac run's throwaway signing authority is trusted by this installed TD Server.
@@ -224,8 +225,9 @@ jobs:
           test -s /tmp/td-upgrade/running-before.txt
       - name: GDebi Package Installer in XFCE as an ordinary account - TD Server, TD Client, TD Simulator, TD Owner 0.5.7.6
         run: |
-          debs=$(ls "$RUNNER_TEMP"/new/*/*.deb)
-          sudo bash desktop/scripts/test-linux-gdebi.sh tduser "$TD_USER_PASSWORD" "$RUNNER_TEMP/screens" $debs
+          mapfile -t debs < <(find "$RUNNER_TEMP/new" -name "*.deb" | sort); test "${#debs[@]}" = 4
+          if [ "${{ matrix.mode }}" = upgrade ]; then sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs snapshot /tmp/td-upgrade; fi
+          sudo bash desktop/scripts/test-linux-gdebi.sh tduser "$TD_USER_PASSWORD" "$RUNNER_TEMP/screens" "${debs[@]}"
           for p in td-server td-client td-simulator td-owner; do test "$(dpkg-query -W -f='${Version}' $p)" = 0.5.7+6; done
           if [ "${{ matrix.mode }}" = upgrade ]; then
             if pgrep -u tduser -af '/usr/lib/TD-'; then echo "A 0.5.7.5 TD app was still running after the upgrade"; exit 1; fi
