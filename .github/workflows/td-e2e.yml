@@ -118,7 +118,7 @@ jobs:
           name: test-results
           path: td-native/test-results/
   migration_export:
-    name: 0.5.7.6 restore tests and a backup made on ${{ matrix.os }}
+    name: 0.5.7.7 restore tests and a backup made on ${{ matrix.os }}
     if: ${{ !inputs.installer_trial && startsWith(github.ref_name, 'td-0576-validation') }}
     strategy:
       fail-fast: true

@@ -130,7 +130,7 @@ def step_log(rid, target, row, objects, owner):
 
 
 def default_root():
-    return Path(r"C:\usr\sap\trans" if os.name == "nt" else "/usr/local/sap/trans" if sys.platform == "darwin" else "/usr/sap/trans")
+    return Path.home()/".td-rfc-lab"/"trans"   # 0.5.7.7: the simulator keeps its transport folder in its own home folder
 
 def atomic(path, payload):
     write_bytes(path,(json.dumps(payload,indent=2,sort_keys=True)+"\n").encode())

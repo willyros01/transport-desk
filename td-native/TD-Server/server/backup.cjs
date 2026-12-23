@@ -3,9 +3,9 @@
 // No runtime executables, OS vault keys, server TLS private keys, live sessions or arbitrary paths.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {writeAtomic,writeJSON}=require('../shared/files.cjs');
-const LIMIT=64*1024*1024, FORMAT='TD-backup-1', version='0.5.7.6';
+const LIMIT=64*1024*1024, FORMAT='TD-backup-1', version='0.5.7.7';
 // 0.5.7.6 reads backups made by 0.5.7.5 (same record format) so an upgrade or a migration keeps the current data.
-const SUPPORTED=new Set(['0.5.7.5','0.5.7.6']);
+const SUPPORTED=new Set(['0.5.7.5','0.5.7.6','0.5.7.7']);
 const fail=(status,message)=>Object.assign(Error(message),{status});
 const root=()=>path.resolve(process.env.TRANSPORT_DESK_REQUEST_DIR||path.join(__dirname,'data'));
 const lab=()=>path.join(os.homedir(),'.td-rfc-lab');

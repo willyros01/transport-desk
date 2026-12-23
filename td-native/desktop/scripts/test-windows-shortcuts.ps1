@@ -7,7 +7,7 @@ param(
   [Parameter(Mandatory=$true)][string]$Installers,   # folder holding the four new TD-*-setup.exe files (searched recursively)
   [string]$Previous = '',                             # folder holding the previous version's four installers (A4)
   [Parameter(Mandatory=$true)][string]$Version,
-  [string]$PreviousVersion = '',                      # 0.5.7.6: previous version with the same prefix (0.5.7.5 under 0.5.7.6): only check it is installed
+  [string]$PreviousVersion = '',                      # 0.5.7.7: previous version with the same prefix (0.5.7.5 under 0.5.7.7): only check it is installed
   [string]$WindowTitle = ''                            # trial on an older build: the window title every component used then
 )
 $ErrorActionPreference = 'Stop'

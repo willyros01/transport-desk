@@ -38,9 +38,9 @@ if(process.platform==='win32'){
 }
 if(process.platform==='linux'){
  config.mainBinaryName=names[component].toLowerCase();
- // 0.5.7.6: every TD package stops its running copy before an upgrade replaces the files; the TD Simulator package
- // also prepares the simulator-only /usr/sap/trans for the person installing it (GDebi asks for the password then).
- config.bundle.linux={deb:{preInstallScript:'../scripts/deb/preinst',...(component==='simulator'?{postInstallScript:'../scripts/deb/postinst-simulator'}:{})}};
+ // 0.5.7.6: every TD package stops its running copy before an upgrade replaces the files.
+ // 0.5.7.7: no package creates /usr/sap/trans any more (TD Simulator keeps its folder in the home folder).
+ config.bundle.linux={deb:{preInstallScript:'../scripts/deb/preinst'}};
 }
 fs.writeFileSync(path.join(desktop,'src-tauri','component.conf.json'),JSON.stringify(config,null,2));
 console.log('Staged '+component+'; set TD_COMPONENT='+component+' for compilation.');

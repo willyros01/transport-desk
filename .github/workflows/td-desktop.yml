@@ -1,4 +1,4 @@
-name: TD 0.5.7.6 Mac and Windows build
+name: TD 0.5.7.7 Mac and Windows build
 on:
   # 0.5.7.6: started deliberately (workflow_dispatch) after the tests pass, so a push never starts or replaces a build.
   workflow_dispatch:
@@ -94,7 +94,7 @@ jobs:
           NODE_PATH="$PWD/node_modules" node ../docs/manual-057/build-pdf.cjs
       - uses: actions/upload-artifact@v4
         with:
-          name: td-manuals-0.5.7.6
+          name: td-manuals-0.5.7.7
           path: docs/manual-057/TD-*.pdf
           if-no-files-found: error
   windows:
@@ -211,10 +211,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50747018416
+          run-id: 51278436273
           pattern: td-installer-windows-latest-*
           path: ${{ runner.temp }}/previous
-      - name: Windows shortcuts - install 0.5.7.6 over 0.5.7.5 through every page, Start menu, all four side by side
+      - name: Windows shortcuts - install 0.5.7.7 over 0.5.7.6 through every page, Start menu, all four side by side
         shell: pwsh
         working-directory: td-native/desktop
         run: scripts/test-windows-shortcuts.ps1 -Installers release-stage -Previous "$env:RUNNER_TEMP/previous" -Version 0.5.7 -PreviousVersion 0.5.7

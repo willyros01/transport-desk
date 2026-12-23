@@ -105,7 +105,7 @@ function backupAuthority(store, password) {
     const file = path.join(store, name);
     if (recordName(name) && fs.lstatSync(file).isFile()) files[name] = fs.readFileSync(file).toString('base64');
   }
-  const payload = Buffer.from(JSON.stringify({version: '0.5.7.6', createdAt: new Date().toISOString(), keyId: status.keyId, issued: status.issued, files}));
+  const payload = Buffer.from(JSON.stringify({version: '0.5.7.7', createdAt: new Date().toISOString(), keyId: status.keyId, issued: status.issued, files}));
   const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12), cipher = crypto.createCipheriv('aes-256-gcm', ownerKey(password, salt), iv);
   cipher.setAAD(Buffer.from(OWNER_FORMAT));
   const data = Buffer.concat([cipher.update(payload), cipher.final()]);

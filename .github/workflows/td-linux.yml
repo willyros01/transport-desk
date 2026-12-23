@@ -1,4 +1,4 @@
-name: Linux 0.5.7.6 build and installed acceptance
+name: Linux 0.5.7.7 build and installed acceptance
 on:
   # 0.5.7.6: started deliberately (workflow_dispatch) after the tests pass, so a push never starts or replaces a build.
   workflow_dispatch:
@@ -64,18 +64,15 @@ jobs:
             packages=(src-tauri/target/release/bundle/deb/*.deb)
             test "${#packages[@]}" = 1
             deb=${packages[0]}
-            test "$(dpkg-deb -f "$deb" Version)" = 0.5.7+6
+            test "$(dpkg-deb -f "$deb" Version)" = 0.5.7+7
             test "$(dpkg-deb -f "$deb" Architecture)" = "$(dpkg --print-architecture)"
-            # 0.5.7.6: every package stops its running copy before an upgrade; the simulator prepares /usr/sap/trans.
-            dpkg-deb -I "$deb" preinst | grep -q 'Transport Desk 0.5.7.6, every TD package'
-            if [ "$component" = simulator ]; then dpkg-deb -I "$deb" postinst | grep -q 'TD Simulator package: prepare'; fi
+            # Every package stops its running copy before an upgrade. 0.5.7.7: no package touches /usr/sap/trans.
+            dpkg-deb -I "$deb" preinst | grep -q 'Transport Desk 0.5.7.7, every TD package'
+            if dpkg-deb -I "$deb" postinst 2>/dev/null | grep -q 'usr/sap'; then echo "No TD package may create /usr/sap/trans"; exit 1; fi
             if dpkg-deb -f "$deb" Depends | grep -qi gdebi; then echo "GDebi must not be a dependency"; exit 1; fi
             if dpkg-deb -c "$deb" | grep -Ei 'owner-private|issued-keys|\.transportdesk-owner'; then echo "Owner signing material must never be in a package"; exit 1; fi
             sudo apt-get install -y "./$deb"
-            if [ "$component" = simulator ]; then
-              test "$(stat -c '%U %a' /usr/sap/trans)" = "$(id -un) 700"
-              test "$(cat /usr/sap/trans/.td-simulator)" = "TD simulator only"
-            fi
+            if [ "$component" = simulator ]; then test ! -e /usr/sap/trans; fi
             if [ "$component" = server ]; then
               test "$(jq -r '.authorities[0].keyId' "$(dpkg -L td-server | grep '/server/license-public.json$')")" = a97f6f318c47da498d25bc54
             fi
@@ -84,7 +81,7 @@ jobs:
             marker=$(echo "$manifest" | grep '/payload/COMPONENT$')
             payload=$(dirname "$marker")
             test "$(cat "$marker")" = "$component"
-            "$payload/runtime/$arch/node" "$payload/control.cjs" inspect <<< '{}' | jq -e --arg c "$component" '.component == $c and .version == "0.5.7.6"'
+            "$payload/runtime/$arch/node" "$payload/control.cjs" inspect <<< '{}' | jq -e --arg c "$component" '.component == $c and .version == "0.5.7.7"'
             ln -s "$payload" "$RUNNER_TEMP/td-installed/$component"
             mkdir -p "release-stage/$component"
             cp "$deb" "release-stage/$component/"
@@ -100,7 +97,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 8
-          name: td-linux-0.5.7.6-${{ matrix.runner }}-customer
+          name: td-linux-0.5.7.7-${{ matrix.runner }}-customer
           path: |
             td-native/desktop/release-stage/client/
             td-native/desktop/release-stage/server/
@@ -109,7 +106,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 8
-          name: td-linux-0.5.7.6-${{ matrix.runner }}-owner
+          name: td-linux-0.5.7.7-${{ matrix.runner }}-owner
           path: td-native/desktop/release-stage/owner/
           if-no-files-found: error
 
@@ -160,7 +157,7 @@ jobs:
         include:
           - runner: ubuntu-24.04
             mode: upgrade
-            title: Ubuntu 24.04 AMD64 XFCE like the Oracle VM - GDebi upgrade from 0.5.7.5 with data kept, Mac backup restored and used from another machine
+            title: Ubuntu 24.04 AMD64 XFCE like the Oracle VM - upgrade from 0.5.7.6 with data kept, Mac backup restored and used from another machine
           - runner: ubuntu-24.04-arm
             mode: fresh
             title: Ubuntu 24.04 ARM64 XFCE - fresh GDebi install, simulator folder, Mac backup restored and used from another machine
@@ -179,14 +176,14 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@v4
         with:
-          pattern: td-linux-0.5.7.6-${{ matrix.runner }}-{customer,owner}
+          pattern: td-linux-0.5.7.7-${{ matrix.runner }}-{customer,owner}
           path: ${{ runner.temp }}/new
       - uses: actions/download-artifact@v4
         if: ${{ matrix.mode == 'upgrade' }}
         with:
           github-token: ${{ github.token }}
-          run-id: 50746016988
-          pattern: td-linux-0.5.7.5-${{ matrix.runner }}-{customer,owner}
+          run-id: 51294623715
+          pattern: td-linux-0.5.7.6-${{ matrix.runner }}-{customer,owner}
           path: ${{ runner.temp }}/previous
       - uses: actions/download-artifact@v4
         with:
@@ -207,7 +204,7 @@ jobs:
           test -d /tmp/td-tests/node_modules/playwright
           chmod -R a+rX /tmp/td-tests
           find "$RUNNER_TEMP/new" -name "*.deb"
-      - name: As on the VM - TD 0.5.7.5 installed, /usr/sap/trans made by hand, TD running as an ordinary account with data
+      - name: As on the VM - TD 0.5.7.6 installed, /usr/sap/trans made by hand, TD running as an ordinary account with data
         if: ${{ matrix.mode == 'upgrade' }}
         run: |
           mapfile -t previous < <(find "$RUNNER_TEMP/previous" -name "*.deb" | sort); test "${#previous[@]}" = 4
@@ -222,14 +219,14 @@ jobs:
           sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs prepare-previous /tmp/td-upgrade
           pgrep -u tduser -af '/usr/lib/TD-' | tee "$RUNNER_TEMP/running-before.txt"
           test -s "$RUNNER_TEMP/running-before.txt"
-      - name: GDebi Package Installer in XFCE as an ordinary account - TD Server, TD Client, TD Simulator, TD Owner 0.5.7.6
+      - name: GDebi Package Installer in XFCE as an ordinary account - TD Server, TD Client, TD Simulator, TD Owner 0.5.7.7
         run: |
           mapfile -t debs < <(find "$RUNNER_TEMP/new" -name "*.deb" | sort); test "${#debs[@]}" = 4
           if [ "${{ matrix.mode }}" = upgrade ]; then sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs snapshot /tmp/td-upgrade; fi
           sudo bash desktop/scripts/test-linux-gdebi.sh tduser "$TD_USER_PASSWORD" "$RUNNER_TEMP/screens" "${debs[@]}"
-          for p in td-server td-client td-simulator td-owner; do test "$(dpkg-query -W -f='${Version}' $p)" = 0.5.7+6; done
+          for p in td-server td-client td-simulator td-owner; do test "$(dpkg-query -W -f='${Version}' $p)" = 0.5.7+7; done
           if [ "${{ matrix.mode }}" = upgrade ]; then
-            if pgrep -u tduser -af '/usr/lib/TD-'; then echo "A 0.5.7.5 TD app was still running after the upgrade"; exit 1; fi
+            if pgrep -u tduser -af '/usr/lib/TD-'; then echo "A 0.5.7.6 TD app was still running after the upgrade"; exit 1; fi
             echo "PASS the upgrade stopped the running TD Server, TD Client and TD Simulator before replacing their files"
           fi
           test "$(sudo stat -c '%U %a' /usr/sap/trans)" = "tduser 700"

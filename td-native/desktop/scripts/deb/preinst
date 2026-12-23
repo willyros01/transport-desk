@@ -1,5 +1,5 @@
 #!/bin/sh
-# Transport Desk 0.5.7.6, every TD package: before an upgrade replaces the files, stop a running copy of this TD app
+# Transport Desk 0.5.7.7, every TD package: before an upgrade replaces the files, stop a running copy of this TD app
 # (its window and its background service). It is not started again by itself. Safe to repeat; never fails the install.
 case "$1" in install|upgrade) ;; *) exit 0 ;; esac
 pkg="${DPKG_MAINTSCRIPT_PACKAGE:-}"

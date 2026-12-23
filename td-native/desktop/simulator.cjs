@@ -178,32 +178,46 @@ const transportNoteFile=path.join(root,'transport-directory.json');
 const MARKER='TD simulator only\n';
 // Python on Windows writes the mark with a Windows line ending; both forms are the same mark.
 const marked=dir=>{try{const m=path.join(dir,'.td-simulator');return !fs.lstatSync(m).isSymbolicLink()&&fs.readFileSync(m,'utf8').replace(/\r\n/g,'\n')===MARKER}catch{return false}};
-function remember(dir,note){try{fs.writeFileSync(transportNoteFile,JSON.stringify({dir,note}),{mode:0o600})}catch{}return dir}
+function remember(dir,note,extra={}){
+ // Keeps the record of a one-time copy from an older folder (copiedFrom, copiedFiles, copiedAt) for the same folder.
+ const prev=readJSON(transportNoteFile)||{},kept=prev.dir===dir?Object.fromEntries(Object.entries(prev).filter(([k])=>k.startsWith('copied'))):{};
+ try{fs.writeFileSync(transportNoteFile,JSON.stringify({dir,note,...kept,...extra}),{mode:0o600})}catch{}return dir}
 function transportNote(){const r=readJSON(transportNoteFile);return r&&typeof r.note==='string'?r.note:''}
+// Copy a simulator transport folder (no links followed), keeping each file's content and permission bits.
+function copyTree(src,dst){
+ fs.mkdirSync(dst,{recursive:true,mode:0o700});let files=0;
+ for(const e of fs.readdirSync(src,{withFileTypes:true})){
+  const a=path.join(src,e.name),b=path.join(dst,e.name);
+  if(e.isSymbolicLink())continue;
+  if(e.isDirectory())files+=copyTree(a,b);
+  else if(e.isFile()){fs.copyFileSync(a,b);try{fs.chmodSync(b,fs.statSync(a).mode&0o777)}catch{}files++}
+ }
+ return files;
+}
+function countFiles(dir){let n=0;for(const e of fs.readdirSync(dir,{withFileTypes:true})){if(e.isSymbolicLink())continue;if(e.isDirectory())n+=countFiles(path.join(dir,e.name));else if(e.isFile())n++}return n}
+// 0.5.7.7: TD never needs the SAP folder /usr/sap/trans (on a real SAP system only <SID>adm uses it, and TD reaches SAP by RFC).
+// TD Simulator stands in for the SAP system and always keeps its pretend transport folder in its own home folder,
+// ~/.td-rfc-lab/trans, on Linux, Mac and Windows: no administrator rights, nothing created outside the home folder.
+// Simulator data that 0.5.7.6 or older kept in a TD-marked SAP-path folder is copied over once; that old folder is
+// left as it is (no administrator rights are needed). A real SAP folder (no TD mark) is never read or changed.
 function prepareTransportDirectory(){
- const target=process.env.TD_TEST_SAP_TRANS_TARGET||(process.platform==='win32'?'C:\\usr\\sap\\trans':process.platform==='darwin'?'/usr/local/sap/trans':'/usr/sap/trans');
  if(process.env.TD_LAB_TRANS_DIR)return process.env.TD_LAB_TRANS_DIR;
  const own=path.join(root,'trans');
- if(marked(own))return remember(own,'');   // restored from a backup, or chosen earlier because the SAP folder was not available
- if(fs.existsSync(target)){
-  if(marked(target))return remember(target,'');
-  // A real SAP transport directory (no TD marker) is never used, changed or given other permissions.
-  fs.mkdirSync(own,{recursive:true,mode:0o700});
-  return remember(own,target+' already exists without the TD Simulator mark (it may belong to a real SAP system), so it is left untouched. The simulator uses its own folder '+own+' instead.');
+ if(marked(own))return remember(own,'');
+ const legacy=process.env.TD_TEST_SAP_TRANS_TARGET||(process.platform==='win32'?'C:\\usr\\sap\\trans':process.platform==='darwin'?'/usr/local/sap/trans':'/usr/sap/trans');
+ let empty=true;try{empty=fs.readdirSync(own).length===0}catch{}
+ if(!empty)throw Error('The simulator folder '+own+' holds files without the TD Simulator mark. Move them elsewhere, then press Start.');
+ if(marked(legacy)){
+  const staged=own+'.copy-'+process.pid;fs.rmSync(staged,{recursive:true,force:true});
+  try{
+   const copied=copyTree(legacy,staged);
+   if(countFiles(staged)!==countFiles(legacy))throw Error('not every file could be copied');
+   fs.rmSync(own,{recursive:true,force:true});fs.renameSync(staged,own);
+   return remember(own,'',{copiedFrom:legacy,copiedFiles:copied,copiedAt:new Date().toISOString()});
+  }catch(e){fs.rmSync(staged,{recursive:true,force:true});throw Error('The simulator data in '+legacy+' could not be copied to '+own+': '+e.message+'. Nothing was changed.')}
  }
- try{fs.mkdirSync(target,{recursive:true,mode:0o700});return remember(target,'')}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e}
- if(process.platform==='linux'){
-  // 0.5.7.6: the TD Simulator package creates /usr/sap/trans during installation (GDebi asks for the password then).
-  // Without it (installed another way), no password prompt is needed: the simulator uses its own folder.
-  fs.mkdirSync(own,{recursive:true,mode:0o700});
-  return remember(own,target+' could not be created without administrator permission. The simulator uses its own folder '+own+' instead; nothing needs to be repaired. Reinstalling the TD Simulator package with the Software Install or GDebi window creates '+target+'.');
- }
- if(process.platform==='win32')throw Error('Create C:\\usr\\sap\\trans with administrator permission and grant your account access, then retry.');
- const uid=process.getuid(),gid=process.getgid();
- const script='set -eu; test ! -e '+target+'; test ! -L '+target+'; mkdir -p '+path.dirname(target)+'; test "$(cd '+path.dirname(target)+' && pwd -P)" = '+path.dirname(target)+'; mkdir -m 700 '+target+'; chown '+uid+':'+gid+' '+target;
- const result=spawnSync('/usr/bin/osascript',['-e','do shell script '+JSON.stringify(script)+' with administrator privileges'],{encoding:'utf8'});
- if(result.status!==0)throw Error('Administrator permission required to create '+target+'. Existing SAP directories are never modified.');
- return remember(target,'');
+ fs.mkdirSync(own,{recursive:true,mode:0o700});
+ return remember(own,'');
 }
 function logSince(offset){
  try{const fd=fs.openSync(logFile,'r');try{const size=fs.fstatSync(fd).size,length=Math.min(size-offset,65536),buffer=Buffer.alloc(Math.max(0,length));fs.readSync(fd,buffer,0,buffer.length,size-buffer.length);return buffer.toString('utf8')}finally{fs.closeSync(fd)}}catch{return ''}

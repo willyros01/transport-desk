@@ -1,7 +1,7 @@
 'use strict';
 // TD 0.5.7.6 on Linux with the real installed Debian packages, run as an ordinary (non-root) account, the way Willy's
 // Ubuntu 24.04 XFCE VM runs TD. Phases (called by .github/workflows/td-linux.yml):
-//   prepare-previous <dir>  TD 0.5.7.5 installed: activate, configure, start TD Server, TD Client, TD Simulator (data to keep)
+//   prepare-previous <dir>  TD 0.5.7.6 installed: activate, configure, start TD Server, TD Client, TD Simulator (data to keep)
 //   verify-upgrade <dir>    after the GDebi upgrade to 0.5.7.6: data unchanged, apps start again, sign-in works
 //   restore <dir>           never-configured account: Owner authority and complete Mac backup restored, TD started for
 //                           other devices on the network; writes <dir>/device.json for the other-device check
@@ -127,40 +127,40 @@ function mailServer() {
     return;
   }
   if (phase === 'prepare-previous') {
-    assert.equal(control('server', 'inspect').version, '0.5.7.5');
+    assert.equal(control('server', 'inspect').version, '0.5.7.6');
     assert(expected, 'the Mac run’s licence keys');
     control('server', 'install-new', {licenseKey: expected.license, setupKey: expected.adminKey, login: 'TDUSER', email: 'tduser@example.test', password: 'Vm-upgrade-Lynx-2026'});
     control('server', 'service-configure', {bind: '127.0.0.1', publicOrigin: 'https://127.0.0.1:8765', serverUrl: 'https://127.0.0.1:8766'});
-    assert(control('server', 'service-start').running, 'TD Server 0.5.7.5 running');
+    assert(control('server', 'service-start').running, 'TD Server 0.5.7.6 running');
     const ca = control('client', 'service-defaults').serverCaCert;
     control('client', 'service-configure', {bind: '127.0.0.1', publicOrigin: 'https://127.0.0.1:8765', serverUrl: 'https://127.0.0.1:8766', serverCaCert: ca});
-    assert(control('client', 'service-start').running, 'TD Client 0.5.7.5 running');
+    assert(control('client', 'service-start').running, 'TD Client 0.5.7.6 running');
     const sim = control('simulator', 'sim-start');
-    assert(sim.running, 'TD Simulator 0.5.7.5 running with /usr/sap/trans prepared by hand (as on the VM)');
+    assert(sim.running, 'TD Simulator 0.5.7.6 running with /usr/sap/trans prepared by hand (as on the VM)');
     fs.writeFileSync(path.join(dir, 'before-upgrade.json'), JSON.stringify(fingerprint(), null, 1));
     console.log(tdProcesses().join('\n'));
-    pass('TD 0.5.7.5 activated, configured and running as ' + os.userInfo().username + ' (TD Server, TD Client, TD Simulator), with data to keep');
+    pass('TD 0.5.7.6 activated, configured and running as ' + os.userInfo().username + ' (TD Server, TD Client, TD Simulator), with data to keep');
     return;
   }
   if (phase === 'snapshot') {
-    // Taken right before the upgrade, while TD 0.5.7.5 is still running: the records the upgrade must keep.
+    // Taken right before the upgrade, while TD 0.5.7.6 is still running: the records the upgrade must keep.
     fs.writeFileSync(path.join(dir, 'before-upgrade.json'), JSON.stringify(fingerprint(), null, 1));
-    pass('Records of the running TD 0.5.7.5 noted right before the upgrade (' + Object.keys(fingerprint()).length + ' files)');
+    pass('Records of the running TD 0.5.7.6 noted right before the upgrade (' + Object.keys(fingerprint()).length + ' files)');
     return;
   }
   if (phase === 'verify-upgrade') {
-    for (const app of ['server', 'client', 'simulator', 'owner']) assert.equal(control(app, 'inspect').version, '0.5.7.6', app + ' upgraded');
+    for (const app of ['server', 'client', 'simulator', 'owner']) assert.equal(control(app, 'inspect').version, '0.5.7.7', app + ' upgraded');
     const before = JSON.parse(fs.readFileSync(path.join(dir, 'before-upgrade.json'), 'utf8')), after = fingerprint();
     assert.deepEqual(Object.keys(after).sort(), Object.keys(before).sort(), 'the same TD records after the upgrade');
     // TD Server records, Owner records and certificates byte for byte; the simulator's own files may be rewritten by the
     // simulator itself when the upgrade stops it, so they must all still be there.
     const changed = Object.keys(before).filter(k => !k.startsWith('lab:') && after[k] !== before[k]);
     assert.deepEqual(changed, [], 'records changed by the upgrade');
-    pass('Upgrade 0.5.7.5 → 0.5.7.6 kept every TD record (' + Object.keys(before).length + ' files: licence, users, settings, certificates, simulator data) unchanged');
+    pass('Upgrade 0.5.7.6 → 0.5.7.7 kept every TD record (' + Object.keys(before).length + ' files: licence, users, settings, certificates, simulator data) unchanged');
     const sim = control('simulator', 'sim-start');
-    assert(sim.running, 'TD Simulator 0.5.7.6 starts'); assert(!sim.note, 'no folder problem: ' + sim.note);
-    assert(control('server', 'service-start').running, 'TD Server 0.5.7.6 starts with the kept settings');
-    assert(control('client', 'service-start').running, 'TD Client 0.5.7.6 starts with the kept settings');
+    assert(sim.running, 'TD Simulator 0.5.7.7 starts'); assert(!sim.note, 'no folder problem: ' + sim.note);
+    assert(control('server', 'service-start').running, 'TD Server 0.5.7.7 starts with the kept settings');
+    assert(control('client', 'service-start').running, 'TD Client 0.5.7.7 starts with the kept settings');
     const origin = control('client', 'operations-address').url, ca = fs.readFileSync(control('client', 'service-defaults').rootCertificate);
     const cookie = await signIn(origin, ca, 'TDUSER', 'Vm-upgrade-Lynx-2026');
     const session = await get(origin + '/api/session', {ca, cookie});
@@ -224,7 +224,7 @@ function mailServer() {
     const device = JSON.parse(fs.readFileSync(path.join(dir, 'device.json'), 'utf8')), ca = fs.readFileSync(path.join(dir, 'root.crt'));
     const origin = device.origin;
     const health = await get(origin + '/api/health', {ca});
-    assert.equal(health.status, 200, 'the certificate is trusted for ' + origin + ' and TD answers'); assert.equal(health.body.version, '0.5.7.6');
+    assert.equal(health.status, 200, 'the certificate is trusted for ' + origin + ' and TD answers'); assert.equal(health.body.version, '0.5.7.7');
     const cookie = await signIn(origin, ca, expected.admin.id, expected.admin.password);
     pass('From another machine: HTTPS to ' + origin + ' is trusted with the TD root certificate; the original Mac administrator signs in with the original password');
     if (device.addressChanged) {

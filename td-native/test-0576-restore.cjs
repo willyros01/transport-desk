@@ -174,7 +174,7 @@ async function restoreTests(source) {
   assert.equal(control(serverPayload, freshHome('older'), 'full-restore-validate', {archive: older, password: BACKUP_PASSWORD}).version, '0.5.7.5');
   const future = server(fresh, `const p=b.decode(fs.readFileSync(process.env.AF,'utf8'),process.env.PASS);p.version='9.9.9';return b.encode(p,process.env.PASS);`, {AF: source.file, PASS: BACKUP_PASSWORD});
   assert.throws(() => control(serverPayload, freshHome('future'), 'full-restore-validate', {archive: future, password: BACKUP_PASSWORD}), /Unsupported backup version/);
-  pass('Backups made by 0.5.7.5 restore in 0.5.7.6; an unknown version is refused');
+  pass('Backups made by 0.5.7.5 restore in 0.5.7.7; an unknown version is refused');
   // A Windows simulator writes its folder mark with a Windows line ending: such a backup restores everywhere, mark in standard form.
   const windowsMark = server(fresh, `const p=b.decode(fs.readFileSync(process.env.AF,'utf8'),process.env.PASS);p.simulator.files['trans/.td-simulator']=Buffer.from('TD simulator only\\r\\n').toString('base64');return b.encode(p,process.env.PASS);`, {AF: source.file, PASS: BACKUP_PASSWORD});
   const wHome = freshHome('windows-mark');
@@ -242,7 +242,7 @@ async function restoreTests(source) {
   assert(started.running, 'TD Server starts with the restored data');
   step('HTTPS health of the restored TD Server');
   const health = await new Promise((resolve, reject) => require('node:https').get({host: '127.0.0.1', port: ports[1], path: '/api/health', timeout: 20000, ca: fs.readFileSync(path.join(serverHome(target), 'tls', 'root.crt')), headers: {Host: '127.0.0.1:' + ports[1]}}, r => { let b = ''; r.on('data', c => b += c); r.on('end', () => resolve(JSON.parse(b))); }).on('timeout', function () { this.destroy(Error('health check timed out')); }).on('error', reject));
-  assert.equal(health.version, '0.5.7.6'); assert.equal(health.publicOrigin, 'https://127.0.0.1:' + ports[0]);
+  assert.equal(health.version, '0.5.7.7'); assert.equal(health.publicOrigin, 'https://127.0.0.1:' + ports[0]);
   pass('TEST D: configured running installation: restore stops TD Server, keeps this computer’s addresses and certificates, restored data starts and answers over HTTPS');
 
   // Undo last restore: the data from before the restore comes back, once.
@@ -299,21 +299,29 @@ function simulatorFolderTests() {
     if (r.status !== 0) throw Error(r.stderr); return JSON.parse(r.stdout);
   };
   const base = path.join(tmp, 'sapfs');
-  // 1. Prepared by the package (marked): used as it is.
-  const marked = path.join(base, 'a', 'trans'); fs.mkdirSync(marked, {recursive: true}); fs.writeFileSync(path.join(marked, '.td-simulator'), 'TD simulator only\n');
-  let r = run(freshHome('simA'), marked); assert.equal(r.dir, marked); assert.equal(r.note, '');
-  // 2. A real SAP folder (no mark): never used or changed; own folder with a plain note.
+  const own = home => path.join(home, '.td-rfc-lab', 'trans');
+  // 0.5.7.7: the simulator always uses its own home folder ~/.td-rfc-lab/trans; TD never needs /usr/sap/trans.
+  // 1. Nothing there before: the home folder is used, nothing is created at the SAP path.
+  const absent = path.join(base, 'a', 'trans'), homeA = freshHome('simA');
+  let r = run(homeA, absent); assert.equal(r.dir, own(homeA)); assert.equal(r.note, ''); assert(!fs.existsSync(absent), 'nothing created at the SAP path');
+  // 2. A real SAP folder (no TD mark): never read, used or changed.
   const real = path.join(base, 'b', 'trans'); fs.mkdirSync(path.join(real, 'cofiles'), {recursive: true}); fs.writeFileSync(path.join(real, 'cofiles', 'K900001.PRD'), 'real');
   const realBefore = fingerprint(real), homeB = freshHome('simB');
-  r = run(homeB, real); assert.equal(r.dir, path.join(homeB, '.td-rfc-lab', 'trans')); assert.match(r.note, /without the TD Simulator mark/); assert.equal(fingerprint(real), realBefore);
-  // 3. Linux, no permission to create it, no password prompt: own folder with a plain note.
-  if (process.platform === 'linux' && process.getuid() !== 0) {
-    const locked = path.join(base, 'c'); fs.mkdirSync(locked); fs.chmodSync(locked, 0o555);
-    const homeC = freshHome('simC'); r = run(homeC, path.join(locked, 'trans'));
-    assert.equal(r.dir, path.join(homeC, '.td-rfc-lab', 'trans')); assert.match(r.note, /could not be created without administrator permission/);
-    assert(!fs.existsSync(path.join(locked, 'trans'))); fs.chmodSync(locked, 0o755);
-  }
-  pass('Simulator folder: a package-prepared folder is used; a real SAP folder without the mark is never touched; without permission the simulator uses its own home folder and says so (no password prompt)');
+  r = run(homeB, real); assert.equal(r.dir, own(homeB)); assert.equal(r.note, ''); assert.equal(fingerprint(real), realBefore);
+  assert(!fs.existsSync(path.join(own(homeB), 'cofiles', 'K900001.PRD')), 'nothing copied from a real SAP folder');
+  // 3. Simulator data from 0.5.7.6 or older in a TD-marked SAP-path folder: copied over once, file for file; the old folder is left as it is.
+  const old = path.join(base, 'c', 'trans'); fs.mkdirSync(path.join(old, 'cofiles'), {recursive: true}); fs.mkdirSync(path.join(old, 'domain-BW', 'data'), {recursive: true});
+  fs.writeFileSync(path.join(old, '.td-simulator'), 'TD simulator only\n'); fs.writeFileSync(path.join(old, 'cofiles', 'K900010.DEV'), 'cofile');
+  fs.writeFileSync(path.join(old, 'domain-BW', '.td-simulator'), 'TD simulator only\n'); fs.writeFileSync(path.join(old, 'domain-BW', 'data', 'R900011.BWD'), 'data');
+  const oldBefore = fingerprint(old), homeC = freshHome('simC');
+  r = run(homeC, old); assert.equal(r.dir, own(homeC)); assert.equal(r.note, '');
+  assert.deepEqual(fingerprint(own(homeC)), oldBefore, 'every simulator file copied unchanged'); assert.equal(fingerprint(old), oldBefore, 'the old folder is left as it was');
+  const note = JSON.parse(fs.readFileSync(path.join(homeC, '.td-rfc-lab', 'transport-directory.json'), 'utf8'));
+  assert.equal(note.copiedFrom, old);
+  // 4. The next start keeps using the home folder (no second copy).
+  fs.writeFileSync(path.join(old, 'cofiles', 'K900099.DEV'), 'later');
+  r = run(homeC, old); assert.equal(r.dir, own(homeC)); assert(!fs.existsSync(path.join(own(homeC), 'cofiles', 'K900099.DEV')), 'copied only once');
+  pass('Simulator folder (0.5.7.7): always ~/.td-rfc-lab/trans; nothing is created at /usr/sap/trans; a real SAP folder is never touched; simulator data from an older TD-marked folder is copied over once, file for file, and the old folder is left as it was');
 }
 
 async function crossComputer() {
