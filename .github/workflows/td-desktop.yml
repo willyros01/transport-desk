@@ -2,9 +2,15 @@ name: TD 0.5.7.7 Mac and Windows build
 on:
   # 0.5.7.6: started deliberately (workflow_dispatch) after the tests pass, so a push never starts or replaces a build.
   workflow_dispatch:
+    inputs:
+      mac_runner:
+        type: string
+        default: macos-26
+        description: GitHub Mac for the Mac jobs (0.5.7.7 - started on two Mac kinds at once; the one that gets a Mac first is kept)
 concurrency:
-  group: td-desktop-${{ github.ref }}
-  cancel-in-progress: true
+  # One group per Mac kind, never cancelled by a later start (two builds may run side by side).
+  group: td-desktop-${{ github.ref }}-${{ inputs.mac_runner }}
+  cancel-in-progress: false
 permissions:
   contents: read
   actions: read
@@ -14,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-26, windows-latest]
+        os: [ubuntu-24.04, '${{ inputs.mac_runner || ''macos-26'' }}', windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     defaults:
@@ -220,7 +226,7 @@ jobs:
         run: scripts/test-windows-shortcuts.ps1 -Installers release-stage -Previous "$env:RUNNER_TEMP/previous" -Version 0.5.7 -PreviousVersion 0.5.7
   mac_universal:
     name: mac_universal
-    runs-on: macos-26
+    runs-on: ${{ inputs.mac_runner || 'macos-26' }}
     needs: [linux_amd64, network_recovery]
     timeout-minutes: 180
     defaults:
