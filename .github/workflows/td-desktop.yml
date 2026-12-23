@@ -287,7 +287,9 @@ jobs:
           mkdir -p "release-stage/$TD_COMPONENT"
           rm -rf src-tauri/target/universal-apple-darwin/release/bundle
           npx tauri build --config src-tauri/component.conf.json --target universal-apple-darwin --bundles app
-          lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch arm64 x86_64
+          # Xcode 27's lipo takes one architecture per -verify_arch check (Xcode 26 accepted two at once).
+          lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch arm64
+          lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch x86_64
           APP=$(find src-tauri/target/universal-apple-darwin/release/bundle -maxdepth 3 -name '*.app' -type d)
           test -d "$APP"
           ditto "$APP" "release-stage/$TD_COMPONENT/$(basename "$APP")"
@@ -348,7 +350,9 @@ jobs:
           APP="staging/$(basename "$APP_SOURCE")"
           ditto "$APP_SOURCE" "$APP"
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
-          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch arm64 x86_64
+          # Xcode 27's lipo takes one architecture per -verify_arch check (Xcode 26 accepted two at once).
+          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch arm64
+          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch x86_64
           # Sign real Mach-O files inside the runtime before sealing the outer app.
           while IFS= read -r -d '' file; do
             if file -b "$file" | grep -q 'Mach-O'; then
@@ -410,7 +414,9 @@ jobs:
           mkdir -p "release-stage/$TD_COMPONENT"
           rm -rf src-tauri/target/universal-apple-darwin/release/bundle
           npx tauri build --config src-tauri/component.conf.json --target universal-apple-darwin --bundles app
-          lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch arm64 x86_64
+          # Xcode 27's lipo takes one architecture per -verify_arch check (Xcode 26 accepted two at once).
+          lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch arm64
+          lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch x86_64
           APP=$(find src-tauri/target/universal-apple-darwin/release/bundle -maxdepth 3 -name '*.app' -type d)
           test -d "$APP"
           ditto "$APP" "release-stage/$TD_COMPONENT/$(basename "$APP")"
@@ -471,7 +477,9 @@ jobs:
           APP="staging/$(basename "$APP_SOURCE")"
           ditto "$APP_SOURCE" "$APP"
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
-          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch arm64 x86_64
+          # Xcode 27's lipo takes one architecture per -verify_arch check (Xcode 26 accepted two at once).
+          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch arm64
+          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch x86_64
           # Sign real Mach-O files inside the runtime before sealing the outer app.
           while IFS= read -r -d '' file; do
             if file -b "$file" | grep -q 'Mach-O'; then
@@ -533,7 +541,9 @@ jobs:
           mkdir -p "release-stage/$TD_COMPONENT"
           rm -rf src-tauri/target/universal-apple-darwin/release/bundle
           npx tauri build --config src-tauri/component.conf.json --target universal-apple-darwin --bundles app
-          lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch arm64 x86_64
+          # Xcode 27's lipo takes one architecture per -verify_arch check (Xcode 26 accepted two at once).
+          lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch arm64
+          lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch x86_64
           APP=$(find src-tauri/target/universal-apple-darwin/release/bundle -maxdepth 3 -name '*.app' -type d)
           test -d "$APP"
           ditto "$APP" "release-stage/$TD_COMPONENT/$(basename "$APP")"
@@ -594,7 +604,9 @@ jobs:
           APP="staging/$(basename "$APP_SOURCE")"
           ditto "$APP_SOURCE" "$APP"
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
-          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch arm64 x86_64
+          # Xcode 27's lipo takes one architecture per -verify_arch check (Xcode 26 accepted two at once).
+          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch arm64
+          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch x86_64
           # Sign real Mach-O files inside the runtime before sealing the outer app.
           while IFS= read -r -d '' file; do
             if file -b "$file" | grep -q 'Mach-O'; then
@@ -656,7 +668,9 @@ jobs:
           mkdir -p "release-stage/$TD_COMPONENT"
           rm -rf src-tauri/target/universal-apple-darwin/release/bundle
           npx tauri build --config src-tauri/component.conf.json --target universal-apple-darwin --bundles app
-          lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch arm64 x86_64
+          # Xcode 27's lipo takes one architecture per -verify_arch check (Xcode 26 accepted two at once).
+          lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch arm64
+          lipo src-tauri/target/universal-apple-darwin/release/transport-desk-desktop -verify_arch x86_64
           APP=$(find src-tauri/target/universal-apple-darwin/release/bundle -maxdepth 3 -name '*.app' -type d)
           test -d "$APP"
           ditto "$APP" "release-stage/$TD_COMPONENT/$(basename "$APP")"
@@ -717,7 +731,9 @@ jobs:
           APP="staging/$(basename "$APP_SOURCE")"
           ditto "$APP_SOURCE" "$APP"
           EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
-          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch arm64 x86_64
+          # Xcode 27's lipo takes one architecture per -verify_arch check (Xcode 26 accepted two at once).
+          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch arm64
+          lipo "$APP/Contents/MacOS/$EXEC" -verify_arch x86_64
           # Sign real Mach-O files inside the runtime before sealing the outer app.
           while IFS= read -r -d '' file; do
             if file -b "$file" | grep -q 'Mach-O'; then
