@@ -22,23 +22,22 @@ certificate. The client keeps nothing except its connection to TD Server and ask
 certificate for browsing is passed only from TD Server to TD Client, which just uses it. One place to configure.
 
 **Design.**
-- TD Server keeps one address record: every TD part (TD Server, TD Client, TD Simulator, TD Owner), on one or several
-  computers, with every address each computer has, labelled (this computer only, home or office network, Tailscale or
+- TD Server keeps one address record: every TD part (TD Server and every TD Client), on one or several computers, with every address each computer has, labelled (this computer only, home or office network, Tailscale or
   other VPN, cloud private, public), ports, certificate fingerprint, last seen.
 - TD Server is the only place where addresses are chosen: one Network page listing every address with a plain
   explanation of who can reach it, a recommendation (for example "your devices reach this VM only through Tailscale")
-  and a status light per part. No address fields in TD Client or TD Simulator.
+  and a status light per part. No address fields in TD Client.
 - TD Client keeps only "where is TD Server" (automatic on the same computer; on another computer found by network
   discovery or typed once, confirmed with a 6-digit pairing code). It receives the browser address and the browsing
   certificate from TD Server and just uses them.
-- TD Simulator (same or another computer) joins the same way. TD Server sets the SAP connections (DEV, QAS, PRD) and the
-  lab sign-in addresses from the record and sends TD's return address to the simulator.
+- TD Simulator is NOT part of the record (Willy, 23 Dec 2026): TD Server must not know about the simulator. In the real
+  world TD connects to real SAP systems instead; the simulator only stands in for them. Its SAP systems are entered in
+  TD's Setup like any real SAP system, and its lab sign-in like any company sign-in service.
 - Each part uses the first registered address of another part that answers. When an address changes, the part reports
-  it and TD Server updates everything that depends on it (TD Client, simulator SAP connections, sign-in addresses,
-  certificate); an authenticated address change does not pause operations, the administrator gets a note.
+  it and TD Server updates everything that depends on it (TD Client, the browsing certificate); an authenticated address change does not pause operations, the administrator gets a note.
 - Company systems are never changed automatically: real SAP systems, company sign-in, company DNS, the mail server.
 - Built as a separate module (for example shared/address-registry.cjs) that the rest of TD only asks ("where is TD
-  Server", "where is the simulator's DEV system", "tell me when an address changes"); transports, approvals, imports,
+  Server", "which browser address and certificate", "tell me when an address changes"); transports, approvals, imports,
   SAP calls, email, backups and licences are not touched. Behind an on/off switch: off = today's behaviour and tests
   unchanged; on by default only after all tests pass both ways.
 - Tests: all parts on one computer; parts on three separate machines (containers); Tailscale-style address; address
