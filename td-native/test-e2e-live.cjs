@@ -44,7 +44,8 @@ try{
    });
  }
  const call=async(route,body)=>fetch('http://127.0.0.1:8781/'+route,{method:body?'POST':'GET',headers:{Authorization:'Bearer test-only-control-token','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
- let ready=false;for(let i=0;i<80;i++){try{ready=(await call('status')).ok;if(ready)break}catch{}await sleep(250)}assert(ready,'simulator readiness');
+ // 0.5.7.6: a first simulator start from source on a hosted Mac takes about 40 s (TD_E2E_SIMULATOR_WAIT_SECONDS there).
+ let ready=false;const simWait=Number(process.env.TD_E2E_SIMULATOR_WAIT_SECONDS||20)*4;for(let i=0;i<simWait;i++){try{ready=(await call('status')).ok;if(ready)break}catch{}await sleep(250)}assert(ready,'simulator readiness');
  assert.equal((await (await call('generate',{count:50})).json()).generated,50);
  console.log('03 Server and separate client configure/start using actual desktop service layer');
  service(worker,'configure',{bind:'127.0.0.1',publicOrigin:origin,serverUrl:server});assert(service(worker,'start').running);

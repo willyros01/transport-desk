@@ -151,7 +151,7 @@ jobs:
         run: |
           # A test vault key instead of the Mac Keychain (a hosted Mac cannot answer Keychain prompts).
           export TD_VAULT_KEY=$(openssl rand -base64 32)
-          TD_E2E_EXPORT_DIR="$RUNNER_TEMP/mac-lab-backup" node test-e2e-live.cjs
+          TD_E2E_SIMULATOR_WAIT_SECONDS=150 TD_E2E_EXPORT_DIR="$RUNNER_TEMP/mac-lab-backup" node test-e2e-live.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: td-0576-mac-lab-backup
