@@ -7,20 +7,19 @@
 # Where to: ~/Downloads/TD-migration on the VM (folder private to the VM user, files mode 600).
 # Both files stay encrypted with their backup passwords; no password is asked for or shown by this script.
 # It checks each copy with a SHA-256 checksum on both sides. It changes nothing else on the VM.
-# The first time, it sets up SSH to the VM without a password: you paste ONE command in Oracle Cloud Shell, once.
+# It connects with the Oracle SSH key already on this Mac (~/Downloads/ssh-key-2026-12-21.key), over Tailscale.
 #
 # Run on the Mac:   bash copy-backup-to-vm.sh
 # Named files:      bash copy-backup-to-vm.sh ~/Desktop/TD-complete-2026-12-23.tdbak ~/Desktop/TD-Owner-authority-x.tdowner
 set -euo pipefail
 
 VM_USER="${VM_USER:-ubuntu}"
-VM_HOST="${VM_HOST:-td-cloud-24}"          # name used for the VM on this Mac
 VM_ADDRESS="${VM_ADDRESS:-100.76.200.116}"  # the VM's Tailscale number
-VM_PUBLIC="${VM_PUBLIC:-40.233.90.51}"      # the VM's public address (only Cloud Shell may use it)
+KEY="${KEY:-$HOME/Downloads/ssh-key-2026-12-21.key}"   # the Oracle SSH key already on this Mac
 VM_PORT="${VM_PORT:-22}"
 SOURCE="${SOURCE:-$HOME/Downloads}"
 TARGET="Downloads/TD-migration"
-VM="$VM_HOST"
+VM="$VM_USER@$VM_ADDRESS"
 SSH_OPTIONS=(-o ConnectTimeout=15 -o ServerAliveInterval=15 -o Port="$VM_PORT")
 
 say() { printf '%s\n' "$*"; }
@@ -46,52 +45,15 @@ say "Copying to $VM (~/$TARGET):"
 for f in "${files[@]}"; do say "  $(basename "$f")  ($(du -h "$f" | cut -f1), made $(date -r "$f" '+%d %b %Y %H:%M'))"; done
 say ""
 
-# 2. SSH to the VM without a password, with the key this Mac ALREADY has for the VM (made earlier, e.g. with
-#    ChatGPT's script). The script tries what is already set up first, then every private key in ~/.ssh, and uses
-#    the one the VM accepts. Only when none is accepted does it ask for one paste in Oracle Cloud Shell.
-CONFIG="$HOME/.ssh/config"; mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"; touch "$CONFIG"; chmod 600 "$CONFIG"
-try() { ssh -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new -p "$VM_PORT" "$@" true 2>/dev/null; }
-KEY=""
-if grep -q "^Host $VM_HOST\$" "$CONFIG" && try "$VM_HOST"; then
-  say "Using the existing SSH setup \"$VM_HOST\" in $CONFIG."
-else
-  for target in "$VM_USER@$VM_HOST" "$VM_USER@$VM_ADDRESS"; do
-    if try "$target"; then KEY="(existing setup)"; VM="$target"; say "Using the existing SSH setup for $target."; break; fi
-  done
-  if [ -z "$KEY" ]; then
-    for candidate in "$HOME"/.ssh/*; do
-      [ -f "$candidate" ] && [ -f "$candidate.pub" ] || continue          # private keys have a matching .pub file
-      if try -o IdentitiesOnly=yes -i "$candidate" "$VM_USER@$VM_ADDRESS"; then KEY="$candidate"; break; fi
-    done
-    if [ -n "$KEY" ]; then
-      say "Found the key the VM accepts: $KEY"
-      if ! grep -q "^Host $VM_HOST\$" "$CONFIG"; then
-        printf '\n# Transport Desk: Oracle VM over Tailscale (key found by copy-backup-to-vm.sh)\nHost %s\n  HostName %s\n  User %s\n  IdentityFile %s\n  IdentitiesOnly yes\n  StrictHostKeyChecking accept-new\n  ServerAliveInterval 15\n  Port %s\n' \
-          "$VM_HOST" "$VM_ADDRESS" "$VM_USER" "$KEY" "$VM_PORT" >> "$CONFIG"
-        say "Saved it as \"$VM_HOST\" in $CONFIG, so next time it is used directly."
-      fi
-      VM="$VM_HOST"
-    fi
-  fi
-  if [ -z "$KEY" ]; then
-    # No existing key is accepted by the VM: one key for the VM, authorized once through Oracle Cloud Shell.
-    say "None of the keys in ~/.ssh is accepted by the VM yet:"; ls -1 "$HOME"/.ssh/*.pub 2>/dev/null | sed 's/^/  /' || true
-    KEY="$HOME/.ssh/id_ed25519_td_vm"
-    [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N '' -C "td-mac-to-$VM_HOST" -f "$KEY"
-    grep -q "^Host $VM_HOST\$" "$CONFIG" || printf '\n# Transport Desk: Oracle VM over Tailscale\nHost %s\n  HostName %s\n  User %s\n  IdentityFile %s\n  IdentitiesOnly yes\n  StrictHostKeyChecking accept-new\n  ServerAliveInterval 15\n  Port %s\n' \
-      "$VM_HOST" "$VM_ADDRESS" "$VM_USER" "$KEY" "$VM_PORT" >> "$CONFIG"
-    public=$(cat "$KEY.pub")
-    authorize="mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF '$public' ~/.ssh/authorized_keys || echo '$public' >> ~/.ssh/authorized_keys) && echo 'TD: Mac key authorized'"
-    paste="ssh $VM_USER@$VM_PUBLIC \"$authorize\""
-    if command -v pbcopy >/dev/null; then printf '%s' "$paste" | pbcopy; else say "$paste"; fi
-    say "ONE TIME: a command is now on your clipboard."
-    say "  1. Open Oracle Cloud Shell in your browser."
-    say "  2. Paste (Command+V) and press Return. It must end with: TD: Mac key authorized"
-    say "  3. Come back here and press Return."
-    { read -r _ </dev/tty; } 2>/dev/null || read -r _ || true
-    VM="$VM_HOST"
-    try "$VM" || stop "The VM still does not accept this Mac. Paste the command in Cloud Shell again, then run this script again."
-  fi
+# 2. SSH to the VM with Willy's existing Oracle key (the same command he uses:
+#    ssh -i ~/Downloads/ssh-key-2026-12-21.key -o IdentitiesOnly=yes ubuntu@100.76.200.116).
+[ -f "$KEY" ] || stop "The SSH key $KEY was not found. Put it back there, or run: KEY=/path/to/key bash copy-backup-to-vm.sh"
+chmod 600 "$KEY"   # ssh refuses a private key that others can read
+SSH_OPTIONS+=(-i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new)
+errors=$(mktemp); trap 'rm -f "$errors"' EXIT
+if ! ssh "${SSH_OPTIONS[@]}" -o BatchMode=yes "$VM" true 2>"$errors"; then
+  say "$(cat "$errors")"
+  stop "The VM did not accept SSH at $VM with $KEY. Check that Tailscale is connected on this Mac and the VM is running."
 fi
 say "Connected to $VM over Tailscale."
 
