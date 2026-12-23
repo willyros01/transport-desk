@@ -20,6 +20,13 @@ if ! pgrep -f "Xvfb $display" >/dev/null; then
   as_user dbus-run-session -- xfce4-session >/tmp/td-xfce.log 2>&1 &
   sleep 8
 fi
+# The XFCE window manager must run (it gives the GDebi window the keyboard focus, as on a real desktop).
+for i in $(seq 1 20); do pgrep -u "$user" -x xfwm4 >/dev/null && break; sleep 1; done
+if ! pgrep -u "$user" -x xfwm4 >/dev/null; then
+  echo "xfwm4 was not started by the session; starting it"; as_user xfwm4 --replace >/tmp/td-xfwm4.log 2>&1 &
+  sleep 4
+fi
+pgrep -u "$user" -a -x xfwm4 || { echo "No XFCE window manager"; cat /tmp/td-xfce.log; exit 1; }
 shot() { DISPLAY=$display import -window root "$shots/$1.png" 2>/dev/null || true; }
 for deb in "$@"; do
   name=$(dpkg-deb -f "$deb" Package); version=$(dpkg-deb -f "$deb" Version)
@@ -43,7 +50,8 @@ EOF
   for i in $(seq 1 90); do win=$(as_user xdotool search --name "Package Installer" 2>/dev/null | head -n 1 || true); [ -n "$win" ] && break; sleep 1; done
   test -n "$win" || { echo "GDebi window did not open"; cat "/tmp/td-gdebi-$name.log"; exit 1; }
   sleep 4; shot "gdebi-$name-1-window"
-  as_user xdotool windowactivate --sync "$win" key --clearmodifiers alt+i || as_user xdotool key --window "$win" alt+i
+  as_user xdotool windowactivate --sync "$win" || as_user xdotool windowfocus --sync "$win" || true
+  sleep 1; as_user xdotool key --clearmodifiers alt+i
   # Root's GDebi (after pkexec) installs and shows "Installation finished" / close button; wait for dpkg to record it.
   for i in $(seq 1 300); do
     if [ "$(dpkg-query -W -f='${Version} ${db:Status-Status}' "$name" 2>/dev/null)" = "$version installed" ]; then break; fi

@@ -179,14 +179,14 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@v4
         with:
-          pattern: td-linux-0.5.7.6-${{ matrix.runner }}-*
+          pattern: td-linux-0.5.7.6-${{ matrix.runner }}-{customer,owner}
           path: ${{ runner.temp }}/new
       - uses: actions/download-artifact@v4
         if: ${{ matrix.mode == 'upgrade' }}
         with:
           github-token: ${{ github.token }}
           run-id: 50746016988
-          pattern: td-linux-0.5.7.5-${{ matrix.runner }}-*
+          pattern: td-linux-0.5.7.5-${{ matrix.runner }}-{customer,owner}
           path: ${{ runner.temp }}/previous
       - uses: actions/download-artifact@v4
         with:
@@ -287,6 +287,9 @@ jobs:
           path: |
             ${{ runner.temp }}/screens/
             /tmp/td-gdebi-*.log
+            /tmp/td-xfce.log
+            /tmp/td-xfwm4.log
+            /tmp/td-open-*.log
             /tmp/td-migration/mail-server.log
           if-no-files-found: ignore
           retention-days: 8
