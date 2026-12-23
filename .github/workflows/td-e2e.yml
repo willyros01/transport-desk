@@ -1,7 +1,7 @@
 name: TD current-version validation (no build)
 on:
   push:
-    branches: [td-056-repairs, td-e2e-validation, td-e2e-validation-055, td-e2e-validation-056, td-next-release, td-e2e-validation-057, 'td057-*']
+    branches: [td-056-repairs, td-e2e-validation, td-e2e-validation-055, td-e2e-validation-056, td-next-release, td-e2e-validation-057, 'td057-*', td-0576-validation]
     paths: ['td-native/**', '.github/workflows/td-e2e.yml']
   workflow_dispatch:
     inputs:
@@ -105,6 +105,8 @@ jobs:
           if [ "${{ inputs.full_regression }}" = true ] || [ "$GITHUB_REF_NAME" = td-next-release ] || [ "$GITHUB_REF_NAME" = td-e2e-validation-055 ] || [ "$GITHUB_REF_NAME" = td-e2e-validation-056 ]; then tests='test-install test-tls test-onboarding-handler test-onboarding test-owner-desktop test-simulator-control test-desktop-service test-desktop-ui test-e2e-live test-wizard-ipad test-everyday-ipad'; fi
           # 0.5.7 branches: exactly the proven 0.5.6.5 build list (td-desktop.yml), then the new 0.5.7 checks.
           case "$GITHUB_REF_NAME" in td057-*|td-e2e-validation-057) tests="test-sso-lab test-0562 test-batch-replies py:test_phase_history py:test_transport_store test-056-repairs test-install test-tls test-onboarding-handler test-onboarding test-owner-desktop test-simulator-control test-desktop-service test-desktop-ui test-owner-passphrase test-e2e-live test-wizard-ipad test-everyday-ipad $(ls test-057-*.cjs 2>/dev/null | sed 's/\.cjs$//' | tr '\n' ' ')";; esac
+          # 0.5.7.6 validation (no build): exactly the proven 0.5.7.5 build list (td-desktop.yml), then the new 0.5.7.6 test.
+          if [ "$GITHUB_REF_NAME" = td-0576-validation ]; then tests="test-057-backup test-0576-restore test-sso-lab test-0562 test-batch-replies py:test_phase_history py:test_transport_store test-056-repairs test-install test-tls test-onboarding-handler test-onboarding test-owner-desktop test-simulator-control test-desktop-service test-desktop-ui test-owner-passphrase test-e2e-live test-wizard-ipad test-everyday-ipad test-057-landscapes test-057-schedule test-057-small test-057-tickets test-057-network"; fi
           echo "Tests in this run: $tests"
           for t in $tests; do
             case "$t" in py:*) n="${t#py:}"; cmd="TD-Simulator/.venv/bin/python TD-Simulator/$n.py"; t="$n";; *) cmd="node $t.cjs";; esac
@@ -115,6 +117,88 @@ jobs:
         with:
           name: test-results
           path: td-native/test-results/
+  migration_export:
+    name: 0.5.7.6 restore tests and a backup made on ${{ matrix.os }}
+    if: ${{ !inputs.installer_trial && github.ref_name == 'td-0576-validation' }}
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [macos-26, windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: td-native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Dependencies
+        run: |
+          npm ci --prefix TD-Server/server
+          npm ci --prefix TD-Server/shared
+          npm ci --prefix TD-Client/shared
+          python -m pip download --only-binary=:all: --require-hashes -r TD-Simulator/rfc-wheels/requirements.txt -d TD-Simulator/rfc-wheels
+          python -m venv TD-Simulator/.venv
+          if [ -x TD-Simulator/.venv/Scripts/python.exe ]; then py=TD-Simulator/.venv/Scripts/python.exe; else py=TD-Simulator/.venv/bin/python; fi
+          "$py" -m pip install --no-index --find-links TD-Simulator/rfc-wheels --require-hashes -r TD-Simulator/rfc-wheels/requirements.txt
+      - name: Full Restore (fresh, partial, configured), failed restores, Undo, Owner backup and simulator folder on this computer
+        run: node test-0576-restore.cjs
+      - name: Make a complete TD backup (with the simulator) and an Owner backup on this computer
+        run: TD_0576_EXPORT_DIR="$RUNNER_TEMP/td-0576-export" node test-0576-restore.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: td-0576-export-${{ runner.os }}
+          path: ${{ runner.temp }}/td-0576-export/
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: td-0576-results-export-${{ runner.os }}
+          path: td-native/test-results/0576/
+          if-no-files-found: ignore
+  migration_import:
+    name: Restore the ${{ matrix.from }} backup on ${{ matrix.os }}
+    needs: migration_export
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [macos-26, windows-latest, ubuntu-24.04]
+        from: [macOS, Windows, Linux]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: td-native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Dependencies
+        run: |
+          npm ci --prefix TD-Server/server
+          npm ci --prefix TD-Server/shared
+          npm ci --prefix TD-Client/shared
+      - uses: actions/download-artifact@v4
+        with:
+          name: td-0576-export-${{ matrix.from }}
+          path: ${{ runner.temp }}/td-0576-import
+      - name: Restore the TD backup and the Owner authority made on ${{ matrix.from }}; check old and new licences
+        run: TD_0576_IMPORT_DIR="$RUNNER_TEMP/td-0576-import" node test-0576-restore.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: td-0576-results-${{ matrix.from }}-to-${{ runner.os }}
+          path: td-native/test-results/0576/
+          if-no-files-found: ignore
   windows_shortcut_trial:
     name: Windows shortcut checks tried on the 0.5.5 installers
     if: ${{ inputs.installer_trial }}
