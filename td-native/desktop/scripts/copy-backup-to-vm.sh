@@ -25,7 +25,21 @@ SSH_OPTIONS=(-o ConnectTimeout=15 -o ServerAliveInterval=15 -o Port="$VM_PORT")
 say() { printf '%s\n' "$*"; }
 stop() { say ""; say "STOPPED: $*"; say "Nothing more was copied."; exit 1; }
 
-# 1. The files to copy.
+# 1. SSH to the VM with Willy's existing Oracle key (the same command he uses:
+#    ssh -i ~/Downloads/ssh-key-2026-12-21.key -o IdentitiesOnly=yes ubuntu@100.76.200.116).
+[ -f "$KEY" ] || stop "The SSH key $KEY was not found. Put it back there, or run: KEY=/path/to/key bash copy-backup-to-vm.sh"
+chmod 600 "$KEY"   # ssh refuses a private key that others can read
+SSH_OPTIONS+=(-i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new)
+errors=$(mktemp); trap 'rm -f "$errors"' EXIT
+if ! ssh "${SSH_OPTIONS[@]}" -o BatchMode=yes "$VM" true 2>"$errors"; then
+  say "$(cat "$errors")"
+  stop "The VM did not accept SSH at $VM with $KEY. Check that Tailscale is connected on this Mac and the VM is running."
+fi
+
+say "Connected to $VM over Tailscale with $(basename "$KEY")."
+say ""
+
+# 2. The files to copy.
 files=()
 if [ "$#" -gt 0 ]; then
   for f in "$@"; do [ -f "$f" ] || stop "File not found: $f"; files+=("$f"); done
@@ -44,18 +58,6 @@ done
 say "Copying to $VM (~/$TARGET):"
 for f in "${files[@]}"; do say "  $(basename "$f")  ($(du -h "$f" | cut -f1), made $(date -r "$f" '+%d %b %Y %H:%M'))"; done
 say ""
-
-# 2. SSH to the VM with Willy's existing Oracle key (the same command he uses:
-#    ssh -i ~/Downloads/ssh-key-2026-12-21.key -o IdentitiesOnly=yes ubuntu@100.76.200.116).
-[ -f "$KEY" ] || stop "The SSH key $KEY was not found. Put it back there, or run: KEY=/path/to/key bash copy-backup-to-vm.sh"
-chmod 600 "$KEY"   # ssh refuses a private key that others can read
-SSH_OPTIONS+=(-i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new)
-errors=$(mktemp); trap 'rm -f "$errors"' EXIT
-if ! ssh "${SSH_OPTIONS[@]}" -o BatchMode=yes "$VM" true 2>"$errors"; then
-  say "$(cat "$errors")"
-  stop "The VM did not accept SSH at $VM with $KEY. Check that Tailscale is connected on this Mac and the VM is running."
-fi
-say "Connected to $VM over Tailscale."
 
 # 3. A private folder on the VM, then the copies.
 ssh "${SSH_OPTIONS[@]}" "$VM" "mkdir -p ~/$TARGET && chmod 700 ~/$TARGET" || stop "Could not make ~/$TARGET on the VM."
