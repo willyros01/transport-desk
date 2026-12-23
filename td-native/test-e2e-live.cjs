@@ -528,6 +528,23 @@ try{
    assert.deepEqual(unknown,[],'files TD writes that are neither backed up nor deliberately excluded');
    console.log('PASS backup coverage: all '+rows.length+' files TD Server wrote in the full lab run are in the complete backup ('+rows.filter(r=>r.startsWith('backup')).length+') or deliberately left out ('+rows.filter(r=>r.startsWith('excluded')).length+')');
  }
+ // 0.5.7.6 migration source (GitHub): this full lab run, made on this computer, is exported as a complete TD backup
+ // (with the running simulator) and an Owner backup, for restore on another computer and operating system.
+ if(process.env.TD_E2E_EXPORT_DIR){
+   const out=path.resolve(process.env.TD_E2E_EXPORT_DIR),backupPassword='Migration-test-only-2026!';
+   fs.mkdirSync(out,{recursive:true});
+   fs.mkdirSync(path.join(home,'.td-rfc-lab'),{recursive:true});fs.writeFileSync(path.join(home,'.td-rfc-lab','desktop-control-token'),'test-only-control-token');
+   const exported=await api('/api/admin/backup/export',{mode:'complete',password:backupPassword});
+   assert.equal(exported.status,200,JSON.stringify(exported.body).slice(0,300));assert.equal(exported.body.simulator,true,'the running simulator is in the backup');
+   fs.writeFileSync(path.join(out,'TD-complete.tdbak'),exported.body.archive);
+   const ownerBackup=control('owner-backup',{password:backupPassword,confirm:backupPassword,reveal:false});
+   fs.copyFileSync(ownerBackup.path,path.join(out,'TD-Owner-authority.tdowner'));
+   const requests=(await api('/api/requests')).body;
+   fs.writeFileSync(path.join(out,'expected.json'),JSON.stringify({platform:process.platform,backupPassword,ownerPassphrase:passphrase,admin:{id:'admin',password:newPassword},requester:{id:requesterId,password:'Maple!Harbor-57-Lab'},
+     keyId:ownerBackup.keyId,issued:ownerBackup.issued,license:keys.license,adminKey:keys.admin,organization:'E2E lab',mailGateway:{token,address:mailAddress},requests:Array.isArray(requests)?requests.length:(requests.requests||[]).length,
+     publicAuthority:fs.readFileSync(path.join(home,'.transportdesk-owner','owner-public.json'),'utf8')},null,2));
+   console.log('PASS exported this full lab run (complete backup with simulator, Owner backup) for migration to another computer');
+ }
 }catch(e){if(browser){for(const context of browser.contexts())for(const page of context.pages()){console.error('UI feedback:',await page.locator('#message, .status:not(:empty)').allTextContents().catch(()=>[]));await page.screenshot({path:path.join('test-results','failure.png'),fullPage:true}).catch(()=>{});}}
  for(const log of [path.join(home,'.transportdesk-client','desktop-launch.log'),path.join(home,process.platform==='darwin'?'Library/Application Support/TransportDesk-CS':'.transportdesk-cs','desktop-launch.log')]){
   if(fs.existsSync(log))console.error(path.basename(path.dirname(log))+':',fs.readFileSync(log,'utf8').slice(-2600));
