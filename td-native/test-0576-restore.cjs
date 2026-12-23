@@ -77,14 +77,17 @@ function prepareAuthority(publicJson) {
   fs.writeFileSync(target, JSON.stringify({version: 1, authorities: [JSON.parse(publicJson)]}, null, 2));
 }
 
+const simulators = new Set();
 async function startSimulator(home) {
   step('start simulator (' + path.basename(home) + ')');
   const lab = path.join(home, '.td-rfc-lab'), token = 'test-0576-control-' + crypto.randomBytes(6).toString('hex');
   fs.mkdirSync(lab, {recursive: true}); fs.writeFileSync(path.join(lab, 'desktop-control-token'), token);
   const script = installed ? path.join(installed, 'simulator', 'application', 'start_lab.py') : 'TD-Simulator/start_lab.py';
-  const sim = spawn(python, [script, '--state-file', path.join(lab, 'state.json')], {env: envFor(home, {TD_LAB_TRANS_DIR: path.join(lab, 'trans'), TD_LAB_CONTROL_TOKEN: token, TD_LAB_RFC_PASSWORD: 'test-only-pass'}), stdio: ['ignore', 'ignore', 'inherit']});
+  const sim = spawn(python, [script, '--state-file', path.join(lab, 'state.json')], {env: envFor(home, {TD_LAB_TRANS_DIR: path.join(lab, 'trans'), TD_LAB_CONTROL_TOKEN: token, TD_LAB_RFC_PASSWORD: 'test-only-pass'}), stdio: ['ignore', 'inherit', 'inherit']});
+  simulators.add(sim);
   const call = (route, body) => fetch('http://127.0.0.1:8781/' + route, {method: body ? 'POST' : 'GET', headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'}, body: body ? JSON.stringify(body) : undefined});
-  let ready = false; for (let i = 0; i < 120 && !ready; i++) { try { ready = (await call('status')).ok; } catch {} if (!ready) await new Promise(r => setTimeout(r, 250)); }
+  // A first start creates the sample transports; a hosted Mac can need more than half a minute for it.
+  let ready = false; for (let i = 0; i < 360 && !ready && sim.exitCode === null; i++) { try { ready = (await call('status')).ok; } catch {} if (!ready) await new Promise(r => setTimeout(r, 250)); }
   assert(ready, 'simulator readiness');
   // The simulator may already have ended before this waits for it (its exit event has then passed): check first.
   const ended = () => sim.exitCode !== null || sim.signalCode !== null;
@@ -359,4 +362,8 @@ async function crossComputer() {
     fs.writeFileSync(path.join(results, 'summary-' + process.platform + '.txt'), log.join('\n') + '\n');
     fs.rmSync(tmp, {recursive: true, force: true});
   }
-})().catch(error => { console.error(error); process.exitCode = 1; });
+})().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => {
+  // Never leave a simulator running, and never keep the test waiting on one after a failure.
+  for (const sim of simulators) if (sim.exitCode === null && sim.signalCode === null) try { sim.kill('SIGKILL'); } catch {}
+  setTimeout(() => process.exit(), 2000).unref();
+});
