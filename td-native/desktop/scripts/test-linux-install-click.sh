@@ -80,21 +80,36 @@ case "$desktop" in
   *) fail "unknown desktop $desktop" ;;
 esac
 
-# The installer's terminal window: type the real password there.
+# The installer's terminal window: type the real password there. The terminal is the new window that is not the file
+# manager (its title differs between terminal programs, for example "Terminal" or "tduser@host: ~/Downloads").
 term=""
 for i in $(seq 1 60); do
   now=$(as_user xdotool search --onlyvisible --name . 2>/dev/null | sort || true)
   for id in $(comm -13 <(echo "$before") <(echo "$now")); do
-    name=$(as_user xdotool getwindowname "$id" 2>/dev/null || true)
-    case "$name" in *Terminal*|*terminal*|*Konsole*|*bash*|*install-transport-desk*|*"Install Transport Desk"*) term=$id ;; esac
+    class=$(as_user xprop -id "$id" WM_CLASS 2>/dev/null | tr 'A-Z' 'a-z' || true)
+    case "$class" in *terminal*|*konsole*|*xterm*) term=$id ;; esac
   done
   [ -n "$term" ] && grep -q "Installing needs administrator rights" "$log" 2>/dev/null && break
   sleep 1
 done
 [ -n "$term" ] || fail "no terminal window opened"
 grep -q "Installing needs administrator rights" "$log" || fail "the installer did not ask for the password"
-sleep 2; focus "$term"; shot 3-password
-as_user xdotool type --delay 60 "$password"; as_user xdotool key Return
+echo "Terminal window $term: $(as_user xdotool getwindowname "$term" 2>/dev/null) / $(as_user xprop -id "$term" WM_CLASS 2>/dev/null)"
+sleep 2
+# Type the password into the terminal once it has the keyboard; check that the installer went on, try again if not.
+for attempt in 1 2 3; do
+  for f in $(seq 1 10); do
+    focus "$term"
+    eval "$(as_user xdotool getwindowgeometry --shell "$term" 2>/dev/null)" || true
+    [ -n "${WIDTH:-}" ] && as_user xdotool mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2)) click 1
+    [ "$(as_user xdotool getactivewindow 2>/dev/null)" = "$term" ] && break
+    sleep 1
+  done
+  echo "Attempt $attempt: active window $(as_user xdotool getactivewindow 2>/dev/null) (terminal $term)"
+  shot "3-password-$attempt"
+  as_user xdotool type --delay 60 "$password"; as_user xdotool key Return
+  for i in $(seq 1 60); do grep -qE '^(Installing \(|NOT INSTALLED|INSTALLED)' "$log" 2>/dev/null && break 2; sleep 1; done
+done
 for i in $(seq 1 600); do grep -qE '^(INSTALLED|NOT INSTALLED)' "$log" 2>/dev/null && break; sleep 1; done
 sleep 2; shot 4-result
 grep -q '^INSTALLED' "$log" || fail "the installer did not finish with INSTALLED"

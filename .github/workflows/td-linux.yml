@@ -221,7 +221,7 @@ jobs:
       - name: Ubuntu desktop with ${{ matrix.desktop }}, two ordinary accounts with administrator rights (sudo with their password)
         run: |
           sudo apt-get update
-          sudo apt-get install -y xfce4 xfce4-terminal xvfb xdotool dbus-x11 imagemagick jq python3-pil desktop-file-utils
+          sudo apt-get install -y xfce4 xfce4-terminal xvfb xdotool x11-utils dbus-x11 imagemagick jq python3-pil desktop-file-utils
           case "${{ matrix.desktop }}" in
             kde) sudo apt-get install -y --no-install-recommends dolphin konsole ;;
             gnome) sudo apt-get install -y --no-install-recommends nautilus gnome-terminal ;;
