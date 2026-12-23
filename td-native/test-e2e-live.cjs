@@ -497,7 +497,8 @@ try{
    const out=path.resolve(process.env.TD_E2E_EXPORT_DIR),backupPassword='Migration-test-only-2026!';
    fs.mkdirSync(out,{recursive:true});
    fs.mkdirSync(path.join(home,'.td-rfc-lab'),{recursive:true});fs.writeFileSync(path.join(home,'.td-rfc-lab','desktop-control-token'),'test-only-control-token');
-   const exported=await api('/api/admin/backup/export',{mode:'complete',password:backupPassword});
+   // TD refuses a backup while SAP activity runs (scheduler, queue refresh): wait for a quiet moment, as an administrator would.
+   let exported;for(let i=0;i<60;i++){exported=await api('/api/admin/backup/export',{mode:'complete',password:backupPassword});if(exported.status!==409)break;await sleep(2000);}
    assert.equal(exported.status,200,JSON.stringify(exported.body).slice(0,300));assert.equal(exported.body.simulator,true,'the running simulator is in the backup');
    fs.writeFileSync(path.join(out,'TD-complete.tdbak'),exported.body.archive);
    const ownerBackup=control('owner-backup',{password:backupPassword,confirm:backupPassword,reveal:false});
