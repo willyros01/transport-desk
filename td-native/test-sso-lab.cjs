@@ -29,7 +29,7 @@ const settings = require(path.join(serverRoot,'sso-config.cjs'));
 const {createAuth} = require(path.join(serverRoot,'auth.cjs'));
 const python = process.env.TD_TEST_PYTHON || (nativeRuntime ? path.join(nativeRuntime, 'python', process.platform==='win32'?'python.exe':'bin/python3') : path.join(simulatorRoot,'.venv/bin/python'));
 const cookies = new Map();
-let simulator, web, client;
+let simulator, web, client, client2;
 
 async function req(url, options = {}) {
   const response = await fetch(url, {...options, redirect: 'manual',
@@ -158,6 +158,34 @@ async function main() {
   assert.equal((await action(configDir,'sso-status',{})).clientId, definition.clientId);
   assert.equal(access.accounts().find(user => user.id === 'TEST').ssoLink.login,email);
   console.log('PASS trusted discovery, linked operator OIDC login with MFA, local password fallback on the same account, Off and On across restart');
+  // 0.5.7.7: TD's browser address changes (for example "Use from other devices"): TD updates the lab sign-in's return
+  // address (desktop/service.cjs syncLabSignIn) and the running lab sign-in service picks it up by itself.
+  const origin2 = 'https://127.0.0.1:17885';
+  const configFile = path.join(configDir, 'config.json'), changed = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+  changed.callback = origin2 + '/auth/callback';
+  fs.writeFileSync(configFile, JSON.stringify(changed, null, 2) + '\n', {mode: 0o600});
+  await wait(2500);
+  await until(async () => (await action(configDir,'sso-status',{})).ready);
+  auth = await createAuth(origin2, access.accounts);
+  client2 = spawn(clientNode,[path.join(clientRoot,'client.cjs')],{stdio:'inherit',env:{...process.env,
+    TD_PUBLIC_ORIGIN: origin2, TD_CLIENT_BIND: '127.0.0.1', TD_CLIENT_PORT:'17885', TD_SERVER_URL: serverAddress,
+    TD_TLS_KEY: path.join(configDir,'tls/server.key'), TD_TLS_CERT: path.join(configDir,'tls/server.crt'), TD_SERVER_CA_CERT: definition.ca}});
+  await until(async () => {try {return (await req(origin2+'/api/session')).ok;} catch {return false;}});
+  const browser2 = await (process.env.TD_SSO_BROWSER === 'webkit' ? webkit.launch() : chromium.launch({
+    executablePath: process.env.TD_CHROMIUM || undefined, headless:true, args:['--no-sandbox']}));
+  try {
+    const page = await browser2.newPage({ignoreHTTPSErrors:true});
+    await page.goto(origin2+'/auth/login?verify=1');
+    await page.getByLabel('Email').fill(email);
+    await page.getByLabel('Password').fill(password);
+    await page.getByLabel('Authenticator code').fill(code());
+    await page.getByRole('button', {name:'Sign in', exact:true}).click();
+    await page.waitForURL(origin2+'/');
+    assert.equal((await (await page.request.get(origin2+'/api/session')).json()).user,'TEST');
+  } finally {
+    await browser2.close();
+  }
+  console.log('PASS after TD’s browser address changed, the lab sign-in accepts TD at the new address and the operator signs in with MFA (no invalid_redirect_uri)');
 }
 main().catch(error => {console.error(error); process.exitCode = 1;}).finally(async () => {
   if (simulator && simulator.exitCode === null && !simulator.signalCode) {
@@ -165,7 +193,7 @@ main().catch(error => {console.error(error); process.exitCode = 1;}).finally(asy
     await wait(2200);
     await stopSimulatorSso();
   }
-  if (client && client.exitCode === null && !client.signalCode) {const exit = once(client,'exit'); client.kill(); await exit;}
+  for (const c of [client, client2]) if (c && c.exitCode === null && !c.signalCode) {const exit = once(c,'exit'); c.kill(); await exit;}
   web?.close();
   fs.rmSync(root,{force:true,recursive:true});
 });

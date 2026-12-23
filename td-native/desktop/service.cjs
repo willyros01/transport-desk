@@ -292,6 +292,7 @@ async function configure(input){
   throw setupError(error);
  }
  const result=defaults();
+ const signIn=syncLabSignIn(config());if(signIn)result.note=signIn;
  if(restart){result.restarted=true;result.status=await start()}
  return result;
 }
@@ -328,9 +329,24 @@ async function checkServerFirst(c){
  if(!result.ok)throw Error('TD Server is not running or not answering at '+c.serverUrl+' ('+reason(result)+'). Start TD Server first, then start TD Client.');
  if(result.health.publicOrigin&&result.health.publicOrigin!==c.publicOrigin)throw Error('TD Server expects the browser address '+result.health.publicOrigin+', but TD Client uses '+c.publicOrigin+'. Use the same browser address in both windows and press Confirm configuration.');
 }
+// 0.5.7.7: TD Simulator's lab company sign-in accepts exactly one TD return address. Whenever TD Server's browser
+// address changes (Use from other devices, an address typed by hand, an automatic network change, a restore), the
+// lab sign-in follows it, so company sign-in keeps working. The lab sign-in service notices the change by itself.
+function syncLabSignIn(c){
+ if(component!=='server'||!c?.publicOrigin)return '';
+ const file=path.join(os.homedir(),'.td-rfc-lab','sso','config.json');
+ let lab;try{lab=JSON.parse(fs.readFileSync(file,'utf8'))}catch{return ''}
+ const callback=new URL('/auth/callback',c.publicOrigin).href;
+ if(!lab||typeof lab!=='object'||lab.callback===callback)return '';
+ lab.callback=callback;
+ const temp=file+'.'+process.pid+'.tmp';
+ try{fs.writeFileSync(temp,JSON.stringify(lab,null,2)+'\n',{mode:0o600});fs.renameSync(temp,file)}catch{try{fs.rmSync(temp,{force:true})}catch{}return ''}
+ return 'The lab sign-in service now accepts TD at '+callback+'.';
+}
 async function start(){
  let c=config();if(!c)throw Error('Configure this installation first.');
  if(!ourProcesses().length){const r=await require('./application/shared/network-recovery.cjs').refreshConfiguration(root,component);c=r.configuration||c;}
+ syncLabSignIn(c);
  if(!certificateCovers(c))throw Error('The certificate does not cover '+new URL(addressOf(c)).hostname+'. Press Confirm configuration to renew it.');
  let s=await status();
  if(s.running)return s;
@@ -436,8 +452,7 @@ async function fullRestore(input,action){
  if(c){
   const sso=path.join(os.homedir(),'.td-rfc-lab','sso','config.json');
   if(result.simulator&&fs.existsSync(sso)){
-   try{const lab=JSON.parse(fs.readFileSync(sso));const callback=new URL('/auth/callback',c.publicOrigin).href;
-    if(lab.callback!==callback){lab.callback=callback;fs.writeFileSync(sso,JSON.stringify(lab,null,2)+'\n',{mode:0o600});notes.push('The lab sign-in service now accepts TD at '+callback+'.');}
+   try{const lab=JSON.parse(fs.readFileSync(sso));const changed=syncLabSignIn(c);if(changed)notes.push(changed);
     if(!['127.0.0.1','0.0.0.0'].includes(lab.bind)&&!Object.values(os.networkInterfaces()).flat().some(a=>a&&a.address===lab.bind))
      notes.push('The lab sign-in service listened on '+lab.bind+', which this computer does not have. In TD Simulator › Company sign-in, enter this computer’s address.');}
    catch{}

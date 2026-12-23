@@ -252,6 +252,24 @@ async function restoreTests(source) {
   assert.equal(control(serverPayload, target, 'service-status').checkpoint, null);
   assert.throws(() => control(serverPayload, target, 'full-restore-undo', {confirm: true}), /no earlier restore/);
   pass('Undo last restore puts back the previous licence and data; the checkpoint is used once');
+
+  // 0.5.7.7: the lab company sign-in follows TD Server's browser address (Willy's Mac: ticking "Use from other devices"
+  // changed the address and the lab sign-in refused TD with invalid_redirect_uri).
+  control(serverPayload, target, 'service-stop');
+  const ssoFile = path.join(target, '.td-rfc-lab', 'sso', 'config.json'); fs.mkdirSync(path.dirname(ssoFile), {recursive: true});
+  const labSso = {organization: 'Lab', issuer: 'https://127.0.0.1:8782', callback: 'https://127.0.0.1:' + ports[0] + '/auth/callback', bind: '127.0.0.1', port: 8782, clientId: 'td-lab', enabled: true, users: {}};
+  fs.writeFileSync(ssoFile, JSON.stringify(labSso));
+  const moved = 'https://127.0.0.1:' + (ports[0] + 10);
+  const configured = control(serverPayload, target, 'service-configure', {bind: '127.0.0.1', publicOrigin: moved, serverUrl: 'https://127.0.0.1:' + ports[1]});
+  assert.equal(JSON.parse(fs.readFileSync(ssoFile, 'utf8')).callback, moved + '/auth/callback', 'the lab sign-in accepts the new address');
+  assert.match(String(configured.note), /now accepts TD at/);
+  assert.deepEqual({...JSON.parse(fs.readFileSync(ssoFile, 'utf8')), callback: labSso.callback}, labSso, 'nothing else in the lab sign-in settings changes');
+  // An address that changed another way (automatic network change, edited file): corrected at the next Start.
+  fs.writeFileSync(ssoFile, JSON.stringify(labSso));
+  assert(control(serverPayload, target, 'service-start').running, 'TD Server starts at the new address');
+  assert.equal(JSON.parse(fs.readFileSync(ssoFile, 'utf8')).callback, moved + '/auth/callback', 'corrected at Start');
+  control(serverPayload, target, 'service-stop');
+  pass('Company sign-in: when TD Server’s browser address changes, the lab sign-in service accepts TD at the new address (on Confirm configuration and at every Start); nothing else in its settings changes');
   return fresh;
 }
 
