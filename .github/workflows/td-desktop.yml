@@ -20,7 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, '${{ inputs.mac_runner || ''macos-26'' }}', windows-latest]
+        # 0.5.7.7: the Mac network check runs inside mac_universal, so the build needs only one GitHub Mac.
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     defaults:
@@ -241,6 +242,12 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - uses: dtolnay/rust-toolchain@stable
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: F-004 network recovery on this Mac (moved here from its own job, so only one Mac is needed)
+        working-directory: td-native
+        run: |
+          npm ci --prefix TD-Server/shared
+          npm ci --prefix TD-Client/shared
+          node test-057-network.cjs
       - name: Ensure Intel runtime execution via Rosetta
         run: |
           if ! /usr/bin/arch -x86_64 /usr/bin/true; then

@@ -2,6 +2,11 @@ name: Linux 0.5.7.7 build and installed acceptance
 on:
   # 0.5.7.6: started deliberately (workflow_dispatch) after the tests pass, so a push never starts or replaces a build.
   workflow_dispatch:
+    inputs:
+      mac_backup_run:
+        type: string
+        default: ''
+        description: Optional earlier run of this workflow whose Mac lab backup (td-0576-mac-lab-backup) is used, so no GitHub Mac is needed
 permissions:
   contents: read
 jobs:
@@ -131,6 +136,7 @@ jobs:
 
   mac_lab_backup:
     name: Full lab run on macOS exported as a complete backup and an Owner backup (migration source)
+    if: ${{ inputs.mac_backup_run == '' }}
     # Intel Mac: GitHub's Apple-silicon Macs were repeatedly unavailable (capacity) on 22-23 Dec 2026. A test job only.
     runs-on: macos-15-intel
     timeout-minutes: 45
@@ -170,6 +176,8 @@ jobs:
   linux_acceptance:
     name: ${{ matrix.title }}
     needs: [linux, mac_lab_backup]
+    # Runs after the Linux build also when the Mac backup comes from an earlier run (mac_lab_backup skipped).
+    if: ${{ !cancelled() && needs.linux.result == 'success' && (needs.mac_lab_backup.result == 'success' || needs.mac_lab_backup.result == 'skipped') }}
     strategy:
       fail-fast: true
       matrix:
@@ -215,7 +223,15 @@ jobs:
           pattern: td-linux-0.5.7.6-${{ matrix.runner }}-{customer,owner}
           path: ${{ runner.temp }}/previous
       - uses: actions/download-artifact@v4
+        if: ${{ inputs.mac_backup_run == '' }}
         with:
+          name: td-0576-mac-lab-backup
+          path: ${{ runner.temp }}/migration
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.mac_backup_run != '' }}
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.mac_backup_run }}
           name: td-0576-mac-lab-backup
           path: ${{ runner.temp }}/migration
       - name: Ubuntu desktop with ${{ matrix.desktop }}, two ordinary accounts with administrator rights (sudo with their password)
