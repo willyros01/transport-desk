@@ -340,6 +340,8 @@ If the computer name itself changes, open the new address shown in TD Client. Co
 
 A manually entered address is kept as typed (it is not replaced when the network changes). Company sign-in must have the callback **<address>/auth/callback** registered.
 
+> **Note:** The browser address is part of the confirmed setup. Changed later, it pauses operations until an administrator opens **Setup**, checks the change and presses **Confirm changes and resume** (chapter 9). After a Full Restore, set the address **before** the first Start: then TD accepts it by itself.
+
 # 6. TD Simulator (lab only)
 
 TD Simulator pretends to be three SAP systems on your computer, so you can learn and test TD without real SAP. It is never used with real SAP. Further lab parts can be switched on under **More lab parts** (section 6.5).
@@ -1160,7 +1162,7 @@ To restore it on a new computer (Mac, Windows or Ubuntu):
 4. Copy the .tdbak (and .tdowner) file to the new computer.
 5. On the new computer: install TD Server, TD Client and TD Simulator (Ubuntu: section 2.3, with GDebi).
 6. Open **TD Server**, press **Full Restore**, and follow section 19.3. Nothing has to be configured or activated first.
-7. Start TD Simulator (lab), TD Server, then TD Client. Tick **Use from other devices** in both windows, or set the Tailscale address (section 5.5).
+7. Before pressing Start: tick **Use from other devices** in both windows, or set the Tailscale address (section 5.5). Then start TD Simulator (lab), TD Server, then TD Client.
 8. Install the new TD Client root.crt on the iPad and other devices (section 5.2) and open the new browser address.
 9. Sign in with the same user ID and password as on the Mac. Check Schedule and switch automatic imports on again.
 10. If the TD Owner moves too: restore the Owner backup on the new computer (section 19.6).
