@@ -238,10 +238,13 @@ jobs:
       - name: As on the VM - TD 0.5.7.6 installed, /usr/sap/trans made by hand, TD running as an ordinary account with data
         if: ${{ matrix.mode == 'upgrade' }}
         run: |
-          mapfile -t previous < <(find "$RUNNER_TEMP/previous" -name "*.deb" | sort); test "${#previous[@]}" = 4
-          sudo apt-get install -y "${previous[@]}"
+          # As on the VM: /usr/sap/trans was made by hand (tduser, 700, TD mark) before TD was installed; the 0.5.7.6
+          # package then leaves a marked folder as it is.
           sudo install -d -m 700 -o tduser -g tduser /usr/sap/trans
           printf 'TD simulator only\n' | sudo -u tduser tee /usr/sap/trans/.td-simulator >/dev/null
+          mapfile -t previous < <(find "$RUNNER_TEMP/previous" -name "*.deb" | sort); test "${#previous[@]}" = 4
+          sudo apt-get install -y "${previous[@]}"
+          test "$(sudo stat -c '%U %a' /usr/sap/trans)" = "tduser 700"
           # Test only: the Mac run's throwaway signing authority is trusted by this installed TD Server.
           jq -r .publicAuthority "$RUNNER_TEMP/migration/expected.json" | jq '{version:1,authorities:[.]}' | sudo tee "$(dpkg -L td-server | grep '/server/license-public.json$')" >/dev/null
           sudo install -d -m 755 -o tduser /tmp/td-upgrade
