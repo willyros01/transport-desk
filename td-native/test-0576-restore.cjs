@@ -86,7 +86,13 @@ async function startSimulator(home) {
   const call = (route, body) => fetch('http://127.0.0.1:8781/' + route, {method: body ? 'POST' : 'GET', headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'}, body: body ? JSON.stringify(body) : undefined});
   let ready = false; for (let i = 0; i < 120 && !ready; i++) { try { ready = (await call('status')).ok; } catch {} if (!ready) await new Promise(r => setTimeout(r, 250)); }
   assert(ready, 'simulator readiness');
-  return {sim, call, async stop() { try { await call('stop', {}); } catch {} await new Promise(r => { const t = setTimeout(() => { sim.kill('SIGKILL'); }, 8000); sim.once('exit', () => { clearTimeout(t); r(); }); }); }};
+  // The simulator may already have ended before this waits for it (its exit event has then passed): check first.
+  const ended = () => sim.exitCode !== null || sim.signalCode !== null;
+  return {sim, call, async stop() {
+    try { await call('stop', {}); } catch {}
+    for (let i = 0; i < 80 && !ended(); i++) await new Promise(r => setTimeout(r, 100));
+    if (!ended()) { sim.kill('SIGKILL'); for (let i = 0; i < 50 && !ended(); i++) await new Promise(r => setTimeout(r, 100)); }
+  }};
 }
 
 // ---------------------------------------------------------------------------------------------------------------
