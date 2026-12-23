@@ -111,6 +111,21 @@ function mailServer() {
 
 (async () => {
   if (phase === 'mail-server') return mailServer();
+  if (phase === 'simulator-folder') {
+    // Requirement 6: after a GDebi installation, an ordinary account starts the simulator with no password and no repair.
+    const target = '/usr/sap/trans';
+    const st = fs.statSync(target);
+    assert.equal(st.uid, process.getuid(), target + ' belongs to ' + os.userInfo().username); assert.equal(st.mode & 0o777, 0o700, target + ' is private (700)');
+    assert.equal(fs.readFileSync(path.join(target, '.td-simulator'), 'utf8'), 'TD simulator only\n');
+    const sim = control('simulator', 'sim-start');
+    assert(sim.running, 'TD Simulator starts'); assert(!sim.note, 'no folder message: ' + sim.note);
+    const used = JSON.parse(fs.readFileSync(path.join(lab, 'transport-directory.json'), 'utf8')).dir;
+    assert.equal(used, target, 'the simulator uses ' + target);
+    for (const d of ['cofiles', 'data', 'buffer', 'log']) assert(fs.statSync(path.join(target, d)).isDirectory(), target + '/' + d + ' made by the simulator');
+    control('simulator', 'sim-stop');
+    pass('TD Simulator starts as ' + os.userInfo().username + ' using ' + target + ' (owner ' + os.userInfo().username + ', mode 700, TD mark) with no administrator password and no manual repair');
+    return;
+  }
   if (phase === 'prepare-previous') {
     assert.equal(control('server', 'inspect').version, '0.5.7.5');
     assert(expected, 'the Mac run’s licence keys');

@@ -159,6 +159,12 @@ async function restoreTests(source) {
   const future = server(fresh, `const p=b.decode(fs.readFileSync(process.env.AF,'utf8'),process.env.PASS);p.version='9.9.9';return b.encode(p,process.env.PASS);`, {AF: source.file, PASS: BACKUP_PASSWORD});
   assert.throws(() => control(serverPayload, freshHome('future'), 'full-restore-validate', {archive: future, password: BACKUP_PASSWORD}), /Unsupported backup version/);
   pass('Backups made by 0.5.7.5 restore in 0.5.7.6; an unknown version is refused');
+  // A Windows simulator writes its folder mark with a Windows line ending: such a backup restores everywhere, mark in standard form.
+  const windowsMark = server(fresh, `const p=b.decode(fs.readFileSync(process.env.AF,'utf8'),process.env.PASS);p.simulator.files['trans/.td-simulator']=Buffer.from('TD simulator only\\r\\n').toString('base64');return b.encode(p,process.env.PASS);`, {AF: source.file, PASS: BACKUP_PASSWORD});
+  const wHome = freshHome('windows-mark');
+  assert.equal(control(serverPayload, wHome, 'full-restore-apply', {archive: windowsMark, password: BACKUP_PASSWORD, confirm: true}).simulatorCheck.ok, true);
+  assert.equal(fs.readFileSync(path.join(wHome, '.td-rfc-lab', 'trans', '.td-simulator'), 'utf8'), 'TD simulator only\n');
+  pass('A backup whose simulator mark has a Windows line ending is accepted and restored with the standard mark (Windows ↔ macOS/Linux)');
 
   // TEST C: activated with another licence, administrator records missing or damaged, nobody can sign in.
   const partial = freshHome('partial');

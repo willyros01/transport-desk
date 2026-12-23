@@ -176,7 +176,8 @@ async function stop(){
 // 0.5.7.6: where the simulator keeps its pretend SAP transport directory, and why (shown in the window).
 const transportNoteFile=path.join(root,'transport-directory.json');
 const MARKER='TD simulator only\n';
-const marked=dir=>{try{const m=path.join(dir,'.td-simulator');return !fs.lstatSync(m).isSymbolicLink()&&fs.readFileSync(m,'utf8')===MARKER}catch{return false}};
+// Python on Windows writes the mark with a Windows line ending; both forms are the same mark.
+const marked=dir=>{try{const m=path.join(dir,'.td-simulator');return !fs.lstatSync(m).isSymbolicLink()&&fs.readFileSync(m,'utf8').replace(/\r\n/g,'\n')===MARKER}catch{return false}};
 function remember(dir,note){try{fs.writeFileSync(transportNoteFile,JSON.stringify({dir,note}),{mode:0o600})}catch{}return dir}
 function transportNote(){const r=readJSON(transportNoteFile);return r&&typeof r.note==='string'?r.note:''}
 function prepareTransportDirectory(){

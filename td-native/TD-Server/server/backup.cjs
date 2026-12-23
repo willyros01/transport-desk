@@ -48,9 +48,12 @@ function validate(p){
  const state=parseFile(p.files,'dummy-tms.json');if(!Array.isArray(state.attempts)||!Array.isArray(state.operations)||!object(state.queues)||!Array.isArray(state.catalog))throw fail(400,'Invalid transport state.');
  if(p.simulator!==null){if(p.mode!=='complete'||!object(p.simulator)||!object(p.simulator.files))throw fail(400,'Invalid simulator backup.');
  const seen=new Set();for(const [name,value] of Object.entries(p.simulator.files)){if(!labAllowed(name)||seen.has(name.toLowerCase()))throw fail(400,'Unexpected simulator record.');seen.add(name.toLowerCase());if(name.endsWith('.json'))JSON.parse(bytes(value));else bytes(value);}
- if(!p.simulator.files['state.json']||!p.simulator.files['trans/.td-simulator']||bytes(p.simulator.files['trans/.td-simulator']).toString()!=='TD simulator only\n')throw fail(400,'Invalid simulator state.');}
+ if(!p.simulator.files['state.json']||!p.simulator.files['trans/.td-simulator']||!simulatorMark(p.simulator.files['trans/.td-simulator']))throw fail(400,'Invalid simulator state.');}
  return p;
 }
+// The simulator's folder mark. Python on Windows writes it with a Windows line ending; both forms are the same mark.
+const MARK='TD simulator only\n';
+function simulatorMark(value){return bytes(value).toString().replace(/\r\n/g,'\n')===MARK;}
 function capture(dir,permit){
  const output={};let total=0;
  function walk(current,prefix=''){if(!fs.existsSync(current))return;for(const entry of fs.readdirSync(current,{withFileTypes:true})){
@@ -185,6 +188,8 @@ async function applyPayload(p,progress=()=>{}){
  writeJSON(path.join(stageRoot,'restored.json'),{at:new Date().toISOString(),source:p.createdAt,sourceVersion:p.version,mode:p.mode,simulator:!!p.simulator});
  let lab_=null;
  if(p.simulator){progress('Writing the simulator data');const target=lab(),staged=target+'.restore-'+suffix,old=target+'.rollback-'+suffix;fs.mkdirSync(staged,{mode:0o700});moves.push([target,old,staged]);writeTree(staged,p.simulator.files);
+ // The mark is always written in its standard form, so a Windows backup works on macOS and Linux and the reverse.
+ for(const mark of ['trans/.td-simulator','trans/domain-BW/.td-simulator'])if(p.simulator.files[mark])writeAtomic(path.join(staged,...mark.split('/')),MARK);
  for(const name of ['sso','tickets','ctms']){const file=path.join(staged,name,'config.json');if(fs.existsSync(file)){const c=JSON.parse(fs.readFileSync(file));c.tlsDir=path.join(target,name,'tls');writeJSON(file,c);}}
  // Keep this computer's own simulator control token (the desktop window talks to the simulator with it).
  if(fs.existsSync(path.join(target,'desktop-control-token')))fs.copyFileSync(path.join(target,'desktop-control-token'),path.join(staged,'desktop-control-token'));
