@@ -332,7 +332,10 @@ try{
  const staysOperational=async(label,ms=2000)=>{const until=Date.now()+ms;while(Date.now()<until){const s=await setupState();assert(s.operational,label+': '+s.lockReason);await sleep(500)}};
  const waitFor=async(label,check,ms=30000,step=500)=>{const until=Date.now()+ms;let last;while(Date.now()<until){last=await check();if(last)return last;await sleep(step)}assert.fail(label)};
  const mailTo=(address,test)=>messages.filter(m=>m.to?.value?.some(r=>r.address===address)&&test(m));
- const signIn=async(p,user,pw)=>{await p.goto(origin);await p.locator('#local-sign-in [name=user]').fill(user);await p.locator('#local-sign-in [name=password]').fill(pw);await p.locator('#sign-in-button').click();await p.locator('#transports').waitFor({state:'visible'})};
+ const signIn=async(p,user,pw)=>{
+  // The page may redirect itself while it loads (seen once on Windows: "interrupted by another navigation"): try again.
+  for(let i=0;;i++){try{await p.goto(origin);break}catch(e){if(i>=4||!/interrupted by another navigation|ERR_ABORTED/.test(e.message))throw e;await sleep(1000)}}
+  await p.locator('#local-sign-in [name=user]').waitFor({state:'visible',timeout:30000});await p.locator('#local-sign-in [name=user]').fill(user);await p.locator('#local-sign-in [name=password]').fill(pw);await p.locator('#sign-in-button').click();await p.locator('#transports').waitFor({state:'visible'})};
  const rawIncoming=(subject,from,body,type='text/plain; charset=utf-8')=>new Promise((resolve,reject)=>{const req=https.request(server+'/api/mail/incoming',{method:'POST',ca:fs.readFileSync(ca),headers:{Authorization:'Bearer '+token,'Content-Type':'message/rfc822'}},r=>{r.resume();r.on('end',()=>resolve(r.statusCode))});req.on('error',reject);req.end('From: '+from+'\r\nTo: '+mailAddress+'\r\nSubject: '+subject+'\r\nContent-Type: '+type+'\r\n\r\n'+body+'\r\n')});
  const serverRoot=path.dirname(dataRoot),serverRuntime=JSON.parse(fs.readFileSync(path.join(serverRoot,'runtime.json'))),clientRuntime=JSON.parse(fs.readFileSync(path.join(home,'.transportdesk-client','runtime.json')));
  await waitFor('operations available after the restart',async()=>(await setupState()).operational,60000);
