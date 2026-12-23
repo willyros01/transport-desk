@@ -1,10 +1,25 @@
 
 # Transport Desk: future to-do list
 
-Items Willy has kept for later. Newest first. Updated 23 Dec 2026 (F-005 and F-006 added); 20 Dec 2026 (F-004 added, F-001 widened to the full SAP HANA
+Items Willy has kept for later. Newest first. Updated 23 Dec 2026 (F-005 to F-007 added); 20 Dec 2026 (F-004 added, F-001 widened to the full SAP HANA
 implementation). Nothing here is to be built until Willy says so.
 
 ---
+
+## F-007: TD never needs /usr/sap/trans; the simulator keeps its transport folder in its own home folder
+
+Stated by: Willy (Wilfredo Rosales), 23 Dec 2026: TD uses /usr/sap/trans only through RFC calls; on a real SAP system the
+<SID>adm user accesses that folder, not TD. The computer where TD is installed is usually not the SAP machine.
+
+**Facts from the code (0.5.7.6).** TD Server and TD Client never read or write /usr/sap/trans. Only TD Simulator, which
+stands in for the SAP system, keeps transport files (desktop/simulator.cjs prepareTransportDirectory, start_lab.py,
+transport_store.py). It prefers a marked /usr/sap/trans (Mac /usr/local/sap/trans, Windows C:\usr\sap\trans), otherwise
+~/.td-rfc-lab/trans. The 0.5.7.6 Linux simulator package creates /usr/sap/trans during installation (decision C).
+
+**Next build.** The simulator always uses ~/.td-rfc-lab/trans on every system. No installer creates /usr/sap/trans or
+/usr/local/sap/trans, and no admin rights are needed for it. A real SAP folder is never touched. Existing simulator data in
+a marked SAP-path folder is moved into the home folder once, without loss. Tests and manual updated. Decide together with
+F-006.
 
 ## F-006: Linux GDebi install does nothing when no password window can appear (bug, next build)
 
