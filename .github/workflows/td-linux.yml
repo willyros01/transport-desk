@@ -220,8 +220,8 @@ jobs:
           sudo cp "$RUNNER_TEMP/migration/expected.json" /tmp/td-upgrade/
           sudo chown tduser /tmp/td-upgrade/expected.json
           sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs prepare-previous /tmp/td-upgrade
-          pgrep -u tduser -af '/usr/lib/TD-' | tee /tmp/td-upgrade/running-before.txt
-          test -s /tmp/td-upgrade/running-before.txt
+          pgrep -u tduser -af '/usr/lib/TD-' | tee "$RUNNER_TEMP/running-before.txt"
+          test -s "$RUNNER_TEMP/running-before.txt"
       - name: GDebi Package Installer in XFCE as an ordinary account - TD Server, TD Client, TD Simulator, TD Owner 0.5.7.6
         run: |
           mapfile -t debs < <(find "$RUNNER_TEMP/new" -name "*.deb" | sort); test "${#debs[@]}" = 4
