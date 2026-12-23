@@ -48,10 +48,11 @@ async function main(){
      return {path:file,shown:await openOnDesktop(file,true)};
    }
    if(action==='recover-administrator' && component==='server')return service.recoverAdministrator(body);
-   if(['full-restore-validate','full-restore-apply','full-restore-undo'].includes(action)&&component==='server')return service.fullRestore(body,action.slice(13));
+   if(['full-restore-validate','full-restore-apply','full-restore-undo','full-restore-list'].includes(action)&&component==='server')return service.fullRestore(body,action.slice(13));
  }
  if(component!=='owner')throw Error('Native service control is not yet implemented for this component.');
  const owner=require('./application/issuer.cjs'),store=path.join(os.homedir(),'.transportdesk-owner');
+ const ownerBackups=dir=>path.join(dir,'backups');
  if(action==='owner-status')return owner.authorityStatus(store);
  if(action==='owner-create'){
    // 0.5.7.6: a new authority is not accepted by current TD Server builds; only after a clear confirmation.
@@ -62,12 +63,26 @@ async function main(){
  if(action==='owner-backup'){
    if(body.password!==body.confirm)throw Error('Enter the same Owner backup password twice.');
    const r=owner.backupAuthority(store,body.password);
-   const folder=[path.join(os.homedir(),'Downloads'),os.homedir()].find(d=>fs.existsSync(d));
+   // 0.5.7.7: kept in TD Owner's own folder, never inside an Owner backup (only the authority's records are backed up).
+   const folder=ownerBackups(store);fs.mkdirSync(folder,{recursive:true,mode:0o700});try{fs.chmodSync(folder,0o700)}catch{}
    const file=path.join(folder,'TD-Owner-authority-'+r.keyId+'-'+new Date().toISOString().slice(0,10)+'-'+Date.now().toString(36)+'.tdowner');
    fs.writeFileSync(file,r.archive,{flag:'wx',mode:0o600});
    return {path:file,keyId:r.keyId,issued:r.issued,shown:body.reveal===false?false:await openOnDesktop(file,true)};
  }
- if(action==='owner-restore')return owner.restoreAuthority(store,body.archive,body.password);
+ if(action==='owner-backups'){
+   const folder=ownerBackups(store);let names=[];try{names=fs.readdirSync(folder)}catch{}
+   const backups=names.filter(n=>n.endsWith('.tdowner')).map(n=>{const f=path.join(folder,n);try{const st=fs.lstatSync(f);return st.isFile()?{name:n,path:f,size:st.size,modified:st.mtime.toISOString()}:null}catch{return null}}).filter(Boolean).sort((a,b)=>b.modified.localeCompare(a.modified));
+   return {folder,backups};
+ }
+ if(action==='owner-restore'){
+   let archive=body.archive;
+   if(!archive&&typeof body.file==='string'&&body.file.endsWith('.tdowner')){
+     let st;try{st=fs.statSync(body.file)}catch{throw Error('The Owner backup file '+body.file+' was not found.')}
+     if(!st.isFile()||st.size>50*1024*1024)throw Error('Choose a TD Owner backup file (.tdowner).');
+     archive=fs.readFileSync(body.file,'utf8');
+   }
+   return owner.restoreAuthority(store,archive,body.password);
+ }
  if(action==='owner-export')return {authority:fs.readFileSync(path.join(store,'owner-public.json'),'utf8')};
  if(action==='owner-issue'){
    return owner.issue(store,body.passphrase,body.organization,Number(body.days||0));

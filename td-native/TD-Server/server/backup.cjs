@@ -54,6 +54,22 @@ function validate(p){
 // The simulator's folder mark. Python on Windows writes it with a Windows line ending; both forms are the same mark.
 const MARK='TD simulator only\n';
 function simulatorMark(value){return bytes(value).toString().replace(/\r\n/g,'\n')===MARK;}
+// 0.5.7.7: backups are kept in TD Server's own folder, next to its data and never inside a backup:
+// Mac ~/Library/Application Support/TransportDesk-CS/backups, Windows and Linux ~/.transportdesk-cs/backups.
+const backupsDir=()=>path.join(path.dirname(root()),'backups');
+function save(archive,mode){
+ const dir=backupsDir();fs.mkdirSync(dir,{recursive:true,mode:0o700});try{fs.chmodSync(dir,0o700)}catch{}
+ const stamp=new Date().toISOString().slice(0,16).replace('T','-').replace(':','');
+ for(let i=0;;i++){
+  const file=path.join(dir,'TD-'+(mode==='complete'?'complete':'configuration')+'-'+stamp+(i?'-'+i:'')+'.tdbak');
+  try{fs.writeFileSync(file,archive,{flag:'wx',mode:0o600});return file}catch(e){if(e.code!=='EEXIST'||i>50)throw e}
+ }
+}
+function listBackups(dir=backupsDir()){
+ let names=[];try{names=fs.readdirSync(dir)}catch{return []}
+ return names.filter(n=>n.endsWith('.tdbak')).map(n=>{const f=path.join(dir,n);try{const st=fs.lstatSync(f);return st.isFile()?{name:n,path:f,size:st.size,modified:st.mtime.toISOString()}:null}catch{return null}})
+  .filter(Boolean).sort((a,b)=>b.modified.localeCompare(a.modified));
+}
 function capture(dir,permit){
  const output={};let total=0;
  function walk(current,prefix=''){if(!fs.existsSync(current))return;for(const entry of fs.readdirSync(current,{withFileTypes:true})){
@@ -262,4 +278,4 @@ const EXCLUDED=[
  [/^backup-before-0\.5\.7\//,'one-time copy made when an older TD was upgraded to 0.5.7 (the current records are backed up)'],
 ];
 function classify(name){if(allowed(name,'complete'))return 'backup';const e=EXCLUDED.find(([re])=>re.test(name));return e?'excluded':null;}
-module.exports={recover,liveLock,simulatorRunning,LIMIT,SUPPORTED,version,encode,decode,create,summary,details,current,authorize,stage,isPending,applyPending,applyLocal,undo,checkpoint,labCheck,classify,EXCLUDED,allowed,labAllowed};
+module.exports={backupsDir,save,listBackups,recover,liveLock,simulatorRunning,LIMIT,SUPPORTED,version,encode,decode,create,summary,details,current,authorize,stage,isPending,applyPending,applyLocal,undo,checkpoint,labCheck,classify,EXCLUDED,allowed,labAllowed};

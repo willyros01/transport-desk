@@ -93,9 +93,17 @@ async function status(){
   $('status').textContent=s.initialized?(s.official?'The official owner authority is on this computer.':'An owner authority is on this computer, but it is not the official one trusted by current TD Server builds.'):'No owner authority yet. Moving from another computer? Restore your Owner backup below.';
   $('authority').hidden=!s.initialized;
   if(s.initialized){$('authorityKeyId').textContent=s.keyId||'unreadable';$('authorityOfficial').textContent=s.official?'official TD authority, accepted by TD Server':'not the official authority ('+s.officialKeyId+'): TD Server refuses its licences';$('authorityIssued').textContent=String(s.issued);}
+  if(!s.initialized)ownerSaved();
   $('ownerRestore').hidden=s.initialized;$('create').hidden=s.initialized;$('ownerBackup').hidden=!s.initialized;$('prepare').hidden=!s.initialized;$('issue').hidden=!s.initialized;
 }
-// Owner backup (saved as a file in Downloads) and restore (from a chosen .tdowner file).
+// 0.5.7.7: Owner backups are kept in TD Owner's own folder (~/.transportdesk-owner/backups); restore lists them.
+async function ownerSaved(){
+  try{const r=await invoke('owner-backups',{});
+    $('ownerSaved').replaceChildren(new Option(r.backups.length?'Choose an Owner backup':'No Owner backups in TD Owner’s folder yet',''),...r.backups.map(b=>new Option(b.name+' — '+new Date(b.modified).toLocaleString(),b.path)));
+    $('ownerFolder').textContent='TD Owner keeps its backups in '+r.folder+'. An Owner backup copied from another computer can be put there too.';
+  }catch(error){$('ownerFolder').textContent=String(error).replace(/^Error: /,'');}
+}
+// Owner backup (saved in TD Owner's backups folder) and restore (from that folder or a chosen .tdowner file).
 $('ownerBackup').addEventListener('submit',async event=>{
   event.preventDefault();const form=event.currentTarget,button=sendButton(form);if(button.disabled)return;
   const input=Object.fromEntries(new FormData(form));for(const f of form.querySelectorAll('input[data-reveal]'))f.tdHide?.();
@@ -105,10 +113,11 @@ $('ownerBackup').addEventListener('submit',async event=>{
 });
 $('ownerRestore').addEventListener('submit',async event=>{
   event.preventDefault();const form=event.currentTarget,button=sendButton(form);if(button.disabled)return;
-  const file=form.elements.file.files[0],password=form.elements.password.value;for(const f of form.querySelectorAll('input[data-reveal]'))f.tdHide?.();
+  const file=form.elements.file.files[0],saved=form.elements.saved.value,password=form.elements.password.value;for(const f of form.querySelectorAll('input[data-reveal]'))f.tdHide?.();
   button.disabled=true;feedback(button,'Restoring the Owner authority…');
-  try{if(!file||file.size>50*1024*1024)throw Error('Choose a TD Owner backup file (.tdowner).');
-    const r=await invoke('owner-restore',{archive:await file.text(),password});form.reset();await status();
+  try{if(!file&&!saved)throw Error('Choose an Owner backup saved by TD Owner, or another TD Owner backup file (.tdowner).');
+    if(file&&file.size>50*1024*1024)throw Error('Choose a TD Owner backup file (.tdowner).');
+    const r=await invoke('owner-restore',file?{archive:await file.text(),password}:{file:saved,password});form.reset();await status();
     feedback($('status'),'Owner authority restored: key ID '+r.keyId+(r.official?' (official)':' (not the official authority)')+', '+r.issued+' issued licences. Your owner passphrase is the same as before.');}
   catch(error){feedback(button,String(error).replace(/^Error: /,''),true);}finally{button.disabled=false;}
 });
@@ -393,6 +402,16 @@ function simulatorWindow() {
 
 // ---- TD Server Full Restore (0.5.7.6) ----------------------------------------------------------
 let restoreBusy=false;
+// 0.5.7.7: the backups TD Server saved in its own backups folder, newest first.
+async function savedBackups(){
+  const select=$('restoreSaved');if(!select)return;
+  try{
+    const r=await invoke('full-restore-list',{});
+    select.replaceChildren(new Option(r.backups.length?'Choose a backup':'No backups saved by TD Server yet',''),
+      ...r.backups.map(b=>new Option(b.name+' — '+new Date(b.modified).toLocaleString()+' — '+(b.size/1048576).toFixed(1)+' MB',b.path)));
+    setText($('restoreFolder'),'TD Server keeps its backups in '+r.folder+'. A backup copied from another computer can be put there too.');
+  }catch(error){setText($('restoreFolder'),String(error).replace(/^Error: /,''));}
+}
 function fullRestoreWindow(){
   const form=$('fullRestoreForm'),done=$('restoreDone');let checked=null;
   const steps=['Reading the backup file','Checking the password and the backup','Stopping TD Server and replacing the data (the current data is kept as a checkpoint)','Checking the restored data'];
@@ -401,18 +420,22 @@ function fullRestoreWindow(){
   const line=text=>{const p=document.createElement('p');p.textContent=text;return p;};
   const list=items=>{const ul=document.createElement('ul');for(const i of items){const li=document.createElement('li');li.textContent=i;ul.append(li);}return ul;};
   const reset=()=>{checked=null;show($('restoreSummary'),false);$('restoreAgree').checked=false;$('restoreNow').disabled=true;};
-  form.addEventListener('input',()=>{reset();show(done,false);});
+  form.addEventListener('input',event=>{reset();show(done,false);
+    // One source at a time: choosing a file clears the list choice and the other way round.
+    if(event.target===form.elements.file&&form.elements.file.files.length)form.elements.saved.value='';
+    if(event.target===form.elements.saved&&form.elements.saved.value)form.elements.file.value='';});
   $('restoreCancel').onclick=()=>{reset();form.reset();};
   $('restoreAgree').onchange=()=>{$('restoreNow').disabled=!$('restoreAgree').checked||!checked;};
   form.addEventListener('submit',async event=>{
     event.preventDefault();if(restoreBusy)return;const button=sendButton(form);
-    const file=form.elements.file.files[0],password=form.elements.password.value;
+    const file=form.elements.file.files[0],saved=form.elements.saved.value,password=form.elements.password.value;
     for(const f of form.querySelectorAll('input[data-reveal]'))f.tdHide?.();
     restoreBusy=busy=true;button.disabled=true;reset();show(done,false);
     try{
-      if(!file||file.size>90*1024*1024)throw Error('Choose a TD backup file (.tdbak) smaller than 90 MB.');
-      step(1);const archive=await file.text();
-      step(2);const info=await invoke('full-restore-validate',{archive,password});
+      if(!file&&!saved)throw Error('Choose a backup saved by TD Server, or another TD backup file (.tdbak).');
+      if(file&&file.size>90*1024*1024)throw Error('Choose a TD backup file (.tdbak) smaller than 90 MB.');
+      step(1);const source=file?{archive:await file.text()}:{file:saved};
+      step(2);const info=await invoke('full-restore-validate',{...source,password});
       show($('restoreProgress'),false);
       const people=(n,a)=>n+' ('+a+(a===1?' administrator)':' administrators)');
       const c=info.current,row=(label,a,b)=>{const tr=document.createElement('tr');for(const v of [label,a,b]){const td=document.createElement('td');td.textContent=v;tr.append(td);}return tr;};
@@ -430,7 +453,7 @@ function fullRestoreWindow(){
         info.running?'TD Server is running. It is stopped for the restore and not started again by itself.':'',
         info.simulator?'Stop TD Simulator before restoring: its data is replaced too.':''].filter(Boolean).join(' ');
       setText($('restoreWarning'),warn);show($('restoreWarning'),!!warn);
-      checked={file,password,archive};show($('restoreSummary'),true);$('restoreAgree').focus();
+      checked={source,password};show($('restoreSummary'),true);$('restoreAgree').focus();
     }catch(error){result([line(String(error).replace(/^Error: /,''))],true);}
     finally{restoreBusy=busy=false;button.disabled=false;}
   });
@@ -438,13 +461,13 @@ function fullRestoreWindow(){
     if(!checked||restoreBusy||!$('restoreAgree').checked)return;
     const now=checked;restoreBusy=busy=true;$('restoreNow').disabled=true;show($('restoreSummary'),false);
     try{
-      step(3);const r=await invoke('full-restore-apply',{archive:now.archive,password:now.password,confirm:true});
+      step(3);const r=await invoke('full-restore-apply',{...now.source,password:now.password,confirm:true});
       step(4);
       const items=['Organization: '+r.organization,'People: '+r.users+' ('+r.administrators+(r.administrators===1?' administrator':' administrators')+'). Sign in with the same user IDs and passwords as before.','Transport requests: '+r.requests,
         'Automatic imports are paused. Check Schedule in Transport Desk, then switch them on again.',
         r.simulator?(r.simulatorCheck?.ok?'Simulator data restored and checked: DEV, QAS and PRD present, '+r.simulatorCheck.queuedTransports+' transports waiting in the import queues.':'Simulator data restored, but the check found: '+(r.simulatorCheck?.problems||[]).join(' ')):'Simulator data was not in this backup.',
         ...(r.notes||[])];
-      form.reset();checked=null;
+      form.reset();checked=null;savedBackups();
       result([line('Restore completed.'),list(items),line(r.simulator?'Next: start TD Simulator, set Company sign-in on or off, then press Start here, then start TD Client.':'Next: press Start here, then start TD Client.')]);
     }catch(error){result([line('Restore failed. Nothing was changed: the data on this computer is as it was before. '+String(error).replace(/^Error: /,''))],true);}
     finally{restoreBusy=busy=false;await refresh();}
@@ -563,7 +586,7 @@ function serviceWindow() {
     return [(r.shown ? 'Shown in ' + (navigator.platform.startsWith('Mac') ? 'Finder' : navigator.platform.startsWith('Win') ? 'File Explorer' : 'your file manager') + ': ' : 'The certificate file is ') + r.path];
   });
   $('newInstallChoice').onclick=()=>{show($('newInstallForm'),true);};
-  const openRestore=()=>{show($('newInstallForm'),false);show($('fullRestore'),true);$('fullRestore').scrollIntoView({behavior:'smooth',block:'start'});$('fullRestoreForm').elements.file.focus();};
+  const openRestore=()=>{show($('newInstallForm'),false);show($('fullRestore'),true);savedBackups();$('fullRestore').scrollIntoView({behavior:'smooth',block:'start'});$('fullRestoreForm').elements.saved.focus();};
   $('restoreChoice').onclick=openRestore;$('fullRestoreOpen').onclick=openRestore;
   $('undoOpen').onclick=()=>{openRestore();$('undoButton').click();$('undoRestore').scrollIntoView({behavior:'smooth',block:'center'});};
   $('fullRestoreClose').onclick=()=>{if(!restoreBusy)show($('fullRestore'),false);};

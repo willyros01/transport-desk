@@ -355,7 +355,11 @@ function control(action, input = {}, where = payload) {
             case 'inspect': return {component: 'server'};
             case 'service-defaults': return {bind: '127.0.0.1', publicOrigin: 'https://127.0.0.1:8765', serverUrl: 'https://127.0.0.1:8766', addresses: [{address: '127.0.0.1', name: 'This computer only'}]};
             case 'service-status': return {configured: false, running: false, state: 'unconfigured', firstInstall: !restored, checkpoint: restored ? {at: '2026-12-22T20:15:00Z', source: {organization: 'Willy Lab Corp'}} : null};
-            case 'full-restore-validate': if (args.input.password !== 'Backup-password-2026') throw 'Backup password is incorrect, or the backup is damaged or unsupported.'; return details;
+            case 'full-restore-list': return {folder: '/Users/wrosales/Library/Application Support/TransportDesk-CS/backups', backups: [
+              {name: 'TD-complete-2026-12-24-0915.tdbak', path: '/Users/wrosales/Library/Application Support/TransportDesk-CS/backups/TD-complete-2026-12-24-0915.tdbak', size: 3565158, modified: '2026-12-24T14:15:00Z'},
+              {name: 'TD-complete-2026-12-22-1940.tdbak', path: '/Users/wrosales/Library/Application Support/TransportDesk-CS/backups/TD-complete-2026-12-22-1940.tdbak', size: 3460301, modified: '2026-12-23T00:40:00Z'}]};
+            case 'full-restore-validate': if (args.input.password !== 'Backup-password-2026') throw 'Backup password is incorrect, or the backup is damaged or unsupported.';
+              if (!String(args.input.file || '').endsWith('TD-complete-2026-12-24-0915.tdbak')) throw 'expected the backup chosen from the list'; return details;
             case 'full-restore-apply': await new Promise(r => setTimeout(r, 400)); restored = true; return {...details, restored: true, simulatorCheck: {ok: true, systems: ['DEV', 'QAS', 'PRD'], queues: {QAS: 12, PRD: 3}, queuedTransports: 15, problems: []}, notes: []};
             default: return {};
           }
@@ -369,6 +373,11 @@ function control(action, input = {}, where = payload) {
       await form.getByRole('button', {name: 'Check backup'}).click();
       await window.locator('#restoreDone.error').getByText('Backup password is incorrect', {exact: false}).waitFor();
       assert.equal(await window.locator('#restoreSummary').isVisible(), false, 'nothing to confirm after a wrong password');
+      // 0.5.7.7: the backups TD Server saved are listed (newest first); choosing one replaces the chosen file.
+      await window.locator('#restoreFolder').getByText('TransportDesk-CS/backups', {exact: false}).waitFor();
+      assert.equal(await form.locator('[name=saved] option').count(), 3, 'both saved backups listed');
+      await form.locator('[name=saved]').selectOption({index: 1});
+      assert.equal(await form.locator('[name=file]').evaluate(f => f.files.length), 0, 'one source at a time');
       await form.locator('[name=password]').fill('Backup-password-2026');
       await form.getByRole('button', {name: 'Check backup'}).click();
       await window.locator('#restoreSummary').waitFor();
@@ -382,13 +391,14 @@ function control(action, input = {}, where = payload) {
       await window.locator('#restoreDone').getByText('DEV, QAS and PRD present', {exact: false}).waitFor();
       await window.locator('#undoOpen').waitFor();
       await window.close();
-      console.log('PASS Full Restore panel: wrong password shows a plain message and nothing to confirm; checked backup shows what changes; Restore now needs a tick; completion lists what came back; Undo last restore appears');
+      console.log('PASS Full Restore panel: backups saved by TD Server are listed newest first; wrong password shows a plain message and nothing to confirm; checked backup shows what changes; Restore now needs a tick; completion lists what came back; Undo last restore appears');
       for (const [file, initialized] of [['w6-owner-restore.png', false], ['w7-owner-authority.png', true]]) {
         const owner = await browser.newPage({viewport: {width: 1000, height: 1100}, deviceScaleFactor: 2});
         await owner.addInitScript(initialized => {
           window.__TAURI__ = {core: {invoke: async (command, args) => {
             if (command === 'component') return 'owner';
             if (args.action === 'inspect') return {component: 'owner'};
+            if (args.action === 'owner-backups') return {folder: '/Users/wrosales/.transportdesk-owner/backups', backups: [{name: 'TD-Owner-authority-a97f6f318c47da498d25bc54-2026-12-24-mj3k2.tdowner', path: '/Users/wrosales/.transportdesk-owner/backups/TD-Owner-authority-a97f6f318c47da498d25bc54-2026-12-24-mj3k2.tdowner', size: 9216, modified: '2026-12-24T14:20:00Z'}]};
             if (args.action === 'owner-status') return initialized ? {initialized: true, keyId: 'a97f6f318c47da498d25bc54', official: true, officialKeyId: 'a97f6f318c47da498d25bc54', issued: 3} : {initialized: false, officialKeyId: 'a97f6f318c47da498d25bc54'};
             return {};
           }}};
@@ -399,6 +409,8 @@ function control(action, input = {}, where = payload) {
           const restoreBox = await owner.locator('#ownerRestore').boundingBox(), createBox = await owner.locator('#create').boundingBox();
           assert(restoreBox.y < createBox.y, 'Restore Owner authority comes before Initialize');
           assert.match(await owner.locator('#create').innerText(), /not accepted by the current TD Server builds/);
+          await owner.locator('#ownerFolder').getByText('.transportdesk-owner/backups', {exact: false}).waitFor();
+          assert.equal(await owner.locator('#ownerSaved option').count(), 2, 'the copied Owner backup is listed');
         } else {
           assert.equal(await owner.locator('#authorityKeyId').innerText(), 'a97f6f318c47da498d25bc54'); assert.equal(await owner.locator('#authorityIssued').innerText(), '3');
           assert.equal(await owner.locator('#create').isVisible(), false); assert(await owner.locator('#ownerBackup').isVisible());

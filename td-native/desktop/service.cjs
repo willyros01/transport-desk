@@ -431,6 +431,7 @@ function keptHere(c){
 async function fullRestore(input,action){
  if(component!=='server')throw Error('Use TD Server on the server computer.');
  const {backup,c}=serverModules();
+ if(action==='list')return {folder:backup.backupsDir(),backups:backup.listBackups()};
  // An unfinished earlier restore (power cut, crash) is first rolled back to the data from before it.
  if(!backup.liveLock())backup.recover();
  if(action==='undo'){
@@ -438,6 +439,13 @@ async function fullRestore(input,action){
   if(ourProcesses().length)await stopProcesses(ourProcesses());
   const r=await backup.undo();
   return {...r,status:await status()};
+ }
+ // 0.5.7.7: a backup from TD Server's own backups folder (listed in the window) or a file chosen anywhere.
+ if(typeof input.file==='string'&&input.file&&!input.archive){
+  if(!input.file.endsWith('.tdbak'))throw Error('Choose a TD backup file (.tdbak).');
+  let st;try{st=fs.statSync(input.file)}catch{throw Error('The backup file '+input.file+' was not found.')}
+  if(!st.isFile()||st.size>90*1024*1024)throw Error('Choose a TD backup file (.tdbak) smaller than 90 MB.');
+  input={...input,archive:fs.readFileSync(input.file,'utf8')};
  }
  if(typeof input.archive!=='string'||!input.archive)throw Error('Choose a TD backup file (.tdbak).');
  const p=backup.decode(input.archive,input.password);

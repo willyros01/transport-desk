@@ -678,7 +678,7 @@ async function start() {
         const idle=()=>{if(scheduler.running||pendingOverlap.size||refreshInFlight||model.snapshot().operations?.some(o=>o.status==='Dispatching'))throw model.error(409,'Wait until SAP activity has finished, then try again.');};
         backupBusy=true;
         try {
-          if(route.endsWith('/export')) { idle();return json(response,200,await backup.create(data.mode,data.password,idle)); }
+          if(route.endsWith('/export')) { idle();const made=await backup.create(data.mode,data.password,idle);return json(response,200,{...made,savedAs:backup.save(made.archive,data.mode)}); }
           const p=backup.decode(data.archive,data.password);
           if(route.endsWith('/validate')) return json(response,200,backup.authorize(p));
           if(route.endsWith('/restore')) {

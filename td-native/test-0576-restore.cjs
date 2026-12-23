@@ -342,6 +342,45 @@ function simulatorFolderTests() {
   pass('Simulator folder (0.5.7.7): always ~/.td-rfc-lab/trans; nothing is created at /usr/sap/trans; a real SAP folder is never touched; simulator data from an older TD-marked folder is copied over once, file for file, and the old folder is left as it was');
 }
 
+// 0.5.7.7: backups are kept in TD's own folders (TD Server: <TD Server folder>/backups, TD Owner: ~/.transportdesk-owner/backups),
+// never inside a backup, and Full Restore / Restore Owner authority list them.
+function savedBackupTests(source) {
+  const home = freshHome('saved-backups');
+  const archiveFile = path.join(tmp, 'saved-source.tdbak'); fs.writeFileSync(archiveFile, source.archive);
+  const r = server(home, `const p=b.save(fs.readFileSync(process.env.A,'utf8'),'complete');return {p,list:b.listBackups(),dir:b.backupsDir(),mode:fs.statSync(p).mode&0o777,dirMode:fs.statSync(b.backupsDir()).mode&0o777};`, {A: archiveFile});
+  assert.equal(r.dir, path.join(serverHome(home), 'backups'), 'next to TD Server’s data');
+  assert.equal(path.dirname(r.p), r.dir); assert.match(path.basename(r.p), /^TD-complete-\d{4}-\d{2}-\d{2}-\d{4}\.tdbak$/);
+  if (process.platform !== 'win32') { assert.equal(r.mode, 0o600); assert.equal(r.dirMode, 0o700); }
+  assert.deepEqual(r.list.map(x => x.path), [r.p]);
+  const listed = control(serverPayload, home, 'full-restore-list');
+  assert.equal(listed.folder, r.dir); assert.equal(listed.backups[0].path, r.p);
+  const check = control(serverPayload, home, 'full-restore-validate', {file: r.p, password: BACKUP_PASSWORD});
+  assert.equal(check.organization, 'Willy Lab Corp');
+  const applied = control(serverPayload, home, 'full-restore-apply', {file: r.p, password: BACKUP_PASSWORD, confirm: true});
+  assert.equal(applied.restored, true);
+  assert(fs.existsSync(r.p), 'the backup stays in the backups folder after the restore');
+  assert.throws(() => control(serverPayload, home, 'full-restore-validate', {file: path.join(r.dir, 'missing.tdbak'), password: BACKUP_PASSWORD}), /was not found/);
+  // A new backup made afterwards does not contain the backups folder.
+  const inside = server(home, `const x=await b.create('configuration',process.env.P);const p=b.decode(x.archive,process.env.P);return Object.keys(p.files).filter(n=>/backups|tdbak/.test(n));`, {P: BACKUP_PASSWORD});
+  assert.deepEqual(inside, []);
+  pass('Backups (0.5.7.7): TD Server keeps them in ' + path.join('<TD Server folder>', 'backups') + ' (private), Full Restore lists them and restores from the list; the backups folder is never inside a backup');
+  const backup = control(ownerPayload, ownerHome, 'owner-backup', {password: OWNER_BACKUP_PASSWORD, confirm: OWNER_BACKUP_PASSWORD, reveal: false});
+  assert.equal(path.dirname(backup.path), path.join(ownerHome, '.transportdesk-owner', 'backups'));
+  const ownerList = control(ownerPayload, ownerHome, 'owner-backups');
+  assert(ownerList.backups.some(b => b.path === backup.path));
+  const again = control(ownerPayload, ownerHome, 'owner-backup', {password: OWNER_BACKUP_PASSWORD, confirm: OWNER_BACKUP_PASSWORD, reveal: false});
+  assert(!fs.readFileSync(again.path, 'utf8').includes('.tdowner'), 'the Owner backups folder is never inside an Owner backup');
+  // A new computer: the Owner backup copied into TD Owner's backups folder (as the copy script does), then restored from the list.
+  const newOwner = freshHome('owner-from-list'), folder = path.join(newOwner, '.transportdesk-owner', 'backups');
+  fs.mkdirSync(folder, {recursive: true, mode: 0o700}); fs.copyFileSync(backup.path, path.join(folder, path.basename(backup.path)));
+  assert.equal(control(ownerPayload, newOwner, 'owner-status').initialized, false, 'a backups folder alone is not an authority');
+  const fromList = control(ownerPayload, newOwner, 'owner-backups').backups[0];
+  const restored = control(ownerPayload, newOwner, 'owner-restore', {file: fromList.path, password: OWNER_BACKUP_PASSWORD});
+  assert.equal(restored.keyId, backup.keyId);
+  assert(fs.existsSync(path.join(folder, path.basename(backup.path))), 'the copied Owner backup is kept after the restore');
+  pass('Owner backups (0.5.7.7): kept in ~/.transportdesk-owner/backups, listed by Restore Owner authority and restored from the list on a new computer; never inside an Owner backup');
+}
+
 async function crossComputer() {
   if (exportDir) {
     const source = await makeSource();
@@ -383,6 +422,7 @@ async function crossComputer() {
     const source = await makeSource();
     await restoreTests(source);
     ownerTests(source);
+    savedBackupTests(source);
     simulatorFolderTests();
   } finally {
     fs.writeFileSync(path.join(results, 'summary-' + process.platform + '.txt'), log.join('\n') + '\n');

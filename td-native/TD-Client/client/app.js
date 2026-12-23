@@ -237,10 +237,13 @@ $('#backup-export').addEventListener('submit', event => {
     if(password.value!==confirmPassword.value)throw Error('Enter the same backup password twice.');
     if(button.value==='complete'){await backupStatus();if(simulatorRunning===false&&!confirm('TD Simulator is not running, so its data will not be in this backup. Make the backup without simulator data?'))return say($('#backup-export-status'),'Backup cancelled. Start TD Simulator, then export again.','error');}
     const result=await api('/api/admin/backup/export',{mode:button.value,password:password.value});
+    // 0.5.7.7: TD Server keeps the backup in its own backups folder; a copy on this device is optional (for example an iPad).
+    password.value=confirmPassword.value='';
+    const status=$('#backup-export-status');
+    say(status,'Backup saved on the TD Server computer: '+result.savedAs+'. Simulator '+(result.simulator?'included.':'not included.'),'ok');
     const url=URL.createObjectURL(new Blob([result.archive],{type:'application/octet-stream'}));
-    const link=node('a'); link.href=url; link.download='TD-'+button.value+'-'+new Date().toISOString().slice(0,10)+'.tdbak';
-    document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
-    password.value=confirmPassword.value='';say($('#backup-export-status'),'Backup downloaded. Simulator '+(result.simulator?'included.':'not included.'),'ok');
+    const link=node('a','Download a copy to this device'); link.href=url; link.download=result.savedAs.split(/[\\/]/).pop(); link.id='backup-download';
+    $('#backup-download')?.remove(); status.after(link);
   });
 });
 let validatedBackup=null;
