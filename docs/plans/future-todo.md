@@ -1,10 +1,21 @@
 
 # Transport Desk: future to-do list
 
-Items Willy has kept for later. Newest first. Updated 20 Dec 2026 (F-004 added, F-001 widened to the full SAP HANA
+Items Willy has kept for later. Newest first. Updated 23 Dec 2026 (F-005 added); 20 Dec 2026 (F-004 added, F-001 widened to the full SAP HANA
 implementation). Nothing here is to be built until Willy says so.
 
 ---
+
+## F-005: Backups saved in TD's own folders (not the browser's Downloads)
+
+Kept for later by: Willy (Wilfredo Rosales), 23 Dec 2026. In 0.5.7.6 the TD backup (.tdbak) is a browser download and
+the Owner backup (.tdowner) is saved in Downloads; the folder depends on the browser and the operating system.
+
+**What to build.** TD Server saves Export Complete Environment into `<TD Server folder>/backups` (Mac
+~/Library/Application Support/TransportDesk-CS/backups, Windows and Linux ~/.transportdesk-cs/backups) and shows the path;
+the browser download stays optional (iPad). Full Restore lists the backups in that folder. TD Owner uses
+~/.transportdesk-owner/backups the same way. The backups folders are never part of a backup. copy-backup-to-vm.sh copies
+from and to these folders. Manual updated. Ask Willy before any further design choice.
 
 ## F-004: Network address changes handled automatically (no retyping, no blank window)
 
