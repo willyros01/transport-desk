@@ -1,10 +1,28 @@
 
 # Transport Desk: future to-do list
 
-Items Willy has kept for later. Newest first. Updated 23 Dec 2026 (F-005 added); 20 Dec 2026 (F-004 added, F-001 widened to the full SAP HANA
+Items Willy has kept for later. Newest first. Updated 23 Dec 2026 (F-005 and F-006 added); 20 Dec 2026 (F-004 added, F-001 widened to the full SAP HANA
 implementation). Nothing here is to be built until Willy says so.
 
 ---
+
+## F-006: Linux GDebi install does nothing when no password window can appear (bug, next build)
+
+Reported by: Willy (Wilfredo Rosales), 23 Dec 2026, on the Oracle VM (Ubuntu 24.04 AMD64, XFCE over TigerVNC).
+
+**What happens.** Double-click the TD .deb, GDebi opens, press Install Package: GDebi closes with no message and
+nothing is installed (TD Owner still showed 0.5.7.5). GDebi asks polkit for administrator rights; the remote desktop
+session has no password window (polkit agent), so pkexec fails and GDebi exits silently. This affects any Linux (AMD64
+and ARM64) desktop without a password window, not only this VM. The 0.5.7.6 tests did not catch it: CI allowed GDebi
+without a password through a test-only polkit rule.
+
+**Workaround used (no rebuild).** One-time polkit rule on the VM: /etc/polkit-1/rules.d/49-td-gdebi.rules allows
+action com.ubuntu.pkexec.gdebi.gtk for user ubuntu (that user already has sudo without a password).
+
+**Required in the next build.** Willy's rule: double-click the file and it installs, remote screen or not, the same on
+AMD64 and ARM64, consistent with Mac and Windows. Never a silent failure: if it cannot install, say so plainly.
+Test it the way it really runs: Oracle-like Ubuntu image, XFCE over TigerVNC, no test bypass. Manual updated.
+Any security effect (for example allowing installs without a password) is explained to Willy and decided by him first.
 
 ## F-005: Backups saved in TD's own folders (not the browser's Downloads)
 
