@@ -1,7 +1,6 @@
 name: TD 0.5.7.6 Mac and Windows build
 on:
-  push:
-    branches: [td-0576-build]
+  # 0.5.7.6: started deliberately (workflow_dispatch) after the tests pass, so a push never starts or replaces a build.
   workflow_dispatch:
 concurrency:
   group: td-desktop-${{ github.ref }}
