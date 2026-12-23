@@ -500,6 +500,7 @@ try{
    // TD refuses a backup while SAP activity runs (scheduler, queue refresh): wait for a quiet moment, as an administrator would.
    let exported;for(let i=0;i<60;i++){exported=await api('/api/admin/backup/export',{mode:'complete',password:backupPassword});if(exported.status!==409)break;await sleep(2000);}
    assert.equal(exported.status,200,JSON.stringify(exported.body).slice(0,300));assert.equal(exported.body.simulator,true,'the running simulator is in the backup');
+   assert(exported.body.savedAs&&fs.existsSync(exported.body.savedAs)&&path.basename(path.dirname(exported.body.savedAs))==='backups','0.5.7.7: TD Server keeps the backup in its backups folder');
    fs.writeFileSync(path.join(out,'TD-complete.tdbak'),exported.body.archive);
    const ownerBackup=control('owner-backup',{password:backupPassword,confirm:backupPassword,reveal:false});
    fs.copyFileSync(ownerBackup.path,path.join(out,'TD-Owner-authority.tdowner'));
