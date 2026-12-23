@@ -294,6 +294,12 @@ jobs:
           docker run --rm -v /tmp/td-device:/work -v /tmp/td-tests:/tests -e NODE_PATH=/tests/node_modules \
             "mcr.microsoft.com/playwright:v$version-noble" node /tests/test-0576-linux-installed.cjs device /work
           cp /tmp/td-device/other-device-transports.png "$RUNNER_TEMP/screens/other-device-tailnet.png" || true
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/screens"
+          sudo cp /tmp/td-migration/mail-server.log "$RUNNER_TEMP/screens/" 2>/dev/null || true
+          sudo chmod -R a+r "$RUNNER_TEMP/screens" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -304,6 +310,5 @@ jobs:
             /tmp/td-xfce.log
             /tmp/td-xfwm4.log
             /tmp/td-open-*.log
-            /tmp/td-migration/mail-server.log
           if-no-files-found: ignore
           retention-days: 8

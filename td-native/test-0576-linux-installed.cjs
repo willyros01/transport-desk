@@ -215,7 +215,7 @@ function mailServer() {
     const status = control('client', 'service-status');
     assert.equal(status.publicOrigin, origin, 'the address typed by hand is kept');
     fs.copyFileSync(control('client', 'service-defaults').rootCertificate, path.join(dir, 'root.crt'));
-    fs.writeFileSync(path.join(dir, 'device.json'), JSON.stringify({origin}));
+    fs.writeFileSync(path.join(dir, 'device.json'), JSON.stringify({origin, addressChanged: true}));
     pass('Browser address set by hand to the private-network (Tailscale-style) address ' + origin + ' and kept; TD Server and TD Client restarted with it');
     return;
   }
@@ -227,6 +227,13 @@ function mailServer() {
     assert.equal(health.status, 200, 'the certificate is trusted for ' + origin + ' and TD answers'); assert.equal(health.body.version, '0.5.7.6');
     const cookie = await signIn(origin, ca, expected.admin.id, expected.admin.password);
     pass('From another machine: HTTPS to ' + origin + ' is trusted with the TD root certificate; the original Mac administrator signs in with the original password');
+    if (device.addressChanged) {
+      // Changing the browser address after setup is a setup decision: TD pauses operations and names the change until an
+      // administrator confirms it (Setup > Review and confirm). Set the address before the first start after a restore to avoid this.
+      const setup = await waitFor('TD reports the address change', async () => { const r = await get(origin + '/api/setup', {ca, cookie}); return r.status === 200 && !r.body.operational && r.body.lockReason ? r.body : null; }, 120000);
+      pass('After the browser address was changed by hand, TD pauses operations and says why: "' + String(setup.lockReason).slice(0, 160) + '"');
+      return;
+    }
     const setup = await waitFor('operations unlocked after the restore', async () => { const r = await get(origin + '/api/setup', {ca, cookie}); return r.body.operational ? r.body : null; }, 180000);
     const dev = await get(origin + '/api/dev', {ca, cookie});
     assert.equal(dev.status, 200, JSON.stringify(dev.body).slice(0, 300));
