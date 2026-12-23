@@ -51,6 +51,24 @@ packages for the computer (AMD64 or ARM64) with apt, creates the desktop shortcu
 never silence. Known limit to verify per desktop: some file managers do not run a downloaded script on double-click
 until it is marked as allowed to run; find the most reliable way and tell Willy before building.
 
+**Investigation, 23 Dec 2026 (approved by Willy for the next build).** Tested in a cloud container on a test screen with
+Ubuntu 24.04 packages: Thunar 4.18.8 (XFCE) and GNOME Files (nautilus 46.4).
+- XFCE/Thunar: double-click a launcher file "Install-TD.desktop" (Exec=sh -c 'cd "$(dirname "$1")" && sh ./Install-TD.sh' sh %k,
+  Terminal=true): Thunar asks once "Untrusted application launcher" -> Launch Anyway; a terminal opens in the right
+  folder and the script can ask for the password there. TESTED, works (also without the executable bit).
+- XFCE/Thunar: double-click on a .sh script opens it in a text editor; it does not run.
+- GNOME Files: double-click on the .sh or the .desktop does not run it (opens as text). Right-click -> "Run as a Program"
+  expected to work for an executable script: NOT tested yet.
+- KDE and other desktops: not tested yet.
+- unzip keeps the executable bit stored in the zip; Python zipfile does not.
+- Fact: no Linux desktop runs a downloaded file on double-click without one confirmation.
+
+**Design for the next build (approved).** The Linux download is one zip with "Install Transport Desk" (launcher), the install
+script and the 4 packages. The script detects AMD64 or ARM64, installs with apt in a terminal (password asked in the terminal,
+no graphical installer, no polkit window), creates the desktop shortcuts, and always prints a clear result or error. One
+confirmation the first time is the minimum Linux allows. Test it for real on XFCE, GNOME and KDE, on AMD64 and ARM64,
+including a remote screen like the Oracle VM. Manual and Cuberoot download page updated.
+
 **Workaround tried (later removed).** One-time polkit rule on the VM: /etc/polkit-1/rules.d/49-td-gdebi.rules allows
 action com.ubuntu.pkexec.gdebi.gtk for user ubuntu (that user already has sudo without a password).
 
