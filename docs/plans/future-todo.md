@@ -69,6 +69,11 @@ no graphical installer, no polkit window), creates the desktop shortcuts, and al
 confirmation the first time is the minimum Linux allows. Test it for real on XFCE, GNOME and KDE, on AMD64 and ARM64,
 including a remote screen like the Oracle VM. Manual and Cuberoot download page updated.
 
+**Willy's decisions for 0.5.7.7, 23 Dec 2026.** (A) F-007 applies to all systems: Linux, Mac and Windows. (B) Cuberoot
+offers the Linux files one by one (Install Transport Desk launcher, install script, TD packages), no zip, so no unzip tool
+is needed. The script installs only the TD files of its own version that are present, ignores everything else, and when
+done moves those files into Downloads/TD-0.5.7.7 so Downloads stays clean.
+
 **Workaround tried (later removed).** One-time polkit rule on the VM: /etc/polkit-1/rules.d/49-td-gdebi.rules allows
 action com.ubuntu.pkexec.gdebi.gtk for user ubuntu (that user already has sudo without a password).
 
