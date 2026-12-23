@@ -43,6 +43,14 @@ with sudo apt-get, and every test change on the VM was removed (polkit rule, xho
 The four ~/Desktop/TD-*.desktop shortcuts were copied at 03:51 from the packages' menu entries. Willy wants the next build
 to create the desktop shortcuts too.
 
+**Willy's decision, 23 Dec 2026.** Must work on every Linux AMD64 and ARM64, whatever desktop or remote screen.
+Wanted: click a TD install script that installs without a graphical installer (like the command used for the first
+install) and puts the TD shortcuts on the desktop. Design to check and test: one script per download that opens a terminal,
+asks the administrator password there (a terminal can always show it, no password window needed), installs the right
+packages for the computer (AMD64 or ARM64) with apt, creates the desktop shortcuts, and prints a plain result or error,
+never silence. Known limit to verify per desktop: some file managers do not run a downloaded script on double-click
+until it is marked as allowed to run; find the most reliable way and tell Willy before building.
+
 **Workaround tried (later removed).** One-time polkit rule on the VM: /etc/polkit-1/rules.d/49-td-gdebi.rules allows
 action com.ubuntu.pkexec.gdebi.gtk for user ubuntu (that user already has sudo without a password).
 
