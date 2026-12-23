@@ -2,7 +2,8 @@
 // TD 0.5.7.6 on Linux with the real installed Debian packages, run as an ordinary (non-root) account, the way Willy's
 // Ubuntu 24.04 XFCE VM runs TD. Phases (called by .github/workflows/td-linux.yml):
 //   prepare-previous <dir>  TD 0.5.7.6 installed: activate, configure, start TD Server, TD Client, TD Simulator (data to keep)
-//   verify-upgrade <dir>    after the GDebi upgrade to 0.5.7.6: data unchanged, apps start again, sign-in works
+//   verify-upgrade <dir>    after the upgrade to 0.5.7.7 (Install Transport Desk launcher): data unchanged, simulator data
+//                           copied from /usr/sap/trans to ~/.td-rfc-lab/trans, apps start again, sign-in works
 //   restore <dir>           never-configured account: Owner authority and complete Mac backup restored, TD started for
 //                           other devices on the network; writes <dir>/device.json for the other-device check
 //   device <dir>            run on ANOTHER machine (a separate container): sign in with the original administrator and
@@ -41,6 +42,13 @@ function fingerprint() {
       if (e.isDirectory()) walk(f, n + '/'); else if (e.isFile()) out[label + ':' + n] = crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
     } })(root, '');
   }
+  return out;
+}
+// The simulator's transport files that hold its requests (cofiles and data): they must come over unchanged.
+function transFiles(root) {
+  const out = {};
+  for (const sub of ['cofiles', 'data']) { let names = []; try { names = fs.readdirSync(path.join(root, sub)); } catch {}
+    for (const n of names) out[sub + '/' + n] = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, sub, n))).digest('hex'); }
   return out;
 }
 const tdProcesses = () => spawnSync('pgrep', ['-u', String(process.getuid()), '-af', '/usr/lib/TD-|/payload/'], {encoding: 'utf8'}).stdout.split('\n').filter(l => l && !l.includes('pgrep') && !l.includes('test-0576-linux-installed'));
@@ -112,18 +120,18 @@ function mailServer() {
 (async () => {
   if (phase === 'mail-server') return mailServer();
   if (phase === 'simulator-folder') {
-    // Requirement 6: after a GDebi installation, an ordinary account starts the simulator with no password and no repair.
-    const target = '/usr/sap/trans';
-    const st = fs.statSync(target);
-    assert.equal(st.uid, process.getuid(), target + ' belongs to ' + os.userInfo().username); assert.equal(st.mode & 0o777, 0o700, target + ' is private (700)');
-    assert.equal(fs.readFileSync(path.join(target, '.td-simulator'), 'utf8'), 'TD simulator only\n');
+    // 0.5.7.7: an ordinary account starts the simulator with no password and no repair; it keeps its transport folder in
+    // its own home folder ~/.td-rfc-lab/trans, and nothing is created at /usr/sap/trans.
+    const existed = fs.existsSync('/usr/sap/trans');
     const sim = control('simulator', 'sim-start');
     assert(sim.running, 'TD Simulator starts'); assert(!sim.note, 'no folder message: ' + sim.note);
-    const used = JSON.parse(fs.readFileSync(path.join(lab, 'transport-directory.json'), 'utf8')).dir;
-    assert.equal(used, target, 'the simulator uses ' + target);
-    for (const d of ['cofiles', 'data', 'buffer', 'log']) assert(fs.statSync(path.join(target, d)).isDirectory(), target + '/' + d + ' made by the simulator');
+    const own = path.join(lab, 'trans'), used = JSON.parse(fs.readFileSync(path.join(lab, 'transport-directory.json'), 'utf8')).dir;
+    assert.equal(used, own, 'the simulator uses ' + own);
+    for (const d of ['cofiles', 'data', 'buffer', 'log']) assert(fs.statSync(path.join(own, d)).isDirectory(), own + '/' + d + ' made by the simulator');
+    assert.equal(fs.statSync(lab).mode & 0o077, 0, lab + ' is private');
+    if (!existed) assert(!fs.existsSync('/usr/sap/trans'), 'nothing created at /usr/sap/trans');
     control('simulator', 'sim-stop');
-    pass('TD Simulator starts as ' + os.userInfo().username + ' using ' + target + ' (owner ' + os.userInfo().username + ', mode 700, TD mark) with no administrator password and no manual repair');
+    pass('TD Simulator starts as ' + os.userInfo().username + ' using ' + own + ' with no administrator password and no repair' + (existed ? '' : '; /usr/sap/trans was not created'));
     return;
   }
   if (phase === 'prepare-previous') {
@@ -137,6 +145,7 @@ function mailServer() {
     assert(control('client', 'service-start').running, 'TD Client 0.5.7.6 running');
     const sim = control('simulator', 'sim-start');
     assert(sim.running, 'TD Simulator 0.5.7.6 running with /usr/sap/trans prepared by hand (as on the VM)');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(lab, 'transport-directory.json'), 'utf8')).dir, '/usr/sap/trans', '0.5.7.6 uses /usr/sap/trans');
     fs.writeFileSync(path.join(dir, 'before-upgrade.json'), JSON.stringify(fingerprint(), null, 1));
     console.log(tdProcesses().join('\n'));
     pass('TD 0.5.7.6 activated, configured and running as ' + os.userInfo().username + ' (TD Server, TD Client, TD Simulator), with data to keep');
@@ -145,6 +154,7 @@ function mailServer() {
   if (phase === 'snapshot') {
     // Taken right before the upgrade, while TD 0.5.7.6 is still running: the records the upgrade must keep.
     fs.writeFileSync(path.join(dir, 'before-upgrade.json'), JSON.stringify(fingerprint(), null, 1));
+    fs.writeFileSync(path.join(dir, 'before-upgrade-trans.json'), JSON.stringify(transFiles('/usr/sap/trans'), null, 1));
     pass('Records of the running TD 0.5.7.6 noted right before the upgrade (' + Object.keys(fingerprint()).length + ' files)');
     return;
   }
@@ -159,6 +169,14 @@ function mailServer() {
     pass('Upgrade 0.5.7.6 → 0.5.7.7 kept every TD record (' + Object.keys(before).length + ' files: licence, users, settings, certificates, simulator data) unchanged');
     const sim = control('simulator', 'sim-start');
     assert(sim.running, 'TD Simulator 0.5.7.7 starts'); assert(!sim.note, 'no folder problem: ' + sim.note);
+    // 0.5.7.7: the simulator now keeps its folder in the home folder; the 0.5.7.6 data in /usr/sap/trans came over.
+    const own = path.join(lab, 'trans'), record = JSON.parse(fs.readFileSync(path.join(lab, 'transport-directory.json'), 'utf8'));
+    assert.equal(record.dir, own); assert.equal(record.copiedFrom, '/usr/sap/trans');
+    const oldTrans = JSON.parse(fs.readFileSync(path.join(dir, 'before-upgrade-trans.json'), 'utf8')), nowTrans = transFiles(own);
+    assert(Object.keys(oldTrans).length > 0, 'the 0.5.7.6 simulator had transport files in /usr/sap/trans');
+    for (const [k, v] of Object.entries(oldTrans)) assert.equal(nowTrans[k], v, k + ' copied unchanged');
+    assert(fs.existsSync('/usr/sap/trans/.td-simulator'), 'the old folder is left as it was');
+    pass('The simulator’s ' + Object.keys(oldTrans).length + ' transport files (cofiles, data) from /usr/sap/trans are in ' + own + ', unchanged; /usr/sap/trans is left as it was');
     assert(control('server', 'service-start').running, 'TD Server 0.5.7.7 starts with the kept settings');
     assert(control('client', 'service-start').running, 'TD Client 0.5.7.7 starts with the kept settings');
     const origin = control('client', 'operations-address').url, ca = fs.readFileSync(control('client', 'service-defaults').rootCertificate);

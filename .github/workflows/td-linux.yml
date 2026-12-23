@@ -109,6 +109,25 @@ jobs:
           name: td-linux-0.5.7.7-${{ matrix.runner }}-owner
           path: td-native/desktop/release-stage/owner/
           if-no-files-found: error
+      - name: Linux installer (Install Transport Desk launcher and script, the same for AMD64 and ARM64)
+        if: ${{ matrix.runner == 'ubuntu-24.04' }}
+        working-directory: td-native/desktop
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)      # 0.5.7+7 inside the packages
+          shown=$(echo "$version" | tr '+' '.')                     # 0.5.7.7 for people
+          mkdir -p release-stage/installer
+          sed "s/@VERSION@/$shown/g; s/@PACKAGE_VERSION@/$version/g" scripts/linux-install/install-transport-desk.sh > release-stage/installer/install-transport-desk.sh
+          sed "s/@VERSION@/$shown/g" scripts/linux-install/Install-Transport-Desk.desktop > release-stage/installer/Install-Transport-Desk.desktop
+          bash -n release-stage/installer/install-transport-desk.sh
+          desktop-file-validate release-stage/installer/Install-Transport-Desk.desktop || true
+          ! grep -n '@VERSION@\|@PACKAGE_VERSION@' release-stage/installer/*
+      - uses: actions/upload-artifact@v4
+        if: ${{ matrix.runner == 'ubuntu-24.04' }}
+        with:
+          retention-days: 8
+          name: td-linux-0.5.7.7-installer
+          path: td-native/desktop/release-stage/installer/
+          if-no-files-found: error
 
   mac_lab_backup:
     name: Full lab run on macOS exported as a complete backup and an Owner backup (migration source)
@@ -157,10 +176,16 @@ jobs:
         include:
           - runner: ubuntu-24.04
             mode: upgrade
-            title: Ubuntu 24.04 AMD64 XFCE like the Oracle VM - upgrade from 0.5.7.6 with data kept, Mac backup restored and used from another machine
+            desktop: xfce
+            title: Ubuntu 24.04 AMD64 XFCE like the Oracle VM - upgrade from 0.5.7.6 by the Install launcher with data kept, Mac backup restored and used from another machine
+          - runner: ubuntu-24.04
+            mode: fresh
+            desktop: gnome
+            title: Ubuntu 24.04 AMD64 GNOME Files - fresh install by Run as a Program, Mac backup restored and used from another machine
           - runner: ubuntu-24.04-arm
             mode: fresh
-            title: Ubuntu 24.04 ARM64 XFCE - fresh GDebi install, simulator folder, Mac backup restored and used from another machine
+            desktop: kde
+            title: Ubuntu 24.04 ARM64 KDE Dolphin - fresh install by the Install launcher, Mac backup restored and used from another machine
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     defaults:
@@ -179,6 +204,10 @@ jobs:
           pattern: td-linux-0.5.7.7-${{ matrix.runner }}-{customer,owner}
           path: ${{ runner.temp }}/new
       - uses: actions/download-artifact@v4
+        with:
+          name: td-linux-0.5.7.7-installer
+          path: ${{ runner.temp }}/new/installer
+      - uses: actions/download-artifact@v4
         if: ${{ matrix.mode == 'upgrade' }}
         with:
           github-token: ${{ github.token }}
@@ -189,21 +218,23 @@ jobs:
         with:
           name: td-0576-mac-lab-backup
           path: ${{ runner.temp }}/migration
-      - name: Ubuntu desktop like the VM - XFCE, GDebi, two ordinary accounts
+      - name: Ubuntu desktop with ${{ matrix.desktop }}, two ordinary accounts with administrator rights (sudo with their password)
         run: |
           sudo apt-get update
-          sudo apt-get install -y xfce4 gdebi xvfb xdotool dbus-x11 expect imagemagick jq
+          sudo apt-get install -y xfce4 xfce4-terminal xvfb xdotool dbus-x11 imagemagick jq python3-pil desktop-file-utils
+          case "${{ matrix.desktop }}" in
+            kde) sudo apt-get install -y --no-install-recommends dolphin konsole ;;
+            gnome) sudo apt-get install -y --no-install-recommends nautilus gnome-terminal ;;
+          esac
           for u in tduser tdfresh; do sudo useradd -m -s /bin/bash "$u"; echo "$u:$TD_USER_PASSWORD" | sudo chpasswd; sudo usermod -aG sudo "$u"; done
-          # CI only: these test accounts may run GDebi's install step through pkexec without typing the password
-          # (a CI machine has no logged-in graphical seat for the password window). Everything else is real.
-          printf '%s\n' 'polkit.addRule(function(action, subject) {' '  if (action.id == "com.ubuntu.pkexec.gdebi.gtk" && (subject.user == "tduser" || subject.user == "tdfresh")) return polkit.Result.YES;' '});' | sudo tee /etc/polkit-1/rules.d/49-td-ci-gdebi.rules
-          sudo systemctl restart polkit || true
+          # No test shortcut: no polkit rule and no passwordless sudo for these accounts; the password is typed.
+          if sudo -l -U tduser | grep -q NOPASSWD; then echo "tduser must not have passwordless sudo"; exit 1; fi
           mkdir -p /tmp/td-tests
           cp test-0576-linux-installed.cjs /tmp/td-tests/
           (cd /tmp/td-tests && npm install --no-save --silent playwright)
           test -d /tmp/td-tests/node_modules/playwright
           chmod -R a+rX /tmp/td-tests
-          find "$RUNNER_TEMP/new" -name "*.deb"
+          find "$RUNNER_TEMP/new" -type f
       - name: As on the VM - TD 0.5.7.6 installed, /usr/sap/trans made by hand, TD running as an ordinary account with data
         if: ${{ matrix.mode == 'upgrade' }}
         run: |
@@ -219,24 +250,33 @@ jobs:
           sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs prepare-previous /tmp/td-upgrade
           pgrep -u tduser -af '/usr/lib/TD-' | tee "$RUNNER_TEMP/running-before.txt"
           test -s "$RUNNER_TEMP/running-before.txt"
-      - name: GDebi Package Installer in XFCE as an ordinary account - TD Server, TD Client, TD Simulator, TD Owner 0.5.7.7
+      - name: Install Transport Desk 0.5.7.7 as an ordinary account from the file manager (${{ matrix.desktop }}), the real password typed in the terminal window
         run: |
           mapfile -t debs < <(find "$RUNNER_TEMP/new" -name "*.deb" | sort); test "${#debs[@]}" = 4
           if [ "${{ matrix.mode }}" = upgrade ]; then sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs snapshot /tmp/td-upgrade; fi
-          sudo bash desktop/scripts/test-linux-gdebi.sh tduser "$TD_USER_PASSWORD" "$RUNNER_TEMP/screens" "${debs[@]}"
+          test ! -e /usr/sap/trans || echo "/usr/sap/trans exists before the installation (made by hand, as on the VM)"
+          before_sap=$(test -e /usr/sap/trans && echo yes || echo no)
+          sudo bash desktop/scripts/test-linux-install-click.sh tduser "$TD_USER_PASSWORD" ${{ matrix.desktop }} "$RUNNER_TEMP/screens" \
+            "$RUNNER_TEMP/new/installer/Install-Transport-Desk.desktop" "$RUNNER_TEMP/new/installer/install-transport-desk.sh" "${debs[@]}"
           for p in td-server td-client td-simulator td-owner; do test "$(dpkg-query -W -f='${Version}' $p)" = 0.5.7+7; done
           if [ "${{ matrix.mode }}" = upgrade ]; then
             if pgrep -u tduser -af '/usr/lib/TD-'; then echo "A 0.5.7.6 TD app was still running after the upgrade"; exit 1; fi
             echo "PASS the upgrade stopped the running TD Server, TD Client and TD Simulator before replacing their files"
+            test "$(sudo stat -c '%U %a' /usr/sap/trans)" = "tduser 700"
+            echo "PASS /usr/sap/trans (made by hand) is left as it was"
+          else
+            test "$before_sap" = no && test ! -e /usr/sap/trans
+            echo "PASS no /usr/sap/trans was created by the installation"
           fi
-          test "$(sudo stat -c '%U %a' /usr/sap/trans)" = "tduser 700"
-          test "$(sudo cat /usr/sap/trans/.td-simulator)" = "TD simulator only"
-          echo "PASS /usr/sap/trans belongs to tduser (the person who installed), mode 700, TD Simulator mark; no chmod 777"
+          for app in TD-Server TD-Client TD-Simulator TD-Owner; do sudo test -x "/home/tduser/Desktop/$app.desktop"; done
+          echo "PASS desktop shortcuts for the four apps"
+          sudo test -d /home/tduser/Downloads/TD-0.5.7.7
+          test -z "$(sudo find /home/tduser/Downloads -maxdepth 1 -type f \( -name 'TD-*.deb' -o -name 'install-transport-desk*' -o -name 'Install-Transport-Desk*' \))"
+          echo "PASS the installation files were moved into Downloads/TD-0.5.7.7"
           for p in td-server td-client td-simulator td-owner; do
             desktop=$(dpkg -L $p | grep '\.desktop$'); test -n "$desktop"; grep -E '^(Name|Exec)=' "$desktop"
-            if dpkg -s $p | grep -i '^Depends:.*gdebi'; then exit 1; fi
           done
-          echo "PASS application menu entries for all four apps; GDebi is not a dependency"
+          echo "PASS application menu entries for all four apps"
       - name: After the upgrade - same records, apps start again, same administrator password
         if: ${{ matrix.mode == 'upgrade' }}
         run: |
@@ -256,7 +296,7 @@ jobs:
             sudo -u tduser env DISPLAY=:77 xdotool windowclose "$win" || true; sleep 2; pkill -u tduser -x "$p" || true
             echo "PASS $title opened from its menu entry as tduser"
           done
-      - name: TD Simulator starts as the ordinary account in /usr/sap/trans, no password, no repair
+      - name: TD Simulator starts as the ordinary account in its own home folder, no password, no repair, nothing at /usr/sap/trans
         run: |
           jq -r .publicAuthority "$RUNNER_TEMP/migration/expected.json" | jq '{version:1,authorities:[.]}' | sudo tee "$(dpkg -L td-server | grep '/server/license-public.json$')" >/dev/null
           sudo install -d -m 755 -o tduser /tmp/td-sim
@@ -300,11 +340,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: td-0576-linux-acceptance-${{ matrix.runner }}
+          name: td-0577-linux-acceptance-${{ matrix.runner }}-${{ matrix.desktop }}
           path: |
             ${{ runner.temp }}/screens/
-            /tmp/td-gdebi-*.log
             /tmp/td-xfce.log
+            /tmp/td-thunar.log
+            /tmp/td-dolphin.log
+            /tmp/td-nautilus.log
             /tmp/td-xfwm4.log
             /tmp/td-open-*.log
           if-no-files-found: ignore
