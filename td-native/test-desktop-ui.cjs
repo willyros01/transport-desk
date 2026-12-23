@@ -339,6 +339,75 @@ function control(action, input = {}, where = payload) {
       await window.close();
       console.log('PASS ' + component + ' window: ' + fields.length + ' password field(s), each with a show/hide eye');
     }
+    // 0.5.7.6 manual pictures and checks: Full Restore panel (checked backup, what changes, Restore now, steps, result)
+    // and TD Owner restore / authority. The window code is the real one; the answers are example values.
+    {
+      const details = {organization: 'Willy Lab Corp', licenseId: '6f1c2d3e-4b5a-4c6d-8e7f-001122334455', createdAt: '2026-12-22T19:40:00Z', version: '0.5.7.6', mode: 'complete',
+        users: 6, administrators: 1, landscapes: 2, requests: 148, simulator: true, simulatorFiles: 310, licenseChanges: false, running: false,
+        current: {activated: false, organization: null, licenseId: null, users: 0, administrators: 0, requests: 0, empty: true},
+        kept: ['No network settings yet: press Start after the restore and TD uses this computer’s own address', 'This computer’s own key for saved passwords (the vault)']};
+      const window = await browser.newPage({viewport: {width: 1100, height: 800}, deviceScaleFactor: 2});
+      await window.addInitScript(details => {
+        let restored = false;
+        window.__TAURI__ = {core: {invoke: async (command, args) => {
+          if (command === 'component') return 'server';
+          switch (args.action) {
+            case 'inspect': return {component: 'server'};
+            case 'service-defaults': return {bind: '127.0.0.1', publicOrigin: 'https://127.0.0.1:8765', serverUrl: 'https://127.0.0.1:8766', addresses: [{address: '127.0.0.1', name: 'This computer only'}]};
+            case 'service-status': return {configured: false, running: false, state: 'unconfigured', firstInstall: !restored, checkpoint: restored ? {at: '2026-12-22T20:15:00Z', source: {organization: 'Willy Lab Corp'}} : null};
+            case 'full-restore-validate': if (args.input.password !== 'Backup-password-2026') throw 'Backup password is incorrect, or the backup is damaged or unsupported.'; return details;
+            case 'full-restore-apply': await new Promise(r => setTimeout(r, 400)); restored = true; return {...details, restored: true, simulatorCheck: {ok: true, systems: ['DEV', 'QAS', 'PRD'], queues: {QAS: 12, PRD: 3}, queuedTransports: 15, problems: []}, notes: []};
+            default: return {};
+          }
+        }}};
+      }, details);
+      await window.goto(pathToFileURL(path.resolve('desktop/ui/index.html')).href);
+      await window.locator('#fullRestoreOpen').click();
+      const form = window.locator('#fullRestoreForm');
+      await form.locator('[name=file]').setInputFiles({name: 'TD-complete-2026-12-22.tdbak', mimeType: 'application/octet-stream', buffer: Buffer.from('{"format":"TD-backup-1"}')});
+      await form.locator('[name=password]').fill('wrong-password-123');
+      await form.getByRole('button', {name: 'Check backup'}).click();
+      await window.locator('#restoreDone.error').getByText('Backup password is incorrect', {exact: false}).waitFor();
+      assert.equal(await window.locator('#restoreSummary').isVisible(), false, 'nothing to confirm after a wrong password');
+      await form.locator('[name=password]').fill('Backup-password-2026');
+      await form.getByRole('button', {name: 'Check backup'}).click();
+      await window.locator('#restoreSummary').waitFor();
+      assert.equal(await window.locator('#restoreNow').isDisabled(), true, 'Restore now needs the tick first');
+      assert.match(await window.locator('#restoreCompare').innerText(), /Willy Lab Corp[\s\S]*148/);
+      await window.locator('#restoreAgree').check();
+      await window.locator('#fullRestore').screenshot({path: path.join(shots, 'w5-full-restore.png')});
+      captions.push('Window: w5-full-restore.png — TD Server Full Restore: backup checked, what will change, Restore now');
+      await window.locator('#restoreNow').click();
+      await window.locator('#restoreDone').getByText('Restore completed.', {exact: true}).waitFor();
+      await window.locator('#restoreDone').getByText('DEV, QAS and PRD present', {exact: false}).waitFor();
+      await window.locator('#undoOpen').waitFor();
+      await window.close();
+      console.log('PASS Full Restore panel: wrong password shows a plain message and nothing to confirm; checked backup shows what changes; Restore now needs a tick; completion lists what came back; Undo last restore appears');
+      for (const [file, initialized] of [['w6-owner-restore.png', false], ['w7-owner-authority.png', true]]) {
+        const owner = await browser.newPage({viewport: {width: 1000, height: 1100}, deviceScaleFactor: 2});
+        await owner.addInitScript(initialized => {
+          window.__TAURI__ = {core: {invoke: async (command, args) => {
+            if (command === 'component') return 'owner';
+            if (args.action === 'inspect') return {component: 'owner'};
+            if (args.action === 'owner-status') return initialized ? {initialized: true, keyId: 'a97f6f318c47da498d25bc54', official: true, officialKeyId: 'a97f6f318c47da498d25bc54', issued: 3} : {initialized: false, officialKeyId: 'a97f6f318c47da498d25bc54'};
+            return {};
+          }}};
+        }, initialized);
+        await owner.goto(pathToFileURL(path.resolve('desktop/ui/index.html')).href);
+        await owner.locator('#status').getByText(initialized ? 'The official owner authority is on this computer.' : 'No owner authority yet.', {exact: false}).waitFor();
+        if (!initialized) {
+          const restoreBox = await owner.locator('#ownerRestore').boundingBox(), createBox = await owner.locator('#create').boundingBox();
+          assert(restoreBox.y < createBox.y, 'Restore Owner authority comes before Initialize');
+          assert.match(await owner.locator('#create').innerText(), /not accepted by the current TD Server builds/);
+        } else {
+          assert.equal(await owner.locator('#authorityKeyId').innerText(), 'a97f6f318c47da498d25bc54'); assert.equal(await owner.locator('#authorityIssued').innerText(), '3');
+          assert.equal(await owner.locator('#create').isVisible(), false); assert(await owner.locator('#ownerBackup').isVisible());
+        }
+        await shot(owner, file, initialized ? 'TD Owner with the official authority: key ID, issued licences, Back up Owner authority' : 'TD Owner on a new computer: Restore Owner authority first, Create only after a plain warning');
+        await owner.close();
+      }
+      console.log('PASS TD Owner window: on an empty Owner, Restore comes first and Create carries the plain warning; with an authority, the key ID, official status and issued licences are shown with Back up');
+    }
   } finally {
     await browser?.close();
     await control('service-stop', {}, clientPayload).catch(() => {});

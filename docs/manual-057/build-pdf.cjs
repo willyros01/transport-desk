@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 'use strict';
-// Builds the Transport Desk 0.5.7.5 manual as a large-print Letter PDF with Playwright Chromium (page.pdf).
+// Builds the Transport Desk 0.5.7.6 manual as a large-print Letter PDF with Playwright Chromium (page.pdf).
 //   node docs/manual-057/build-pdf.cjs
 // Input:  manual.md and quickstart-*.md in this folder, images in images/ (made by prepare-images.py).
-// Output: TD-Complete-Installation-and-Operations-0.5.7.5.pdf and one TD-Quick-Start-<Role>-0.5.7.5.pdf per role.
+// Output: TD-Complete-Installation-and-Operations-0.5.7.6.pdf and one TD-Quick-Start-<Role>-0.5.7.6.pdf per role.
 // The table of contents gets its page numbers from a first rendering (read back with pdftotext from poppler-utils);
 // without pdftotext the contents are listed without page numbers. Fonts: Liberation Sans / Arial / DejaVu Sans
 // (no Mac-only fonts). Markdown subset: headings, paragraphs, lists (one nested level), tables, images
@@ -12,7 +12,7 @@ const fs = require('node:fs'), path = require('node:path'), {execFileSync} = req
 const {chromium} = require('playwright');
 
 const here = __dirname;
-const OUT = path.join(here, 'TD-Complete-Installation-and-Operations-0.5.7.5.pdf');
+const OUT = path.join(here, 'TD-Complete-Installation-and-Operations-0.5.7.6.pdf');
 const ROLES = ['requester', 'approver', 'mover', 'administrator'];
 
 // ---- Markdown subset to HTML ----------------------------------------------------------------------------
@@ -147,8 +147,8 @@ function documentHtml(pages) {
   const logo = path.join(here, '..', '..', 'td-native', 'TD-Client', 'client', 'td-approved-logo.png');
   return '<!doctype html><html><head><meta charset="utf-8"><style>' + CSS + '</style></head><body>' +
     '<section class="cover">' + (fs.existsSync(logo) ? '<img src="' + require('node:url').pathToFileURL(logo).href + '" alt="">' : '') +
-    '<div class="t1">Transport Desk 0.5.7.5</div><div class="t2">Complete Installation and Operations Manual</div>' +
-    '<div class="t3">TD Server · TD Client · TD Simulator · TD Owner<br>Mac · Windows · Ubuntu 24.04<br>Screenshots from the 0.5.7.5 app</div></section>' +
+    '<div class="t1">Transport Desk 0.5.7.6</div><div class="t2">Complete Installation and Operations Manual</div>' +
+    '<div class="t3">TD Server · TD Client · TD Simulator · TD Owner<br>Mac · Windows · Ubuntu 24.04<br>Screenshots from the 0.5.7.6 app</div></section>' +
     '<section class="toc"><h1>Contents</h1><ol>' + toc + '</ol><div class="toc-end">__TOC_END__</div></section>' +
     main + '<h1 id="appendix">' + appendixTitle + '</h1><p>One page for each role. Print the page each person needs.</p>' + cards + '</body></html>';
 }
@@ -197,7 +197,7 @@ async function render(browser, html, file, title) {
 (async () => {
   const browser = await chromium.launch();
   try {
-    const title = 'Transport Desk 0.5.7.5 — Installation and Operations';
+    const title = 'Transport Desk 0.5.7.6 — Installation and Operations';
     const first = path.join(here, '.first-pass.pdf');
     await render(browser, documentHtml(null), first, title);
     const pages = pageNumbers(first);
@@ -207,8 +207,8 @@ async function render(browser, html, file, title) {
     for (const role of ROLES) {
       const state = {headings: [], figure: 0, kind: 'card'};
       const body = convert(fs.readFileSync(path.join(here, 'quickstart-' + role + '.md'), 'utf8'), state);
-      const file = path.join(here, 'TD-Quick-Start-' + role[0].toUpperCase() + role.slice(1) + '-0.5.7.5.pdf');
-      await render(browser, '<!doctype html><html><head><meta charset="utf-8"><style>' + CSS + '</style></head><body><section class="card single">' + body + '</section></body></html>', file, 'Transport Desk 0.5.7.5 — Quick start');
+      const file = path.join(here, 'TD-Quick-Start-' + role[0].toUpperCase() + role.slice(1) + '-0.5.7.6.pdf');
+      await render(browser, '<!doctype html><html><head><meta charset="utf-8"><style>' + CSS + '</style></head><body><section class="card single">' + body + '</section></body></html>', file, 'Transport Desk 0.5.7.6 — Quick start');
       console.log('Wrote ' + file);
     }
   } finally { await browser.close(); }

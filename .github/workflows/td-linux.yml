@@ -1,7 +1,7 @@
-name: Linux 0.5.7.5 build and installed acceptance
+name: Linux 0.5.7.6 build and installed acceptance
 on:
   push:
-    branches: [td-0575-build]
+    branches: [td-0576-build]
     # Tested Linux installers need not be rebuilt for a test-harness-only repair.
     paths:
       - 'td-native/TD-Client/**'
@@ -46,6 +46,7 @@ jobs:
       - name: Run existing regression and full live test before packaging
         run: |
           node test-057-backup.cjs
+          node test-0576-restore.cjs
           node test-sso-lab.cjs
           node test-0562.cjs
           node test-batch-replies.cjs
@@ -71,15 +72,27 @@ jobs:
             packages=(src-tauri/target/release/bundle/deb/*.deb)
             test "${#packages[@]}" = 1
             deb=${packages[0]}
-            test "$(dpkg-deb -f "$deb" Version)" = 0.5.7+5
+            test "$(dpkg-deb -f "$deb" Version)" = 0.5.7+6
             test "$(dpkg-deb -f "$deb" Architecture)" = "$(dpkg --print-architecture)"
+            # 0.5.7.6: every package stops its running copy before an upgrade; the simulator prepares /usr/sap/trans.
+            dpkg-deb -I "$deb" preinst | grep -q 'Transport Desk 0.5.7.6, every TD package'
+            if [ "$component" = simulator ]; then dpkg-deb -I "$deb" postinst | grep -q 'TD Simulator package: prepare'; fi
+            if dpkg-deb -f "$deb" Depends | grep -qi gdebi; then echo "GDebi must not be a dependency"; exit 1; fi
+            if dpkg-deb -c "$deb" | grep -Ei 'owner-private|issued-keys|\.transportdesk-owner'; then echo "Owner signing material must never be in a package"; exit 1; fi
             sudo apt-get install -y "./$deb"
+            if [ "$component" = simulator ]; then
+              test "$(stat -c '%U %a' /usr/sap/trans)" = "$(id -un) 700"
+              test "$(cat /usr/sap/trans/.td-simulator)" = "TD simulator only"
+            fi
+            if [ "$component" = server ]; then
+              test "$(jq -r '.authorities[0].keyId' "$(dpkg -L td-server | grep '/server/license-public.json$')")" = a97f6f318c47da498d25bc54
+            fi
             package=$(dpkg-deb -f "$deb" Package)
             manifest=$(dpkg -L "$package")
             marker=$(echo "$manifest" | grep '/payload/COMPONENT$')
             payload=$(dirname "$marker")
             test "$(cat "$marker")" = "$component"
-            "$payload/runtime/$arch/node" "$payload/control.cjs" inspect <<< '{}' | jq -e --arg c "$component" '.component == $c and .version == "0.5.7.5"'
+            "$payload/runtime/$arch/node" "$payload/control.cjs" inspect <<< '{}' | jq -e --arg c "$component" '.component == $c and .version == "0.5.7.6"'
             ln -s "$payload" "$RUNNER_TEMP/td-installed/$component"
             mkdir -p "release-stage/$component"
             cp "$deb" "release-stage/$component/"
@@ -91,10 +104,11 @@ jobs:
           export TD_INSTALLED_ROOT="$RUNNER_TEMP/td-installed"
           node test-sso-lab.cjs
           node test-e2e-live.cjs
+          node test-0576-restore.cjs
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 8
-          name: td-linux-0.5.7.5-${{ matrix.runner }}-customer
+          name: td-linux-0.5.7.6-${{ matrix.runner }}-customer
           path: |
             td-native/desktop/release-stage/client/
             td-native/desktop/release-stage/server/
@@ -103,7 +117,171 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 8
-          name: td-linux-0.5.7.5-${{ matrix.runner }}-owner
+          name: td-linux-0.5.7.6-${{ matrix.runner }}-owner
           path: td-native/desktop/release-stage/owner/
           if-no-files-found: error
 
+  mac_lab_backup:
+    name: Full lab run on macOS exported as a complete backup and an Owner backup (migration source)
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: td-native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Dependencies
+        run: |
+          npm ci --prefix TD-Simulator/sso
+          npm ci --prefix TD-Server/server
+          npm ci --prefix TD-Server/shared
+          npm ci --prefix TD-Client/shared
+          python -m pip download --only-binary=:all: --require-hashes -r TD-Simulator/rfc-wheels/requirements.txt -d TD-Simulator/rfc-wheels
+          python -m venv TD-Simulator/.venv
+          TD-Simulator/.venv/bin/python -m pip install --no-index --find-links TD-Simulator/rfc-wheels --require-hashes -r TD-Simulator/rfc-wheels/requirements.txt
+          npm install --no-save playwright
+          npx playwright install chromium
+      - name: Complete lab lifecycle on macOS (onboarding, SAP, people, email approval, imports), then complete backup with the running simulator
+        run: |
+          # A test vault key instead of the Mac Keychain (a hosted Mac cannot answer Keychain prompts).
+          export TD_VAULT_KEY=$(openssl rand -base64 32)
+          TD_E2E_EXPORT_DIR="$RUNNER_TEMP/mac-lab-backup" node test-e2e-live.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: td-0576-mac-lab-backup
+          path: ${{ runner.temp }}/mac-lab-backup/
+          if-no-files-found: error
+          retention-days: 8
+  linux_acceptance:
+    name: ${{ matrix.title }}
+    needs: [linux, mac_lab_backup]
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            mode: upgrade
+            title: Ubuntu 24.04 AMD64 XFCE like the Oracle VM - GDebi upgrade from 0.5.7.5 with data kept, Mac backup restored and used from another machine
+          - runner: ubuntu-24.04-arm
+            mode: fresh
+            title: Ubuntu 24.04 ARM64 XFCE - fresh GDebi install, simulator folder, Mac backup restored and used from another machine
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: td-native
+    env:
+      TD_USER_PASSWORD: Td-ci-only-Pass-2026
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: td-linux-0.5.7.6-${{ matrix.runner }}-*
+          path: ${{ runner.temp }}/new
+      - uses: actions/download-artifact@v4
+        if: ${{ matrix.mode == 'upgrade' }}
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50746016988
+          pattern: td-linux-0.5.7.5-${{ matrix.runner }}-*
+          path: ${{ runner.temp }}/previous
+      - uses: actions/download-artifact@v4
+        with:
+          name: td-0576-mac-lab-backup
+          path: ${{ runner.temp }}/migration
+      - name: Ubuntu desktop like the VM - XFCE, GDebi, two ordinary accounts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xfce4 gdebi xvfb xdotool dbus-x11 expect imagemagick jq
+          for u in tduser tdfresh; do sudo useradd -m -s /bin/bash "$u"; echo "$u:$TD_USER_PASSWORD" | sudo chpasswd; sudo usermod -aG sudo "$u"; done
+          # CI only: these test accounts may run GDebi's install step through pkexec without typing the password
+          # (a CI machine has no logged-in graphical seat for the password window). Everything else is real.
+          printf '%s\n' 'polkit.addRule(function(action, subject) {' '  if (action.id == "com.ubuntu.pkexec.gdebi.gtk" && (subject.user == "tduser" || subject.user == "tdfresh")) return polkit.Result.YES;' '});' | sudo tee /etc/polkit-1/rules.d/49-td-ci-gdebi.rules
+          sudo systemctl restart polkit || true
+          mkdir -p /tmp/td-tests && cp test-0576-linux-installed.cjs /tmp/td-tests/ && (cd /tmp/td-tests && npm install --no-save --silent playwright) && chmod -R a+rX /tmp/td-tests
+          ls -R "$RUNNER_TEMP/new" | head -20
+      - name: As on the VM - TD 0.5.7.5 installed, /usr/sap/trans made by hand, TD running as an ordinary account with data
+        if: ${{ matrix.mode == 'upgrade' }}
+        run: |
+          sudo apt-get install -y "$RUNNER_TEMP"/previous/*/*.deb
+          sudo install -d -m 700 -o tduser -g tduser /usr/sap/trans
+          printf 'TD simulator only\n' | sudo -u tduser tee /usr/sap/trans/.td-simulator >/dev/null
+          # Test only: the Mac run's throwaway signing authority is trusted by this installed TD Server.
+          jq -r .publicAuthority "$RUNNER_TEMP/migration/expected.json" | jq '{version:1,authorities:[.]}' | sudo tee "$(dpkg -L td-server | grep '/server/license-public.json$')" >/dev/null
+          sudo install -d -m 755 -o tduser /tmp/td-upgrade && cp "$RUNNER_TEMP/migration/expected.json" /tmp/td-upgrade/ && sudo chown tduser /tmp/td-upgrade/expected.json
+          sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs prepare-previous /tmp/td-upgrade
+          pgrep -u tduser -af '/usr/lib/TD-' | tee /tmp/td-upgrade/running-before.txt
+          test -s /tmp/td-upgrade/running-before.txt
+      - name: GDebi Package Installer in XFCE as an ordinary account - TD Server, TD Client, TD Simulator, TD Owner 0.5.7.6
+        run: |
+          debs=$(ls "$RUNNER_TEMP"/new/*/*.deb)
+          sudo bash desktop/scripts/test-linux-gdebi.sh tduser "$TD_USER_PASSWORD" "$RUNNER_TEMP/screens" $debs
+          for p in td-server td-client td-simulator td-owner; do test "$(dpkg-query -W -f='${Version}' $p)" = 0.5.7+6; done
+          if [ "${{ matrix.mode }}" = upgrade ]; then
+            if pgrep -u tduser -af '/usr/lib/TD-'; then echo "A 0.5.7.5 TD app was still running after the upgrade"; exit 1; fi
+            echo "PASS the upgrade stopped the running TD Server, TD Client and TD Simulator before replacing their files"
+          fi
+          test "$(sudo stat -c '%U %a' /usr/sap/trans)" = "tduser 700"
+          test "$(sudo cat /usr/sap/trans/.td-simulator)" = "TD simulator only"
+          echo "PASS /usr/sap/trans belongs to tduser (the person who installed), mode 700, TD Simulator mark; no chmod 777"
+          for p in td-server td-client td-simulator td-owner; do
+            desktop=$(dpkg -L $p | grep '\.desktop$'); test -n "$desktop"; grep -E '^(Name|Exec)=' "$desktop"
+            if dpkg -s $p | grep -i '^Depends:.*gdebi'; then exit 1; fi
+          done
+          echo "PASS application menu entries for all four apps; GDebi is not a dependency"
+      - name: After the upgrade - same records, apps start again, same administrator password
+        if: ${{ matrix.mode == 'upgrade' }}
+        run: |
+          # Test only: the package replaced the trust file with the official key; the throwaway authority is trusted again.
+          jq -r .publicAuthority "$RUNNER_TEMP/migration/expected.json" | jq '{version:1,authorities:[.]}' | sudo tee "$(dpkg -L td-server | grep '/server/license-public.json$')" >/dev/null
+          sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs verify-upgrade /tmp/td-upgrade
+      - name: Each app opens from its menu entry as the ordinary account (no root)
+        run: |
+          for p in td-server td-client td-simulator td-owner; do
+            exec_line=$(grep -m1 '^Exec=' "$(dpkg -L $p | grep '\.desktop$')" | cut -d= -f2- | sed 's/ %[a-zA-Z]//g')
+            sudo -u tduser -H env DISPLAY=:77 XDG_RUNTIME_DIR=/tmp/xdg-tduser WEBKIT_DISABLE_DMABUF_RENDERER=1 $exec_line >/tmp/td-open-$p.log 2>&1 &
+            title=$(case $p in td-server) echo 'TD Server';; td-client) echo 'TD Client';; td-simulator) echo 'TD Simulator';; td-owner) echo 'TD Owner';; esac)
+            for i in $(seq 1 60); do win=$(sudo -u tduser env DISPLAY=:77 xdotool search --name "^$title\$" 2>/dev/null | head -n1); [ -n "$win" ] && break; sleep 1; done
+            test -n "$win" || { cat /tmp/td-open-$p.log; echo "$title window did not open"; exit 1; }
+            sleep 5; sudo env DISPLAY=:77 import -window root "$RUNNER_TEMP/screens/open-$p.png" || true
+            pgrep -u tduser -x "$p" >/dev/null
+            sudo -u tduser env DISPLAY=:77 xdotool windowclose "$win" || true; sleep 2; pkill -u tduser -x "$p" || true
+            echo "PASS $title opened from its menu entry as tduser"
+          done
+      - name: TD Simulator starts as the ordinary account in /usr/sap/trans, no password, no repair
+        run: |
+          jq -r .publicAuthority "$RUNNER_TEMP/migration/expected.json" | jq '{version:1,authorities:[.]}' | sudo tee "$(dpkg -L td-server | grep '/server/license-public.json$')" >/dev/null
+          sudo install -d -m 755 -o tduser /tmp/td-sim
+          sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs simulator-folder /tmp/td-sim
+      - name: Never-configured account - Owner authority and complete Mac backup restored, TD started for other devices
+        run: |
+          sudo install -d -m 700 -o tdfresh /tmp/td-migration && sudo cp "$RUNNER_TEMP"/migration/* /tmp/td-migration/ && sudo chown -R tdfresh /tmp/td-migration
+          sudo -u tdfresh -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs restore /tmp/td-migration
+      - name: Another machine (separate container) - browser address, certificate, original administrator, restored TD operates
+        run: |
+          mkdir -p /tmp/td-device && sudo cp /tmp/td-migration/expected.json /tmp/td-migration/device.json /tmp/td-migration/root.crt /tmp/td-device/ && sudo chmod -R a+rX /tmp/td-device && sudo chmod 777 /tmp/td-device
+          version=$(node -p "require('/tmp/td-tests/node_modules/playwright/package.json').version")
+          ip=$(ip -4 route get 1.1.1.1 | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1); exit}')
+          docker run --rm --add-host "$(hostname):$ip" -v /tmp/td-device:/work -v /tmp/td-tests:/tests -e NODE_PATH=/tests/node_modules \
+            "mcr.microsoft.com/playwright:v$version-noble" node /tests/test-0576-linux-installed.cjs device /work
+          cp /tmp/td-device/other-device-transports.png "$RUNNER_TEMP/screens/" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: td-0576-linux-acceptance-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/screens/
+            /tmp/td-gdebi-*.log
+            /tmp/td-migration/mail-server.log
+          if-no-files-found: ignore
+          retention-days: 8

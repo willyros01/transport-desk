@@ -1,5 +1,5 @@
 ---
-title: Transport Desk 0.5.7.5
+title: Transport Desk 0.5.7.6
 subtitle: Complete Installation and Operations Manual
 ---
 
@@ -47,7 +47,7 @@ Each part has its own installer. Install TD Server and TD Client on every instal
 
 ## 2.1 Mac
 
-There is one disk image per part, for both Apple silicon and Intel Macs ("universal"): **TD-Server-universal.dmg**, **TD-Client-universal.dmg**, **TD-Simulator-universal.dmg**.
+There is one disk image per part, for both Apple silicon and Intel Macs ("universal"): **TD-Server-universal.dmg**, **TD-Client-universal.dmg**, **TD-Simulator-universal.dmg** (and **TD-Owner-universal.dmg** for the licence issuer).
 
 1. Double-click the disk image, for example **TD-Server-universal.dmg**.
 2. Drag the app into the **Applications** folder.
@@ -66,21 +66,36 @@ There is one installer (.exe) per part: TD-Server, TD-Client, TD-Simulator. Each
 3. The installer puts a shortcut on the desktop (**TD-Server**, **TD-Client**, **TD-Simulator**) and an entry in the Start menu with the same name.
 4. Open the part from its desktop shortcut or the Start menu.
 
-## 2.3 Ubuntu 24.04
+## 2.3 Ubuntu 24.04 (GDebi, no terminal)
 
-There is one Debian package (.deb) per part, for **amd64** (Intel/AMD) or **arm64** computers.
+There is one Debian package (.deb) per part: TD Server (**td-server**), TD Client (**td-client**), TD Simulator (**td-simulator**) and TD Owner (**td-owner**), each for **amd64** (Intel/AMD, also the Oracle VM.Standard.E5.Flex) or **arm64** computers. Download the packages for your computer.
 
-1. Open a Terminal and type `dpkg --print-architecture` to see whether you need amd64 or arm64.
-2. Go to the folder that holds the package, for example `cd ~/Downloads`.
-3. Install it: `sudo apt install ./<file>.deb` (put the real file name in place of `<file>`).
-4. Open the part from the applications menu.
+The steps use the **GDebi Package Installer**, which installs a package with a double-click and asks for your password. On Ubuntu with the XFCE desktop, GDebi is installed once by an administrator (in the software centre, or with `sudo apt install gdebi`).
 
-## 2.4 Upgrading to 0.5.7.5
+1. Open the **Downloads** folder in the file manager. A download from Cuberoot is a .zip file: double-click it and extract the .deb file.
+2. Right-click the package, for example **TD-Server_0.5.7+6_amd64.deb**, and choose **Open With GDebi Package Installer** (a double-click also works when GDebi is the default for .deb files).
+3. GDebi shows **Package Installer - td-server** and "All dependencies are satisfied". Press **Install Package**.
+4. When asked, type **your own password** (your account must be allowed to administer the computer) and press **Authenticate**.
+5. Wait until GDebi shows that the installation is finished, then close GDebi.
+6. Repeat for **td-client**, and for **td-simulator** in a lab.
+7. Open each part from the **Applications** menu (type **TD** in the menu's search to find **TD-Server**, **TD-Client**, **TD-Simulator**). TD runs as your ordinary account; it never needs to run as root.
+
+![GDebi Package Installer on Ubuntu with XFCE: one TD package, all dependencies satisfied, Install Package.](images/gdebi-install.png)
+
+What the TD Simulator package does during the installation (so the simulator never asks for a password later):
+
+- If **/usr/sap/trans** does not exist, it is created for the person who installed the package (owner: that account, mode 700: only that account can read it), with the TD Simulator mark file **.td-simulator**.
+- If **/usr/sap/trans** already exists with the TD Simulator mark (an upgrade, or prepared by hand), it is left as it is.
+- If **/usr/sap/trans** already exists **without** the mark, it may belong to a real SAP system and is never touched. The simulator then uses its own folder **~/.td-rfc-lab/trans** in your home folder and says so in its window.
+
+> **Note:** If GDebi says "No authentication agent found" or the password window never appears, the desktop session has no password helper. This happens on some remote desktops started as a system service (for example TigerVNC started by systemd). Sign in through a normal desktop session (on the Oracle VM: the xrdp remote desktop), or ask the administrator to install the packages. Terminal alternative for administrators: `sudo apt install ./TD-Server_0.5.7+6_amd64.deb`.
+
+## 2.4 Upgrading to 0.5.7.6
 
 Do this right after downloading the new installers. Your settings, people and history are kept, and operations do **not** pause after an upgrade from 0.5.6 or 0.5.7.
 
-1. Open the TD Server window and press **Stop**. Do the same in the TD Client window (and press **Stop** in TD Simulator in a lab).
-2. Install the new version over the old one, in the same way as above, under the **same** user account.
+1. Open the TD Server window and press **Stop**. Do the same in the TD Client window (and press **Stop** in TD Simulator in a lab). On Ubuntu this is done for you: each 0.5.7.6 package stops its running TD app before replacing its files; start it again afterwards.
+2. Install the new version over the old one, in the same way as above, under the **same** user account. On Ubuntu, open the new package with GDebi and press **Install Package**: the old version is replaced, no uninstall is needed, and the package names stay the same.
 3. Do **not** delete the runtime folders. They hold the settings, history and certificates:
 
 | Part | Runtime folder |
@@ -96,7 +111,15 @@ Do this right after downloading the new installers. Your settings, people and hi
    - Ubuntu: the file `vault-key` in TD Server's `data` folder. Back it up together with the data folder.
 5. In a lab, start TD Simulator first. Open TD Server and press **Start**, then TD Client and press **Start**.
 
-**What 0.5.7.5 adds:** TD Server and TD Client automatically follow a changing local network address, without replacing the existing trusted root certificate. See section 5.
+**What 0.5.7.6 adds:**
+
+- **Full Restore** in the TD Server window: bring back a complete backup on any installation, also when nobody can sign in, with only the backup file and its password (chapter 19).
+- **Undo last restore**: the data a restore replaced is kept until the next restore.
+- **TD Owner authority backup and restore**, so the signing authority and every issued licence move to a new computer (section 19.6).
+- On Ubuntu: GDebi installation without a terminal; the simulator's /usr/sap/trans is prepared during installation; upgrades stop the running app first.
+- Backups made with 0.5.7.5 restore in 0.5.7.6.
+
+**What 0.5.7.4 and 0.5.7.5 added:** TD Server and TD Client automatically follow a changing local network address, without replacing the existing trusted root certificate (section 5). 0.5.7.5 added encrypted backups.
 
 **What 0.5.7 adds to an upgraded installation:**
 
@@ -114,7 +137,7 @@ TD Owner runs only on the licence issuer's own computer. It makes two keys for e
 - the **licence key** (it starts with TDL2), and
 - the **administrator setup key** (it starts with TDA2). It is also needed later to reset a local administrator password, so keep it safe.
 
-1. Open TD Owner. The first time only, type an owner passphrase (16 or more characters) twice and press **Initialize authority**.
+1. Open TD Owner. The first time only, type an owner passphrase (16 or more characters) twice, tick the confirmation and press **Initialize authority**. Do this only for a brand-new owner: current TD Server builds accept only the official authority (key ID **a97f6f318c47da498d25bc54**). On a new computer, restore your existing authority instead (section 19.6). TD Owner shows the key ID and the number of issued licences of the authority on this computer.
 2. Under **Generate license and administrator keys**, type the organization name, the validity in days (0 = no expiry) and the owner passphrase.
 3. Press **Generate both keys**.
 4. Press **Copy Licence Key** and **Copy Administrator Key** and give both keys to the person who installs TD.
@@ -257,6 +280,10 @@ Use this when the administrator cannot sign in. You need the administrator setup
 
 ![TD Server, More settings: Reset a local administrator password.](images/server-recovery.png){w=70}
 
+## 4.9 Full Restore and Undo last restore
+
+The TD Server window always has a **Full Restore** button beside Start and Stop. It brings back a complete backup on this computer in any state, also when nobody can sign in, with only the backup file and its password (chapter 19). After a restore, **Undo last restore** appears beside it until the next restore.
+
 # 5. Use Transport Desk from an iPad
 
 These steps use the computer’s network name rather than a router-assigned number. The example **willy-mac.local** is illustrative; use the name shown by your TD windows.
@@ -301,6 +328,17 @@ The iPad screens for these steps cannot be captured by the tests, so they are de
 TD checks its network address at startup and every 15 seconds while running. On a network that resolves the computer’s name, a router address change does not change the browser link. The local root certificate remains the same, and TD updates its HTTPS certificate for current addresses. If the name cannot be resolved, use the current numeric address shown by TD Client. A fixed router reservation is normally unnecessary.
 
 If the computer name itself changes, open the new address shown in TD Client. Company-managed DNS and certificate settings are never automatically replaced. For company sign-in, the identity provider must allow the canonical HTTPS callback address; a renamed computer or an old callback containing an IP address may require the identity-provider administrator to update the registration. Existing emails with the former IP address may need to be reissued.
+
+## 5.5 Over a private network (Tailscale) or a computer in the cloud
+
+**Use from other devices** chooses the computer's Wi-Fi or Ethernet address. A computer in the cloud (for example an Oracle VM) has a private cloud address that your Mac, iPad and iPhone cannot reach; they reach it through a private network such as Tailscale. Then set the Tailscale address by hand, once:
+
+1. In the TD Server window, untick **Use from other devices** and open **More settings**.
+2. Type the Tailscale address in **Browser HTTPS address**, for example **https://td-cloud-24:8765** (the computer's Tailscale name) or **https://100.76.200.116:8765** (its Tailscale number). Leave **TD Server HTTPS address** as **https://127.0.0.1:8766**. Press **Confirm configuration**.
+3. In the TD Client window, untick **Use from other devices**, open **More settings**, type the **same** Browser HTTPS address, choose **All networks on this computer (0.0.0.0)** as the listening address and press **Confirm configuration**.
+4. Press **Start** in TD Server, then in TD Client. Install TD Client's root.crt on each device (section 5.2) and open the address there.
+
+A manually entered address is kept as typed (it is not replaced when the network changes). Company sign-in must have the callback **<address>/auth/callback** registered.
 
 # 6. TD Simulator (lab only)
 
@@ -394,6 +432,8 @@ Like a real SAP system, the simulator keeps its transport files in a transport d
 | Mac | /usr/local/sap/trans (in Finder: press Cmd+Shift+G and type the path; /usr is hidden in Finder) |
 | Windows | C:\usr\sap\trans |
 | Ubuntu | /usr/sap/trans |
+
+On Ubuntu the TD Simulator package prepares **/usr/sap/trans** during installation (section 2.3). The simulator uses a transport directory only when it carries the TD Simulator mark file **.td-simulator**; a real SAP transport directory without the mark is never used or changed. Then, and whenever the folder cannot be created without an administrator password, the simulator uses its own folder **~/.td-rfc-lab/trans** and says so in its window. After a restore that included the simulator, the restored data is in **~/.td-rfc-lab/trans** and is used from there.
 
 The files are written in SAP's own layout, so they read like on a real system:
 
@@ -997,6 +1037,8 @@ Read the message next to the buttons (section 4.4). Common causes:
 | TD Simulator Not responding | Press Stop, then Start. Details in simulator.log in ~/.td-rfc-lab (section 6.2). |
 | Operations paused | Read the yellow line; an administrator confirms under Setup > Finish (chapter 9). |
 | Logon failed … wrong password | Company: SAP Basis checks the RFC user. Lab: section 6.3. |
+| A restore failed | Nothing was changed; read the message in the Full Restore panel (section 19.5). |
+| Wrong owner authority on a new computer | Do not press Initialize; restore the Owner backup (section 19.6). |
 | Test email does not arrive | Check the mailbox address and the app password (not the normal password); press Send again. For Gmail, iCloud, Outlook.com and Yahoo an app password is required. |
 | A person cannot sign in | On the People page: Send link again (no password yet) or Send password reset link (forgotten password). Administrator who cannot sign in: reset the password in TD Server (section 4.8). |
 | A requester sees no transports | Their account needs the SAP user that owns the transports; the transports must be released and waiting in the next import queue. |
@@ -1033,16 +1075,107 @@ These points cannot be proven with the TD Simulator. They must be confirmed on t
 5. **Release in TD** (if used): BAPI_CTREQUEST_RELEASE releases the tasks and the request as expected, with S_TRANSPRT ACTVT 43, confirmed by trace.
 6. **SAP BTP:** the service key's plan allows imports, and each importing person's BTP user appears in Cloud Transport Management's log.
 
+# 19. Backup, restore and moving to another computer
 
-# Backup & Restore (Administrator)
+A TD backup is one password-encrypted file (**.tdbak**). It works on every computer: a backup made on a Mac restores on Ubuntu or Windows, and the reverse.
 
-1. Sign in to TD Client as an administrator and select **Backup & Restore** beside Reports.
-2. Enter and confirm a strong backup password (12–256 characters). Choose **Export Configuration** to save settings, users, roles, local password hashes, SAP and BTP connection credentials, SSO, email and schedules, without transport request history. Choose **Export Complete Environment** to include transport history, audit records and the authenticated running local TD Simulator (if one is running).
-3. Keep the downloaded .tdbak file and its password in separate safe locations. The file is password encrypted. A stopped simulator is not included; no production SAP transport directory is copied.
-4. For an already licensed installation, select **Restore Backup**, choose the file and enter its password. Select **Validate Backup** and check the organization, scope, date and simulator inclusion. Only a backup with the same valid license is accepted. Restore replaces the current TD data, including local credentials, with the selected backup. An automatic rollback copy remains in the private runtime folder.
-5. Select **Restore** and confirm. Stop TD Simulator first (if running), then stop TD Server; the server applies the staged restore when stopped or at its next startup. If the backup included the simulator, start TD Simulator first after the restore has been applied, then start TD Server and open TD Client. Sign in with the restored account.
-6. For a fresh installation, open **TD Server** on the destination computer. Choose **Restore backup** instead of **New installation**. Select the .tdbak file, enter its password and the matching Owner-issued administrator setup key; validate, then restore. The signed license is restored from the archive and is verified against the embedded Owner public authority. No private Owner signing key is copied.
-7. Confirm the destination network configuration, start the restored components in the normal order, and wait for the startup checks. The restored simulator uses its own private transport folder; real SAP transport directories are not modified. The target machine keeps its own TD HTTPS certificates and OS key store. Trust the new TD root certificate on client devices if necessary. External service callback URLs, destination-dependent IP addresses, SNC libraries, external environment variables, and company-managed credentials may require adjustment. Check SAP, email, SSO and BTP connectivity.
-8. Automatic imports are suspended after restoration. Check the restored queues, request history and schedules before re-enabling automatic imports. Stop the old TD instance before using the restored one to avoid duplicate imports. Keep the original backup until the new environment is validated.
+## 19.1 What a complete backup holds
 
-The backup uses a versioned, operating-system-independent encrypted file format. The 0.5.7.5 backup supports archives up to approximately 86 MB; large environments must retain independent system backups. Simulator data is only available when TD Server and the running simulator share the local simulator control service. The archive never includes actual SAP transport files, OS-specific vault keys, the server TLS private key, or active browser sessions.
+| Kept in the backup | Not in the backup (stays with each computer) |
+| --- | --- |
+| Licence and activation | TD Server's and TD Client's network addresses and listening address |
+| People, their roles, local passwords (as hashes), company sign-in mapping | This computer's certificates (root.crt and the server certificate) |
+| Company sign-in (SSO) settings and secret | This computer's key for saved passwords (vault-key or Keychain); the saved passwords themselves are in the backup and are locked again with the new computer's key |
+| SAP landscapes, connections and routes, with their passwords | TD program logs (server.log, client.log, desktop-launch.log). Transport logs and return codes are kept in the transport records, which are in the backup |
+| Transport requests and their full history, approvals, approval emails and batches | Sign-in sessions (people sign in again) |
+| Email settings, schedules, tickets, queue changes and audit records | TD Owner's signing authority (it has its own backup, section 19.6) |
+| TD Simulator data (DEV, QAS, PRD, BW, queues, transport files, lab sign-in), only when TD Simulator is running | A real SAP system's files: TD never copies them |
+
+**Export Configuration** holds the settings and people without the transport history. **Export Complete Environment** holds everything in the left column.
+
+## 19.2 Make a complete backup (TD Client)
+
+1. In a lab, start **TD Simulator** first if its data should be in the backup.
+2. Sign in to Transport Desk as an administrator and open **Backup & Restore** (beside Reports). The page says whether TD Simulator is running and its data will be included.
+3. Type a backup password (12–256 characters) twice.
+4. Press **Export Complete Environment**. If TD Simulator is not running, TD asks first whether to make the backup without simulator data.
+5. The file **TD-complete-<date>.tdbak** is downloaded. Keep the file and its password in two different safe places.
+
+## 19.3 Full Restore in the TD Server window (disaster recovery)
+
+Full Restore is always in the TD Server window, whatever state TD is in: new, half configured, activated, fully configured, with damaged administrator records, or when no administrator can sign in. It needs **only the backup file and its password**: no administrator password, no administrator setup key, no new licence and no new installation. TD Client does not need to run. Only a person signed in to this computer's account (the account that owns the TD data) can use it.
+
+1. Open the **TD Server** window and press **Full Restore**.
+2. Choose the backup file (.tdbak) and type its password.
+3. Press **Check backup**. A wrong password or a damaged file is reported here, and nothing is changed.
+4. Read **Check before restoring**: the organization, licence, date, number of people, administrators, landscapes and transport requests in the backup, beside what is on this computer now, and what is kept from this computer. A different licence is pointed out.
+5. Stop **TD Simulator** if the backup includes simulator data.
+6. Tick the box and press **Restore now**. TD Server is stopped for the restore. The window shows each step and then **Restore completed** with what came back.
+7. In a lab: start **TD Simulator**, set **Company sign-in** on or off, then press **Start** in TD Server, then **Start** in TD Client.
+8. Sign in with the **same user IDs and passwords as before**. The licence is active; no new activation is needed.
+9. Automatic imports are paused after every restore. Check **Schedule** and switch them on again.
+
+![TD Server, Full Restore: the backup checked, what will change, and Restore now.](images/full-restore.png)
+
+What TD does to keep you safe: it checks the file format, the password (the file is authenticated, so any change is detected), every record and the licence signature before anything is replaced; it keeps the current data as a checkpoint; it replaces everything in one step, and if anything fails or the computer stops halfway, the previous data comes back by itself at the next start.
+
+## 19.4 Restore onto an existing, configured TD
+
+Use the same **Full Restore** (section 19.3), or, while you can sign in, **Backup & Restore > Restore Backup** in TD Client (same licence only; it is applied when TD Server is stopped). The restored data replaces all TD data on this computer. This computer keeps its own network addresses and certificates, so the browser address, iPads and phones keep working. TD Server shows the company sign-in return address to register (**<browser address>/auth/callback**); in the lab the simulator's sign-in service is updated by itself.
+
+## 19.5 Undo last restore, and when a restore fails
+
+- **Undo last restore** (TD Server window, and in the Full Restore panel): puts back the data from before the last restore. What the restore brought in is removed. It can be used once, until the next restore.
+- **Wrong password, damaged file, a backup from an unknown TD version, or a licence not signed by the TD Owner authority:** the restore stops at **Check backup** with a plain message. Nothing was changed.
+- **TD Simulator still running:** stop it and press **Restore now** again.
+- **Power cut or crash during a restore:** the next start of TD Server (or the next Full Restore) puts the previous data back by itself.
+
+## 19.6 TD Owner: back up and restore the signing authority
+
+The signing authority is the TD Owner's private key. Every licence and administrator setup key is signed with it, and TD Server accepts only licences from the official authority (key ID **a97f6f318c47da498d25bc54**). It must be kept, never replaced. It is never in a TD backup and never in an installer.
+
+To make an Owner backup (on the computer that has the authority):
+
+1. Open **TD Owner**. Check the key ID and the number of issued licences under **Signing authority on this computer**.
+2. Under **Back up Owner authority**, type a new Owner backup password (12 or more characters) twice and press **Save Owner backup**.
+3. The file **TD-Owner-authority-<key ID>-<date>.tdowner** is saved in your **Downloads** folder (the window shows where). It holds the private key (still locked with your owner passphrase), the public key and every issued licence and administrator setup key, all locked again with the backup password.
+4. Copy the file to a safe place off this computer. Keep the backup password and the owner passphrase separately.
+
+To restore it on a new computer (Mac, Windows or Ubuntu):
+
+1. Install and open **TD Owner**. It shows "No owner authority yet" and **Restore Owner authority** first. Do **not** press Initialize authority.
+2. Choose the .tdowner file, type the Owner backup password and press **Restore Owner authority**.
+3. Check that the key ID is the same as before and the number of issued licences is right. The owner passphrase is the same as before.
+4. Issue licences as before (section 3.1). They are valid on every TD Server, whichever system they were made on; the existing licences stay valid.
+
+![TD Owner on a new computer: Restore Owner authority comes first; a new authority only after a plain warning.](images/owner-restore.png){w=80}
+
+![TD Owner after the restore: the key ID, official authority, and the number of issued licences.](images/owner-authority.png){w=80}
+
+## 19.7 Moving TD from a Mac to Linux (or between any systems)
+
+1. On the Mac: start TD Simulator (lab only), then make a complete backup (section 19.2).
+2. On the Mac: make an Owner backup if the TD Owner is on this Mac (section 19.6).
+3. On the Mac: press **Stop** in TD Client, TD Server and TD Simulator, so the old installation does not import anything any more.
+4. Copy the .tdbak (and .tdowner) file to the new computer.
+5. On the new computer: install TD Server, TD Client and TD Simulator (Ubuntu: section 2.3, with GDebi).
+6. Open **TD Server**, press **Full Restore**, and follow section 19.3. Nothing has to be configured or activated first.
+7. Start TD Simulator (lab), TD Server, then TD Client. Tick **Use from other devices** in both windows, or set the Tailscale address (section 5.5).
+8. Install the new TD Client root.crt on the iPad and other devices (section 5.2) and open the new browser address.
+9. Sign in with the same user ID and password as on the Mac. Check Schedule and switch automatic imports on again.
+10. If the TD Owner moves too: restore the Owner backup on the new computer (section 19.6).
+
+## 19.8 Where TD keeps its files
+
+| What | Mac | Windows | Ubuntu |
+| --- | --- | --- | --- |
+| TD Server data | /Users/<you>/Library/Application Support/TransportDesk-CS/data | C:\Users\<you>\.transportdesk-cs\data | /home/<you>/.transportdesk-cs/data |
+| TD Server settings and certificates | /Users/<you>/Library/Application Support/TransportDesk-CS (runtime.json, tls) | C:\Users\<you>\.transportdesk-cs | /home/<you>/.transportdesk-cs |
+| Checkpoint of the last restore | the data folder's neighbour data.rollback-… (listed in td-restore.checkpoint.json) | same | same |
+| TD Client settings and root.crt | /Users/<you>/.transportdesk-client | C:\Users\<you>\.transportdesk-client | /home/<you>/.transportdesk-client |
+| TD Simulator | /Users/<you>/.td-rfc-lab | C:\Users\<you>\.td-rfc-lab | /home/<you>/.td-rfc-lab |
+| Simulator transport directory | /usr/local/sap/trans | C:\usr\sap\trans | /usr/sap/trans (or /home/<you>/.td-rfc-lab/trans, section 6.7) |
+| TD Owner authority | /Users/<you>/.transportdesk-owner | C:\Users\<you>\.transportdesk-owner | /home/<you>/.transportdesk-owner |
+| Installed program (Ubuntu) | | | /usr/lib/TD-Server, /usr/lib/TD-Client, /usr/lib/TD-Simulator, /usr/lib/TD-Owner |
+
+The backup file format is the same on every system and accepts archives up to about 86 MB. Large environments should also keep their usual system backups.

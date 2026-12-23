@@ -414,13 +414,14 @@ function fullRestoreWindow(){
       step(1);const archive=await file.text();
       step(2);const info=await invoke('full-restore-validate',{archive,password});
       show($('restoreProgress'),false);
+      const people=(n,a)=>n+' ('+a+(a===1?' administrator)':' administrators)');
       const c=info.current,row=(label,a,b)=>{const tr=document.createElement('tr');for(const v of [label,a,b]){const td=document.createElement('td');td.textContent=v;tr.append(td);}return tr;};
       $('restoreCompare').replaceChildren(
         row('Organization',info.organization,c.organization||'none'),
         row('Licence',info.licenseId,c.licenseId||'none'),
         row('Made on',new Date(info.createdAt).toLocaleString()+' with TD '+info.version,''),
         row('Backup type',info.mode==='complete'?'Complete environment':'Configuration only',''),
-        row('People',info.users+' ('+info.administrators+' administrators)',c.accessDamaged?'damaged':c.users+' ('+c.administrators+' administrators)'),
+        row('People',people(info.users,info.administrators),c.accessDamaged?'damaged':people(c.users,c.administrators)),
         row('SAP landscapes',String(info.landscapes),''),
         row('Transport requests',String(info.requests),String(c.requests)),
         row('Simulator data',info.simulator?'included':'not included',''));
@@ -439,7 +440,7 @@ function fullRestoreWindow(){
     try{
       step(3);const r=await invoke('full-restore-apply',{archive:now.archive,password:now.password,confirm:true});
       step(4);
-      const items=['Organization: '+r.organization,'People: '+r.users+' ('+r.administrators+' administrators). Sign in with the same user IDs and passwords as before.','Transport requests: '+r.requests,
+      const items=['Organization: '+r.organization,'People: '+r.users+' ('+r.administrators+(r.administrators===1?' administrator':' administrators')+'). Sign in with the same user IDs and passwords as before.','Transport requests: '+r.requests,
         'Automatic imports are paused. Check Schedule in Transport Desk, then switch them on again.',
         r.simulator?(r.simulatorCheck?.ok?'Simulator data restored and checked: DEV, QAS and PRD present, '+r.simulatorCheck.queuedTransports+' transports waiting in the import queues.':'Simulator data restored, but the check found: '+(r.simulatorCheck?.problems||[]).join(' ')):'Simulator data was not in this backup.',
         ...(r.notes||[])];
