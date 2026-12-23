@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Install Transport Desk @VERSION@
+Comment=Installs the Transport Desk @VERSION@ files in this folder (asks for the administrator password in a terminal window)
+Exec=sh -c 'cd "$(dirname "$1")" && f=$(ls -t install-transport-desk*.sh | head -n 1) && exec bash "$f"' sh %k
+Icon=system-software-install
+Terminal=true
+Categories=System;
