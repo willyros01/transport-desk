@@ -36,6 +36,9 @@ certificate for browsing is passed only from TD Server to TD Client, which just 
 - The address record is readable by other programs, on the same computer or from another computer. TD Simulator reads
   it by itself (local file, or over the network from TD Server's computer) to learn TD's browser address and keeps its
   own lab sign-in return address in step. Nothing is ever written into the simulator by TD Server.
+- Replace the temporary 0.5.7.7 lab fix (Willy chose to keep it in 0.5.7.7, 23 Dec 2026): desktop/service.cjs
+  syncLabSignIn, where the TD Server window writes the simulator's ~/.td-rfc-lab/sso/config.json callback. Remove it
+  and its test in test-0576-restore.cjs; the simulator reads the record instead.
 - Each part uses the first registered address of another part that answers. When an address changes, the part reports
   it and TD Server updates everything that depends on it (TD Client, the browsing certificate); an authenticated address change does not pause operations, the administrator gets a note.
 - Company systems are never changed automatically: real SAP systems, company sign-in, company DNS, the mail server.
