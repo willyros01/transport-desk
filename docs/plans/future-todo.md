@@ -38,6 +38,11 @@ TD-Owner 0.5.7+6 once. GDebi printed "vte_pty_spawn_sync ... runtime check faile
 library, to be confirmed. Willy's first 0.5.7.5 install by double-click worked. In the end the 4 packages were installed
 with sudo apt-get, and every test change on the VM was removed (polkit rule, xhost, policykit-1-gnome, xarchiver, 7zip).
 
+**How 0.5.7.5 was first installed on the VM (facts, /var/log/apt/history.log).** 22 Dec 2026 02:25:41 UTC:
+"apt install -y ./TD-Client... ./TD-Owner... ./TD-Server... ./TD-Simulator..._0.5.7+5_amd64.deb", requested by ubuntu.
+The four ~/Desktop/TD-*.desktop shortcuts were copied at 03:51 from the packages' menu entries. Willy wants the next build
+to create the desktop shortcuts too.
+
 **Workaround tried (later removed).** One-time polkit rule on the VM: /etc/polkit-1/rules.d/49-td-gdebi.rules allows
 action com.ubuntu.pkexec.gdebi.gtk for user ubuntu (that user already has sudo without a password).
 
