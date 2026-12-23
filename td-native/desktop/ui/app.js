@@ -87,7 +87,31 @@ async function act(group, pending, work) {
 let component = '', busy = false, refresh = async () => {};
 
 // ---- TD Owner ------------------------------------------------------------------------------
-async function status(){const s=await invoke('owner-status');$('status').textContent=s.initialized?'Existing owner authority detected.':'No owner authority yet.';$('create').hidden=s.initialized;$('prepare').hidden=!s.initialized;$('issue').hidden=!s.initialized}
+async function status(){
+  const s=await invoke('owner-status');
+  // 0.5.7.6: on an empty Owner, Restore comes first; the key ID and the number of issued licences show it is the right authority.
+  $('status').textContent=s.initialized?(s.official?'The official owner authority is on this computer.':'An owner authority is on this computer, but it is not the official one trusted by current TD Server builds.'):'No owner authority yet. Moving from another computer? Restore your Owner backup below.';
+  $('authority').hidden=!s.initialized;
+  if(s.initialized){$('authorityKeyId').textContent=s.keyId||'unreadable';$('authorityOfficial').textContent=s.official?'official TD authority, accepted by TD Server':'not the official authority ('+s.officialKeyId+'): TD Server refuses its licences';$('authorityIssued').textContent=String(s.issued);}
+  $('ownerRestore').hidden=s.initialized;$('create').hidden=s.initialized;$('ownerBackup').hidden=!s.initialized;$('prepare').hidden=!s.initialized;$('issue').hidden=!s.initialized;
+}
+// Owner backup (saved as a file in Downloads) and restore (from a chosen .tdowner file).
+$('ownerBackup').addEventListener('submit',async event=>{
+  event.preventDefault();const form=event.currentTarget,button=sendButton(form);if(button.disabled)return;
+  const input=Object.fromEntries(new FormData(form));for(const f of form.querySelectorAll('input[data-reveal]'))f.tdHide?.();
+  button.disabled=true;feedback(button,'Saving the Owner backup…');
+  try{const r=await invoke('owner-backup',input);form.reset();feedback(button,'Owner backup saved: '+r.path+' (key ID '+r.keyId+', '+r.issued+' issued licences). Copy it to a safe place off this computer and keep the backup password and the owner passphrase.');}
+  catch(error){feedback(button,String(error).replace(/^Error: /,''),true);}finally{button.disabled=false;}
+});
+$('ownerRestore').addEventListener('submit',async event=>{
+  event.preventDefault();const form=event.currentTarget,button=sendButton(form);if(button.disabled)return;
+  const file=form.elements.file.files[0],password=form.elements.password.value;for(const f of form.querySelectorAll('input[data-reveal]'))f.tdHide?.();
+  button.disabled=true;feedback(button,'Restoring the Owner authority…');
+  try{if(!file||file.size>50*1024*1024)throw Error('Choose a TD Owner backup file (.tdowner).');
+    const r=await invoke('owner-restore',{archive:await file.text(),password});form.reset();await status();
+    feedback($('status'),'Owner authority restored: key ID '+r.keyId+(r.official?' (official)':' (not the official authority)')+', '+r.issued+' issued licences. Your owner passphrase is the same as before.');}
+  catch(error){feedback(button,String(error).replace(/^Error: /,''),true);}finally{button.disabled=false;}
+});
 for (const [id, action] of [['create', 'owner-create'], ['prepare', 'owner-export'], ['issue', 'owner-issue']]) {
   $(id).addEventListener('submit', async event => {
     event.preventDefault();
@@ -367,6 +391,73 @@ function simulatorWindow() {
   return refresh();
 }
 
+// ---- TD Server Full Restore (0.5.7.6) ----------------------------------------------------------
+let restoreBusy=false;
+function fullRestoreWindow(){
+  const form=$('fullRestoreForm'),done=$('restoreDone');let checked=null;
+  const steps=['Reading the backup file','Checking the password and the backup','Stopping TD Server and replacing the data (the current data is kept as a checkpoint)','Checking the restored data'];
+  const step=(n,text)=>{show($('restoreProgress'),true);$('restoreBar').value=n;setText($('restoreStep'),'Step '+n+' of 4: '+(text||steps[n-1])+'…');};
+  const result=(html,error=false)=>{show($('restoreProgress'),false);done.classList.toggle('error',error);done.replaceChildren(...html);show(done,true);};
+  const line=text=>{const p=document.createElement('p');p.textContent=text;return p;};
+  const list=items=>{const ul=document.createElement('ul');for(const i of items){const li=document.createElement('li');li.textContent=i;ul.append(li);}return ul;};
+  const reset=()=>{checked=null;show($('restoreSummary'),false);$('restoreAgree').checked=false;$('restoreNow').disabled=true;};
+  form.addEventListener('input',()=>{reset();show(done,false);});
+  $('restoreCancel').onclick=()=>{reset();form.reset();};
+  $('restoreAgree').onchange=()=>{$('restoreNow').disabled=!$('restoreAgree').checked||!checked;};
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();if(restoreBusy)return;const button=sendButton(form);
+    const file=form.elements.file.files[0],password=form.elements.password.value;
+    for(const f of form.querySelectorAll('input[data-reveal]'))f.tdHide?.();
+    restoreBusy=busy=true;button.disabled=true;reset();show(done,false);
+    try{
+      if(!file||file.size>90*1024*1024)throw Error('Choose a TD backup file (.tdbak) smaller than 90 MB.');
+      step(1);const archive=await file.text();
+      step(2);const info=await invoke('full-restore-validate',{archive,password});
+      show($('restoreProgress'),false);
+      const c=info.current,row=(label,a,b)=>{const tr=document.createElement('tr');for(const v of [label,a,b]){const td=document.createElement('td');td.textContent=v;tr.append(td);}return tr;};
+      $('restoreCompare').replaceChildren(
+        row('Organization',info.organization,c.organization||'none'),
+        row('Licence',info.licenseId,c.licenseId||'none'),
+        row('Made on',new Date(info.createdAt).toLocaleString()+' with TD '+info.version,''),
+        row('Backup type',info.mode==='complete'?'Complete environment':'Configuration only',''),
+        row('People',info.users+' ('+info.administrators+' administrators)',c.accessDamaged?'damaged':c.users+' ('+c.administrators+' administrators)'),
+        row('SAP landscapes',String(info.landscapes),''),
+        row('Transport requests',String(info.requests),String(c.requests)),
+        row('Simulator data',info.simulator?'included':'not included',''));
+      $('restoreKept').replaceChildren(...info.kept.map(k=>{const li=document.createElement('li');li.textContent=k;return li;}));
+      const warn=[info.licenseChanges?'This backup has a different licence ('+info.organization+') than this installation ('+c.organization+'). The backup’s licence will be used.':'',
+        info.running?'TD Server is running. It is stopped for the restore and not started again by itself.':'',
+        info.simulator?'Stop TD Simulator before restoring: its data is replaced too.':''].filter(Boolean).join(' ');
+      setText($('restoreWarning'),warn);show($('restoreWarning'),!!warn);
+      checked={file,password,archive};show($('restoreSummary'),true);$('restoreAgree').focus();
+    }catch(error){result([line(String(error).replace(/^Error: /,''))],true);}
+    finally{restoreBusy=busy=false;button.disabled=false;}
+  });
+  $('restoreNow').onclick=async()=>{
+    if(!checked||restoreBusy||!$('restoreAgree').checked)return;
+    const now=checked;restoreBusy=busy=true;$('restoreNow').disabled=true;show($('restoreSummary'),false);
+    try{
+      step(3);const r=await invoke('full-restore-apply',{archive:now.archive,password:now.password,confirm:true});
+      step(4);
+      const items=['Organization: '+r.organization,'People: '+r.users+' ('+r.administrators+' administrators). Sign in with the same user IDs and passwords as before.','Transport requests: '+r.requests,
+        'Automatic imports are paused. Check Schedule in Transport Desk, then switch them on again.',
+        r.simulator?(r.simulatorCheck?.ok?'Simulator data restored and checked: DEV, QAS and PRD present, '+r.simulatorCheck.queuedTransports+' transports waiting in the import queues.':'Simulator data restored, but the check found: '+(r.simulatorCheck?.problems||[]).join(' ')):'Simulator data was not in this backup.',
+        ...(r.notes||[])];
+      form.reset();checked=null;
+      result([line('Restore completed.'),list(items),line(r.simulator?'Next: start TD Simulator, set Company sign-in on or off, then press Start here, then start TD Client.':'Next: press Start here, then start TD Client.')]);
+    }catch(error){result([line('Restore failed. Nothing was changed: the data on this computer is as it was before. '+String(error).replace(/^Error: /,''))],true);}
+    finally{restoreBusy=busy=false;await refresh();}
+  };
+  $('undoButton').onclick=()=>{show($('undoConfirm'),true);show($('undoButton'),false);};
+  $('undoNo').onclick=()=>{show($('undoConfirm'),false);show($('undoButton'),true);};
+  $('undoYes').onclick=async()=>{
+    if(restoreBusy)return;restoreBusy=busy=true;show($('undoConfirm'),false);show($('undoButton'),true);
+    try{step(3,'Stopping TD Server and putting back the data from before the last restore');await invoke('full-restore-undo',{confirm:true});result([line('The last restore was undone. The data from before it is back. Press Start to start TD Server.')]);}
+    catch(error){result([line('Undo failed. Nothing was changed. '+String(error).replace(/^Error: /,''))],true);}
+    finally{restoreBusy=busy=false;await refresh();}
+  };
+}
+
 // ---- TD Server / TD Client -------------------------------------------------------------------
 let serviceInfo = {}, serviceSetup = {}, operationsOpen = false, openedAddress='';
 const formInput = () => { const input = Object.fromEntries(new FormData($('serviceForm'))); input.otherDevices = $('otherDevices').checked; return input; };
@@ -405,13 +496,21 @@ function showService(s) {
   const where = s.bind === '0.0.0.0' ? 'listening on all networks' : s.bind === '127.0.0.1' ? 'this computer only' : 'listening on ' + s.bind;
   const detail = s.running ? [s.url, where, component === 'client' && s.state === 'running' ? 'connected to TD Server' : '', s.pid ? 'process ' + s.pid : ''].filter(Boolean).join(' · ') : '';
   setText($('svcDetail'), detail); show($('svcDetail'), !!detail);
-  const message = s.restorePending ? 'Restore waiting. Stop TD Simulator and TD Server, then start TD Server to apply the validated backup.' : s.state === 'unconfigured' ? (component==='server' && s.firstInstall===true ? 'Choose New installation or Restore backup. Review More settings if needed.' : 'Press Start to use the settings under More settings.') : s.warning || !['running', 'stopped'].includes(s.state) ? s.message || '' : '';
+  const message = s.restorePending ? 'Restore waiting. Stop TD Simulator and TD Server, then start TD Server to apply the validated backup.' : s.state === 'unconfigured' ? (component==='server' && s.firstInstall===true ? 'Choose New installation, or use Full Restore below to bring back a backup. Review More settings if needed.' : 'Press Start to use the settings under More settings.') : s.warning || !['running', 'stopped'].includes(s.state) ? s.message || '' : '';
   setText($('svcMessage'), message); show($('svcMessage'), !!message);
   show($('openOperations'), component === 'client' && !!s.running);
   show($('initialInstall'), component==='server' && s.firstInstall===true && !s.running && !s.stoppable);
   show($('serviceStart'), !s.running && !(component==='server' && s.firstInstall===true));
   show($('serviceStop'), !!(s.running || s.stoppable));
   show($('adminRecovery'), component === 'server' && !!s.configured);
+  // 0.5.7.6: Full Restore is always offered in TD Server's window (new, configured, broken or locked-out installations).
+  // The Full Restore button is always in the main buttons; the restore panel opens below it.
+  show($('fullRestoreOpen'), component === 'server');
+  show($('undoOpen'), component === 'server' && !!s.checkpoint);
+  if (component === 'server') {
+    show($('undoRestore'), !!s.checkpoint && !restoreBusy);
+    if (s.checkpoint) setText($('undoInfo'), 'Last restore: ' + new Date(s.checkpoint.at).toLocaleString() + (s.checkpoint.source?.organization ? ' from a backup of ' + s.checkpoint.source.organization : '') + '. The data it replaced is kept until the next restore.');
+  }
   if(operationFailure)feedback($('svcActions'),operationFailure,true);
 }
 async function save(input) {
@@ -462,30 +561,16 @@ function serviceWindow() {
     const r = await invoke('service-show-certificate');
     return [(r.shown ? 'Shown in ' + (navigator.platform.startsWith('Mac') ? 'Finder' : navigator.platform.startsWith('Win') ? 'File Explorer' : 'your file manager') + ': ' : 'The certificate file is ') + r.path];
   });
-  $('newInstallChoice').onclick=()=>{show($('newInstallForm'),true);show($('initialRestoreForm'),false);};
-  $('restoreChoice').onclick=()=>{show($('initialRestoreForm'),true);show($('newInstallForm'),false);};
+  $('newInstallChoice').onclick=()=>{show($('newInstallForm'),true);};
+  const openRestore=()=>{show($('newInstallForm'),false);show($('fullRestore'),true);$('fullRestore').scrollIntoView({behavior:'smooth',block:'start'});$('fullRestoreForm').elements.file.focus();};
+  $('restoreChoice').onclick=openRestore;$('fullRestoreOpen').onclick=openRestore;
+  $('undoOpen').onclick=()=>{openRestore();$('undoButton').click();$('undoRestore').scrollIntoView({behavior:'smooth',block:'center'});};
+  $('fullRestoreClose').onclick=()=>{if(!restoreBusy)show($('fullRestore'),false);};
   $('newInstallForm').addEventListener('submit',event=>{
     event.preventDefault();const form=event.currentTarget;
     act(sendButton(form),'Validating keys…',async()=>{await invoke('install-new',Object.fromEntries(new FormData(form)));form.reset();await refresh();feedback(group,'Installation activated. Start TD Server, then TD Client.');return ['Installation activated.'];});
   });
-  const restore=$('initialRestoreForm');let valid=null;
-  restore.addEventListener('input',()=>{valid=null;$('initialRestoreConfirm').disabled=true;});
-  restore.addEventListener('submit',event=>{
-    event.preventDefault();const button=event.submitter,file=restore.elements.file.files[0],password=restore.elements.password.value,setupKey=restore.elements.setupKey.value;
-    act(button,button.value==='validate'?'Validating backup…':'Restoring…',async()=>{
-      if(!file||file.size>90*1024*1024)throw Error('Choose a TD backup smaller than 90 MB.');
-      const archive=await file.text();
-      if(button.value==='validate'){
-        valid=null;$('initialRestoreConfirm').disabled=true;
-        const info=await invoke('install-validate',{archive,password,setupKey});valid={file,password,setupKey};$('initialRestoreConfirm').disabled=false;
-        return ['Validated: '+info.organization+' · '+info.mode+' · Simulator '+(info.simulator?'included':'not included')];
-      }
-      if(!valid||valid.file!==file||valid.password!==password||valid.setupKey!==setupKey)throw Error('Validate the backup again.');
-      if(!confirm('Restore this environment? Stop TD Simulator before proceeding.'))return ['Restore cancelled.'];
-      const r=await invoke('install-restore',{archive,password,setupKey,confirm:true});restore.reset();valid=null;await refresh();
-      feedback(group,'Restored '+r.organization+'. '+(r.simulator?'Start TD Simulator, then ':'')+'Start TD Server.');return ['Restored.'];
-    });
-  });
+  fullRestoreWindow();
   $('adminRecoveryForm').addEventListener('submit', event => {
     event.preventDefault();
     const form = event.currentTarget;

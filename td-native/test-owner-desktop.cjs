@@ -8,7 +8,7 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'td-owner-test-'));
  const invoke=(action,input={})=>JSON.parse(execFileSync(process.execPath,[path.join(app,'control.cjs'),action],{input:JSON.stringify(input),env:{...process.env,HOME:home,USERPROFILE:home},encoding:'utf8'}));
  const passphrase='test-only-very-long-password';
  assert(!invoke('owner-status').initialized);
- assert(invoke('owner-create',{passphrase,confirm:passphrase}).keyId);
+ assert(invoke('owner-create',{passphrase,confirm:passphrase,understood:'yes'}).keyId);
  const store=path.join(home,'.transportdesk-owner'),owner=require('./TD-Owner/issuer.cjs');
  owner.prepareProduct(store,product);
  const result=invoke('owner-issue',{passphrase,organization:'Test',days:0});

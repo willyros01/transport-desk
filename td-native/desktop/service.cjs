@@ -181,8 +181,10 @@ function reason(result){
 }
 
 // ---- status -------------------------------------------------------------------------------
+/** The data replaced by the last restore, kept for "Undo last restore" (read without loading the server). */
+function restoreCheckpoint(){try{const c=JSON.parse(fs.readFileSync(path.join(root,'td-restore.checkpoint.json')));return c.root===path.join(root,'data')?{at:c.at,source:c.source||null}:null}catch{return null}}
 async function status(){
- const initial=component==='server'?{firstInstall:!fs.existsSync(path.join(root,'data','activation.json')),restorePending:fs.existsSync(path.join(root,'td-restore.pending'))}:{};
+ const initial=component==='server'?{firstInstall:!fs.existsSync(path.join(root,'data','activation.json')),restorePending:fs.existsSync(path.join(root,'td-restore.pending')),checkpoint:restoreCheckpoint()}:{};
  const c=config();
  const processes=ourProcesses();
  if(!c){
@@ -391,22 +393,69 @@ async function recoverAdministrator(input) {
   require(path.join(server, 'identities.cjs')).setPassword(identity.id, input.password);
   return {userId: identity.id};
 }
+// ---- 0.5.7.6 Full Restore (TD Server desktop window) ----------------------------------------
+// Local disaster recovery: always offered, works with TD Server stopped, on a new, partly configured, activated or
+// fully configured installation, also with missing or damaged administrator records. Authorized by the operating-system
+// account that owns the TD data (only it can run this desktop control program on these files) plus the backup's own
+// password. No administrator, setup key or new activation key. Never a network endpoint.
+function serverModules(){
+ process.env.TRANSPORT_DESK_REQUEST_DIR=path.join(root,'data');
+ const c=config();if(c?.vaultBackend)process.env.TD_VAULT_BACKEND=c.vaultBackend;
+ return {backup:require(path.join(application,'server','backup.cjs')),c};
+}
+/** What stays from this computer after a restore (never taken from the backup). */
+function keptHere(c){
+ const kept=[];
+ if(c){kept.push('Browser address '+c.publicOrigin,'TD Server address '+c.serverUrl,'Listening address '+(c.serverBind||'127.0.0.1'));
+  kept.push(c.tlsSource==='company'?'Company certificate files':'This computer’s own certificates (root.crt in '+path.join(root,'tls')+')');}
+ else kept.push('No network settings yet: press Start after the restore and TD uses this computer’s own address');
+ kept.push('This computer’s own key for saved passwords (the vault)');
+ return kept;
+}
+async function fullRestore(input,action){
+ if(component!=='server')throw Error('Use TD Server on the server computer.');
+ const {backup,c}=serverModules();
+ if(action==='undo'){
+  if(input.confirm!==true)throw Error('Confirm the undo first.');
+  if(ourProcesses().length)await stopProcesses(ourProcesses());
+  const r=await backup.undo();
+  return {...r,status:await status()};
+ }
+ if(typeof input.archive!=='string'||!input.archive)throw Error('Choose a TD backup file (.tdbak).');
+ const p=backup.decode(input.archive,input.password);
+ const info={...backup.authorize(p,{local:true}),kept:keptHere(c),running:ourProcesses().length>0};
+ if(action==='validate')return info;
+ if(action!=='apply')throw Error('Unknown restore action.');
+ if(input.confirm!==true)throw Error('Confirm the restore first.');
+ // TD Server is stopped for the restore and is not started again by itself: the administrator checks first.
+ const processes=ourProcesses();if(processes.length)await stopProcesses(processes);
+ const result=await backup.applyLocal(p);
+ const notes=[];
+ if(c){
+  const sso=path.join(os.homedir(),'.td-rfc-lab','sso','config.json');
+  if(result.simulator&&fs.existsSync(sso)){
+   try{const lab=JSON.parse(fs.readFileSync(sso));const callback=new URL('/auth/callback',c.publicOrigin).href;
+    if(lab.callback!==callback){lab.callback=callback;fs.writeFileSync(sso,JSON.stringify(lab,null,2)+'\n',{mode:0o600});notes.push('The lab sign-in service now accepts TD at '+callback+'.');}
+    if(!['127.0.0.1','0.0.0.0'].includes(lab.bind)&&!Object.values(os.networkInterfaces()).flat().some(a=>a&&a.address===lab.bind))
+     notes.push('The lab sign-in service listened on '+lab.bind+', which this computer does not have. In TD Simulator › Company sign-in, enter this computer’s address.');}
+   catch{}
+  }
+  notes.push('Company sign-in (SSO): the return address to register with your sign-in service is '+new URL('/auth/callback',c.publicOrigin).href+'.');
+ }
+ return {...info,...result,restored:true,notes,status:await status()};
+}
 // First installation is a local TD Server action, never a remote unauthenticated restore endpoint.
 async function firstInstall(input,action){
  if(component!=='server')throw Error('Use TD Server on the server computer.');
+ // 0.5.7.6: a restore is the same local Full Restore on any installation (no administrator setup key needed).
+ if(action==='validate'||action==='restore')return fullRestore(input,action==='validate'?'validate':'apply');
  if(ourProcesses().length)throw Error('Stop TD Server before initial installation or restore.');
  const c=config();
  process.env.TRANSPORT_DESK_REQUEST_DIR=path.join(root,'data');
  if(c?.vaultBackend)process.env.TD_VAULT_BACKEND=c.vaultBackend;
  const server=path.join(application,'server'), licensing=require(path.join(server,'licensing.cjs'));
- if(licensing.status().activated||fs.existsSync(path.join(root,'data','activation.json')))throw Error('Installation already has a license. Use Backup & Restore in TD Client.');
+ if(licensing.status().activated||fs.existsSync(path.join(root,'data','activation.json')))throw Error('Installation already has a license. Use Full Restore to bring back a backup.');
  const backup=require(path.join(server,'backup.cjs'));
- if(action==='validate'||action==='restore'){
-  const p=backup.decode(input.archive,input.password);const info=backup.authorize(p,{fresh:true,setupKey:input.setupKey});
-  if(action==='validate')return info;
-  if(input.confirm!==true)throw Error('Confirm restore first.');
-  backup.stage(p,{fresh:true,setupKey:input.setupKey});await backup.applyPending();return {restored:true,...info};
- }
  if(action!=='new')throw Error('Unknown installation action.');
  if(backup.isPending())throw Error('A restore is waiting. Apply it before a new installation.');
  const model=require(path.join(server,'model.cjs')),access=require(path.join(server,'access.cjs'));
@@ -414,4 +463,4 @@ async function firstInstall(input,action){
  const auth=await require(path.join(server,'auth.cjs')).createAuth(c?.publicOrigin||'https://127.0.0.1:8765',access.accounts);
  return auth.firstStart({headers:{},socket:{remoteAddress:'local-desktop'}},{appendHeader(){}},input);
 }
-module.exports={defaults,status,configure,start,stop,recoverAdministrator,operationsAddress,firstInstall};
+module.exports={defaults,status,configure,start,stop,recoverAdministrator,operationsAddress,firstInstall,fullRestore};

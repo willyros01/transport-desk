@@ -29,7 +29,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{let browser,sim,smtp;const pending=new Set();const errors=[];
 try{
  console.log('01 Owner generates real signing authority and paired keys');
- assert(control('owner-create',{passphrase,confirm:passphrase}).keyId);
+ assert(control('owner-create',{passphrase,confirm:passphrase,understood:'yes'}).keyId);
  require(path.join(owner,'application','issuer.cjs')).prepareProduct(path.join(home,'.transportdesk-owner'),path.join(worker,'application'));
  const keys=control('owner-issue',{passphrase,organization:'E2E lab',days:0});
  assert(keys.license.startsWith('TDL2.')&&keys.admin.startsWith('TDA2.'));

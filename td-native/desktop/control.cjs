@@ -10,7 +10,7 @@ function openOnDesktop(target,reveal=false){
 }
 async function main(){
  const action=process.argv[2],body=JSON.parse(fs.readFileSync(0,'utf8')||'{}');
- if(action==='inspect')return {component,home:os.homedir(),version:'0.5.7.5'};
+ if(action==='inspect')return {component,home:os.homedir(),version:'0.5.7.6'};
  if(component==='simulator'){
    const sim=require('./simulator.cjs');
    if (['sso-status','sso-setup','sso-switch','sso-secret','sso-rotate','sso-end-sessions','sso-user'].includes(action)) {
@@ -48,14 +48,26 @@ async function main(){
      return {path:file,shown:await openOnDesktop(file,true)};
    }
    if(action==='recover-administrator' && component==='server')return service.recoverAdministrator(body);
+   if(['full-restore-validate','full-restore-apply','full-restore-undo'].includes(action)&&component==='server')return service.fullRestore(body,action.slice(13));
  }
  if(component!=='owner')throw Error('Native service control is not yet implemented for this component.');
  const owner=require('./application/issuer.cjs'),store=path.join(os.homedir(),'.transportdesk-owner');
- if(action==='owner-status')return {initialized:fs.existsSync(path.join(store,'owner-private.pem'))};
+ if(action==='owner-status')return owner.authorityStatus(store);
  if(action==='owner-create'){
+   // 0.5.7.6: a new authority is not accepted by current TD Server builds; only after a clear confirmation.
+   if(body.understood!=='yes')throw Error('Tick the box to confirm that licences from a new authority are refused by current TD Server builds. To move an existing authority, use Restore Owner authority.');
    if(body.passphrase!==body.confirm)throw Error('Passphrases do not match.');
    return {keyId:owner.createAuthority(store,null,body.passphrase)};
  }
+ if(action==='owner-backup'){
+   if(body.password!==body.confirm)throw Error('Enter the same Owner backup password twice.');
+   const r=owner.backupAuthority(store,body.password);
+   const folder=[path.join(os.homedir(),'Downloads'),os.homedir()].find(d=>fs.existsSync(d));
+   const file=path.join(folder,'TD-Owner-authority-'+r.keyId+'-'+new Date().toISOString().slice(0,10)+'-'+Date.now().toString(36)+'.tdowner');
+   fs.writeFileSync(file,r.archive,{flag:'wx',mode:0o600});
+   return {path:file,keyId:r.keyId,issued:r.issued,shown:body.reveal===false?false:await openOnDesktop(file,true)};
+ }
+ if(action==='owner-restore')return owner.restoreAuthority(store,body.archive,body.password);
  if(action==='owner-export')return {authority:fs.readFileSync(path.join(store,'owner-public.json'),'utf8')};
  if(action==='owner-issue'){
    return owner.issue(store,body.passphrase,body.organization,Number(body.days||0));

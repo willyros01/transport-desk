@@ -209,7 +209,7 @@ for (const button of $$('#menu button')) button.addEventListener('click', () => 
   if (target === 'people') openPeople().catch(error => say($('#people .sub'),error.message,'error'));
   if (target === 'schedule') openSchedule();
   if (target === 'reports') openReports();
-  if (target === 'backup' && session?.user?.admin) showPage('backup');
+  if (target === 'backup' && session?.user?.admin) { showPage('backup'); backupStatus(); }
   if (target === 'setup') openSetup();
 });
 $('#banner-action').addEventListener('click', () => openSetup(3));
@@ -221,12 +221,21 @@ $('#sign-out').addEventListener('click', async () => {
   location.replace('/');
 });
 
+// 0.5.7.6: say before the backup whether TD Simulator's data will be in it.
+let simulatorRunning=null;
+async function backupStatus(){
+  const note=$('#backup-simulator-note');
+  try{const s=await api('/api/admin/backup/status');simulatorRunning=s.simulatorRunning;
+    say(note,s.simulatorRunning?'TD Simulator is running: a complete backup includes its DEV, QAS and PRD data.':'TD Simulator is not running: a complete backup will not include simulator data. Start TD Simulator first if you want it included.',s.simulatorRunning?'ok':'error');}
+  catch(error){simulatorRunning=null;say(note,error.message,'error');}
+}
 // Backup secrets travel over HTTPS to the server; only the encrypted archive is downloaded.
 $('#backup-export').addEventListener('submit', event => {
   event.preventDefault(); const form=event.currentTarget,button=event.submitter;
   busy(button,$('#backup-export-status'),'Encrypting backup…',async()=>{
     const {password,confirmPassword}=form.elements;
     if(password.value!==confirmPassword.value)throw Error('Enter the same backup password twice.');
+    if(button.value==='complete'){await backupStatus();if(simulatorRunning===false&&!confirm('TD Simulator is not running, so its data will not be in this backup. Make the backup without simulator data?'))return say($('#backup-export-status'),'Backup cancelled. Start TD Simulator, then export again.','error');}
     const result=await api('/api/admin/backup/export',{mode:button.value,password:password.value});
     const url=URL.createObjectURL(new Blob([result.archive],{type:'application/octet-stream'}));
     const link=node('a'); link.href=url; link.download='TD-'+button.value+'-'+new Date().toISOString().slice(0,10)+'.tdbak';

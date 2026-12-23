@@ -187,13 +187,14 @@
       <h1>Backup &amp; Restore</h1>
       <p class="sub">Export or restore your Transport Desk environment.</p>
       <form id="backup-export" class="card" autocomplete="off">
+        <p id="backup-simulator-note" class="status" role="status"></p>
         <div class="g2"><label class="f">Backup password<input name="password" type="password" minlength="12" maxlength="256" required autocomplete="new-password"></label><label class="f">Confirm backup password<input name="confirmPassword" type="password" required autocomplete="new-password"></label></div>
         <div class="g2"><div class="block"><h2>Export Configuration</h2><p>Settings, users, roles, SAP connections, email, SSO and schedules.</p><button type="submit" value="configuration">Export Configuration</button></div>
         <div class="block"><h2>Export Complete Environment</h2><p>Configuration, transport history, audit records and running local Simulator data, if available.</p><button type="submit" value="complete">Export Complete Environment</button></div></div>
         <p id="backup-export-status" class="status" role="status"></p>
       </form>
       <form id="backup-restore" class="card" autocomplete="off">
-        <h2>Restore Backup</h2><p>Restore a TD backup created on any supported platform. This replaces the current environment. Automatic imports will be suspended until you review Schedule.</p>
+        <h2>Restore Backup</h2><p>Restore a TD backup created on any supported platform. This replaces the current environment. Automatic imports will be suspended until you review Schedule.</p><p>If you cannot sign in, or TD Server is new or damaged, use <b>Full Restore</b> in the TD Server window instead. It works with TD Server stopped and needs only the backup file and its password.</p>
         <div class="g2"><label class="f">Backup file<input name="file" type="file" accept=".tdbak" required></label><label class="f">Backup password<input name="password" type="password" required></label></div>
         <div class="actions"><button type="submit" value="validate">Validate Backup</button><button id="backup-confirm" type="submit" value="restore" class="secondary" disabled>Restore</button></div>
         <p id="backup-restore-status" class="status" role="status"></p>

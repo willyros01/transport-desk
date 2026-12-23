@@ -1,10 +1,13 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Transport Desk</title><link rel="stylesheet" href="style.css"><script defer src="qr.js"></script><script defer src="app.js"></script>
-<header class="shell"><img src="td-approved-logo.png" alt="Transport Desk"><h1 id="title">Transport Desk</h1><span class="top-right">0.5.7.5 · <button id="textSize" type="button" class="link" aria-label="Text size">A</button></span></header>
+<header class="shell"><img src="td-approved-logo.png" alt="Transport Desk"><h1 id="title">Transport Desk</h1><span class="top-right">0.5.7.6 · <button id="textSize" type="button" class="link" aria-label="Text size">A</button></span></header>
 <main>
 <p id="notice" role="status">Checking application…</p>
-<section id="owner" hidden><h2>Owner licensing</h2><p id="status"></p>
-<form id="create" class="card"><h3>Initialize owner authority</h3><label>Owner passphrase<input name="passphrase" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" minlength="16" required></label><label>Confirm passphrase<input name="confirm" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" required></label><button class="btn">Initialize authority</button></form>
+<section id="owner" hidden><h2>Owner licensing</h2><p id="status" role="status"></p>
+<div id="authority" class="card" hidden><h3>Signing authority on this computer</h3><p>Key ID <b id="authorityKeyId"></b> · <span id="authorityOfficial"></span></p><p>Issued licences kept here: <b id="authorityIssued"></b></p></div>
+<form id="ownerRestore" class="card" autocomplete="off" hidden><h3>Restore Owner authority</h3><p>Moving to a new computer? Bring back your existing signing authority and every issued licence from an Owner backup file (.tdowner). Licences stay valid and TD Server keeps accepting new ones.</p><label>Owner backup file<input name="file" type="file" accept=".tdowner" required></label><label>Owner backup password<input name="password" type="password" autocomplete="off" required></label><button class="btn">Restore Owner authority</button></form>
+<form id="ownerBackup" class="card" autocomplete="off" hidden><h3>Back up Owner authority</h3><p>One file with the signing key (still locked with your owner passphrase), the public key and every issued licence and administrator setup key, locked again with a separate backup password. Keep it off this computer. It is never part of the TD Server backup.</p><label>Owner backup password (at least 12 characters)<input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></label><label>Confirm owner backup password<input name="confirm" type="password" autocomplete="new-password" required></label><button class="btn2">Save Owner backup</button></form>
+<form id="create" class="card"><h3>Initialize owner authority</h3><p class="warn-box"><b>Only for a brand-new owner.</b> A new authority is not accepted by the current TD Server builds, which trust only the official authority (key ID a97f6f318c47da498d25bc54). If you already have an authority on another computer, use Restore Owner authority above instead.</p><label class="tick"><input name="understood" type="checkbox" value="yes" required> I understand that licences from a new authority will be refused by current TD Server builds.</label><label>Owner passphrase<input name="passphrase" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" minlength="16" required></label><label>Confirm passphrase<input name="confirm" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" required></label><button class="btn">Initialize authority</button></form>
 <form id="prepare" class="card"><h3>Public verification key — owner build setup only</h3><button class="btn2">Show public authority</button><label>Public key for release builder<textarea id="authorityOut" readonly></textarea></label></form>
 <form id="issue" class="card"><h3>Generate license and administrator keys</h3><label>Organization<input name="organization" required></label><label>Validity in days (0 = no expiry)<input name="days" type="number" min="0" max="3650" value="0"></label><label>Owner passphrase<input name="passphrase" type="password" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" required></label><button class="btn">Generate both keys</button></form>
 <div id="result" class="card" hidden><label>Licence key<textarea readonly id="key"></textarea></label><button id="copyLicense" class="btn2">Copy Licence Key</button><label>Administrator setup key<textarea readonly id="adminKey"></textarea></label><button id="copyAdmin" class="btn2">Copy Administrator Key</button></div></section>
@@ -90,10 +93,10 @@
   <div class="big"><span class="light" id="svcLight"></span><span id="svcWord" role="status" aria-live="polite">Checking…</span></div>
   <p id="svcDetail" class="meta" hidden></p>
   <p id="svcMessage" class="meta warn" hidden></p>
-  <div id="svcActions" class="actions"><button id="openOperations" type="button" class="btn" hidden>Open Transport Desk</button><button id="serviceStart" type="button" class="btn" hidden>Start</button><button id="serviceStop" type="button" class="btn2" hidden>Stop</button></div>
+  <div id="svcActions" class="actions"><button id="openOperations" type="button" class="btn" hidden>Open Transport Desk</button><button id="serviceStart" type="button" class="btn" hidden>Start</button><button id="serviceStop" type="button" class="btn2" hidden>Stop</button><button id="fullRestoreOpen" type="button" class="btn2" hidden>Full Restore</button><button id="undoOpen" type="button" class="btn2" hidden>Undo last restore</button></div>
  </div>
  <div id="initialInstall" class="card" hidden>
-  <h2>Install Transport Desk</h2><p>Choose a new installation or restore an existing TD backup.</p>
+  <h2>Install Transport Desk</h2><p>Choose a new installation, or bring back an existing TD backup with Full Restore below.</p>
   <div class="actions"><button type="button" id="newInstallChoice" class="btn">New installation</button><button type="button" id="restoreChoice" class="btn2">Restore backup</button></div>
   <form id="newInstallForm" hidden autocomplete="off">
    <label>License key<textarea name="licenseKey" required></textarea></label>
@@ -101,11 +104,30 @@
    <label>SAP login name<input name="login" maxlength="12" required></label><label>Email<input name="email" type="email" required></label>
    <label>Administrator password<input name="password" type="password" minlength="12" required></label><button type="submit" class="btn">Activate and create administrator</button>
   </form>
-  <form id="initialRestoreForm" hidden autocomplete="off">
-   <label>Backup file<input name="file" type="file" accept=".tdbak" required></label><label>Backup password<input name="password" type="password" required></label>
-   <label>Administrator setup key issued with the backup license<textarea name="setupKey" required></textarea></label>
-   <div class="actions"><button type="submit" value="validate" class="btn">Validate Backup</button><button id="initialRestoreConfirm" type="submit" value="restore" class="btn2" disabled>Restore</button></div>
+ </div>
+ <div id="fullRestore" class="card" hidden>
+  <div class="cardhead"><h2>Full Restore</h2><button id="fullRestoreClose" type="button" class="link">Close</button></div>
+  <p>Bring back a complete TD backup (.tdbak) on this computer: users and passwords, licence, SAP landscapes, transport requests and their history, approvals, email, sign-in and schedule settings, and the simulator data when it was included. It works on a new or a configured installation, also when no administrator can sign in. You need only the backup file and its password. TD Server is stopped for the restore.</p>
+  <form id="fullRestoreForm" autocomplete="off">
+   <label>Backup file<input name="file" type="file" accept=".tdbak" required></label>
+   <label>Backup password<input name="password" type="password" required></label>
+   <button type="submit" class="btn">Check backup</button>
   </form>
+  <div id="restoreSummary" hidden>
+   <h3>Check before restoring</h3>
+   <table class="compare"><thead><tr><th></th><th>In the backup</th><th>On this computer now</th></tr></thead><tbody id="restoreCompare"></tbody></table>
+   <p class="meta">Kept from this computer (not taken from the backup):</p><ul id="restoreKept" class="kept"></ul>
+   <p id="restoreWarning" class="meta warn" hidden></p>
+   <label class="tick"><input type="checkbox" id="restoreAgree"> Replace the TD data on this computer with this backup. The current data is kept as a checkpoint until the next restore.</label>
+   <div class="actions"><button id="restoreNow" type="button" class="btn" disabled>Restore now</button><button id="restoreCancel" type="button" class="btn2">Cancel</button></div>
+  </div>
+  <div id="restoreProgress" hidden><progress id="restoreBar" max="4" value="0"></progress><p id="restoreStep" class="step" role="status" aria-live="polite"></p></div>
+  <div id="restoreDone" class="done" hidden role="status"></div>
+  <div id="undoRestore" hidden>
+   <p id="undoInfo" class="meta"></p>
+   <div id="undoConfirm" class="confirm" hidden><span>Put back the TD data that the last restore replaced? What the restore brought in is removed.</span><button id="undoYes" type="button" class="btn2">Undo last restore</button><button id="undoNo" type="button" class="link">Cancel</button></div>
+   <button id="undoButton" type="button" class="btn2">Undo last restore</button>
+  </div>
  </div>
  <div class="card">
   <label class="tick"><input type="checkbox" id="otherDevices"> Use from other devices on my network (iPad, phone)</label>

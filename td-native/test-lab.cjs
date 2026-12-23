@@ -25,7 +25,7 @@ async function startLab({name, origin, serverUrl, smtpPort, mailAddress, smtpSec
   const service = (p, fn, arg) => JSON.parse(execFileSync(process.execPath, ['-e', 'Promise.resolve(require("./service.cjs").' + fn + '(' + JSON.stringify(arg) + ')).then(x=>console.log(JSON.stringify(x))).catch(e=>{console.error(e);process.exit(1)})'], {cwd: p, env, encoding: 'utf8', timeout: 90000}));
   const lab = {tmp, home, env, owner, worker, client, service, origin, serverUrl, mailAddress, gatewayToken, labPassword, messages: [], pending: new Set(), sim: null, smtp: null, simOut: ''};
 
-  control('owner-create', {passphrase, confirm: passphrase});
+  control('owner-create', {passphrase, confirm: passphrase, understood: 'yes'});
   require(path.join(owner, 'application', 'issuer.cjs')).prepareProduct(path.join(home, '.transportdesk-owner'), path.join(worker, 'application'));
   lab.keys = control('owner-issue', {passphrase, organization: name + ' lab', days: 0});
 

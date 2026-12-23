@@ -78,14 +78,15 @@ function control(action, input = {}, where = payload) {
     const input = page.locator('#serviceForm [name=publicOrigin]');
     const word = page.locator('#svcWord'), detail = page.locator('#svcDetail'), feedback = page.locator('#svcActions + .action-feedback');
     await word.getByText('Stopped', {exact: true}).waitFor();
-    await page.locator('#svcMessage').getByText('Choose New installation or Restore backup. Review More settings if needed.').waitFor();
+    await page.locator('#svcMessage').getByText('Choose New installation, or use Full Restore below to bring back a backup. Review More settings if needed.').waitFor();
     await page.getByRole('button',{name:'New installation',exact:true}).waitFor();
     assert.equal(await page.locator('#serviceStart').isVisible(),false,'fresh install must not offer Start before activation');
     await page.getByRole('button',{name:'Restore backup',exact:true}).click();
-    await page.locator('#initialRestoreForm').waitFor();
-    assert.equal(await page.locator('#initialRestoreConfirm').isDisabled(),true,'restore requires validation');
+    await page.locator('#fullRestoreForm').waitFor();
+    assert.equal(await page.locator('#fullRestoreOpen').isVisible(),true,'0.5.7.6: Full Restore is a main button');
+    assert.equal(await page.locator('#fullRestoreForm [name=setupKey]').count(),0,'0.5.7.6: Full Restore needs no administrator setup key');
+    assert.equal(await page.locator('#restoreSummary').isVisible(),false,'restore requires a checked backup first');
     await page.getByRole('button',{name:'New installation',exact:true}).click();
-    assert.equal(await page.locator('#initialRestoreForm').isVisible(),false);
     const fresh = page.locator('#newInstallForm');
     await fresh.locator('[name=licenseKey]').fill(keys.license);
     await fresh.locator('[name=setupKey]').fill(keys.admin);
@@ -95,6 +96,8 @@ function control(action, input = {}, where = payload) {
     await fresh.getByRole('button',{name:'Activate and create administrator'}).click();
     await page.locator('#serviceStart').waitFor();
     assert.equal(await page.locator('#initialInstall').isVisible(),false,'activated server returns to normal menu');
+    assert.equal(await page.locator('#fullRestoreOpen').isVisible(),true,'0.5.7.6: Full Restore stays visible after activation');
+    await page.locator('#fullRestoreClose').click();
     console.log('PASS fresh desktop install offers restore or activation, validates real Owner keys and returns to the existing service menu');
     assert.equal(await page.locator('#svcLight').getAttribute('class'), 'light red');
     assert.equal(await page.locator('#serviceStop').isVisible(), false, 'nothing to stop');
