@@ -2,7 +2,7 @@
 
 **You install, set up and look after Transport Desk.**
 
-1. Install TD Server and TD Client (plus TD Simulator for a lab). Press **Start** in TD Server, then in TD Client, then **Open Transport Desk**.
+1. Install TD Server and TD Client (plus TD Simulator for a lab; on Linux with **Install Transport Desk**, manual section 2.3). Press **Start** in TD Server, then in TD Client, then **Open Transport Desk**.
 2. First start: paste the licence key and the administrator setup key, type your SAP login name, email and a password, and press **Activate and create administrator**.
 3. **Connect to SAP:** type the RFC user's values from SAP Basis and press **Save and test**. Check the routes and press **Confirm routes**. More landscapes (BW, SAP BTP, …): **SAP landscapes > Add landscape**.
 4. **People:** add at least one Requester (SAP login name + email) and one Approver (email only is enough). Press **Continue**.
@@ -18,6 +18,6 @@
 - iPad: tick **Use from other devices on my network (iPad, phone)** in both windows, install root.crt on the iPad, open the address shown.
 - A person forgot their password: People > **Send password reset link**.
 - Forgot your own password: TD Server window > Stop > More settings > **Reset a local administrator password** (needs the administrator setup key).
-- **Backup:** Backup & Restore > **Export Complete Environment** (start TD Simulator first in a lab). Keep the .tdbak file and its password apart.
-- **Disaster recovery or a new computer:** TD Server window > **Full Restore** > choose the .tdbak file, type its password, **Check backup**, tick, **Restore now**. No administrator password, setup key or new licence needed. **Undo last restore** puts the previous data back.
+- **Backup:** Backup & Restore > **Export Complete Environment** (start TD Simulator first in a lab). TD Server keeps the .tdbak file in its **backups** folder; keep a copy and its password apart, off the computer.
+- **Disaster recovery or a new computer:** TD Server window > **Full Restore** > choose the backup (listed from TD Server's backups folder) or another .tdbak file, type its password, **Check backup**, tick, **Restore now**. No administrator password, setup key or new licence needed. **Undo last restore** puts the previous data back.
 - **TD Owner on a new computer:** **Restore Owner authority** from the .tdowner file. Never press Initialize authority for an existing owner.
