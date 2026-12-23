@@ -30,9 +30,12 @@ certificate for browsing is passed only from TD Server to TD Client, which just 
 - TD Client keeps only "where is TD Server" (automatic on the same computer; on another computer found by network
   discovery or typed once, confirmed with a 6-digit pairing code). It receives the browser address and the browsing
   certificate from TD Server and just uses them.
-- TD Simulator is NOT part of the record (Willy, 23 Dec 2026): TD Server must not know about the simulator. In the real
-  world TD connects to real SAP systems instead; the simulator only stands in for them. Its SAP systems are entered in
-  TD's Setup like any real SAP system, and its lab sign-in like any company sign-in service.
+- TD Server never touches TD Simulator (Willy, 23 Dec 2026): it does not know about the simulator and never writes its
+  settings. In the real world TD connects to real SAP systems instead; the simulator only stands in for them. Its SAP
+  systems are entered in TD's Setup like any real SAP system.
+- The address record is readable by other programs, on the same computer or from another computer. TD Simulator reads
+  it by itself (local file, or over the network from TD Server's computer) to learn TD's browser address and keeps its
+  own lab sign-in return address in step. Nothing is ever written into the simulator by TD Server.
 - Each part uses the first registered address of another part that answers. When an address changes, the part reports
   it and TD Server updates everything that depends on it (TD Client, the browsing certificate); an authenticated address change does not pause operations, the administrator gets a note.
 - Company systems are never changed automatically: real SAP systems, company sign-in, company DNS, the mail server.
