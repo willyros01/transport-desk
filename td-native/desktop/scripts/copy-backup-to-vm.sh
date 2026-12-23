@@ -44,9 +44,10 @@ for f in "${files[@]}"; do say "  $(basename "$f")  ($(du -h "$f" | cut -f1), ma
 say ""
 
 # 2. The VM answers over SSH (through Tailscale).
-if ! ssh "${SSH_OPTIONS[@]}" "$VM" true 2>/tmp/td-copy-ssh.err; then
-  say "$(cat /tmp/td-copy-ssh.err)"
-  stop "The VM did not accept SSH at $VM. Check: Tailscale is connected on this Mac (menu bar icon), the VM is running, and this Mac's SSH key is allowed for $VM_USER on the VM. You can also try VM_HOST=100.76.200.116."
+errors=$(mktemp); trap 'rm -f "$errors"' EXIT
+if ! ssh "${SSH_OPTIONS[@]}" -o BatchMode=yes "$VM" true 2>"$errors"; then
+  say "$(cat "$errors")"
+  stop "The VM did not accept SSH at $VM. Check: Tailscale is connected on this Mac (menu bar icon), the VM is running, and this Mac's SSH key is allowed on the VM: run setup-vm-ssh-key.sh first."
 fi
 say "Connected to $VM."
 
