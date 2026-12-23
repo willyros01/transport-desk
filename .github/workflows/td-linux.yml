@@ -165,7 +165,7 @@ jobs:
             mode: fresh
             title: Ubuntu 24.04 ARM64 XFCE - fresh GDebi install, simulator folder, Mac backup restored and used from another machine
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash

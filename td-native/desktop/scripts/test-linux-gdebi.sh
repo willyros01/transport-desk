@@ -63,6 +63,8 @@ EOF
   # Close GDebi.
   for w in $(as_user xdotool search --name "Package Installer" 2>/dev/null || true); do as_user xdotool windowclose "$w" 2>/dev/null || true; done
   pkill -f "gdebi-gtk --non-interactive $copy" 2>/dev/null || true
+  # The installation is done: end the password helper too (it would otherwise wait up to 10 minutes for GDebi to quit).
+  kill $runner 2>/dev/null || true; pkill -u "$user" -f td-gdebi.exp 2>/dev/null || true; pkill -f "gdebi-gtk" 2>/dev/null || true
   wait $runner 2>/dev/null || true
   echo "PASS GDebi installed $name $version for $user"
 done
