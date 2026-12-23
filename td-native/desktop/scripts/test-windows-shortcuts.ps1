@@ -7,6 +7,7 @@ param(
   [Parameter(Mandatory=$true)][string]$Installers,   # folder holding the four new TD-*-setup.exe files (searched recursively)
   [string]$Previous = '',                             # folder holding the previous version's four installers (A4)
   [Parameter(Mandatory=$true)][string]$Version,
+  [string]$PreviousVersion = '',                      # 0.5.7.6: previous version with the same prefix (0.5.7.5 under 0.5.7.6): only check it is installed
   [string]$WindowTitle = ''                            # trial on an older build: the window title every component used then
 )
 $ErrorActionPreference = 'Stop'
@@ -129,7 +130,8 @@ if ($Previous) {
   foreach ($role in $roles) { Install-Silent (Find-Installer $Previous $role) }
   foreach ($role in $roles) {
     $old = (Installed-Entry $role).DisplayVersion
-    if (!$old -or $old -like "$Version*") { throw "Previous version of TD-$role was not installed (found '$old')" }
+    if ($PreviousVersion) { if (!$old -or $old -notlike "$PreviousVersion*") { throw "Previous version of TD-$role was not installed (found '$old')" } }
+    elseif (!$old -or $old -like "$Version*") { throw "Previous version of TD-$role was not installed (found '$old')" }
   }
   Pass "previous version of all four components installed ($((Installed-Entry 'Server').DisplayVersion))"
 }

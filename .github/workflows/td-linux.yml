@@ -252,7 +252,7 @@ jobs:
             exec_line=$(grep -m1 '^Exec=' "$(dpkg -L $p | grep '\.desktop$')" | cut -d= -f2- | sed 's/ %[a-zA-Z]//g')
             sudo -u tduser -H env DISPLAY=:77 XDG_RUNTIME_DIR=/tmp/xdg-tduser WEBKIT_DISABLE_DMABUF_RENDERER=1 $exec_line >/tmp/td-open-$p.log 2>&1 &
             title=$(case $p in td-server) echo 'TD Server';; td-client) echo 'TD Client';; td-simulator) echo 'TD Simulator';; td-owner) echo 'TD Owner';; esac)
-            for i in $(seq 1 60); do win=$(sudo -u tduser env DISPLAY=:77 xdotool search --name "^$title\$" 2>/dev/null | head -n1); [ -n "$win" ] && break; sleep 1; done
+            win=""; for i in $(seq 1 60); do win=$(sudo -u tduser env DISPLAY=:77 xdotool search --name "^$title\$" 2>/dev/null | head -n1 || true); [ -n "$win" ] && break; sleep 1; done
             test -n "$win" || { cat /tmp/td-open-$p.log; echo "$title window did not open"; exit 1; }
             sleep 5; sudo env DISPLAY=:77 import -window root "$RUNNER_TEMP/screens/open-$p.png" || true
             pgrep -u tduser -x "$p" >/dev/null
