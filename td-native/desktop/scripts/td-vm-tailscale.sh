@@ -77,8 +77,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   if (s.publicOrigin !== origin) stop('TD Server kept the browser address ' + s.publicOrigin + '.');
   done('TD Server uses ' + origin + ' (TD Server itself listens only on this computer, ' + serverUrl + ')');
   say('\n3. TD Client: browser address ' + origin + ', listening on all networks');
+  // TD Client's setup checks TD Server over HTTPS, so TD Server runs for that moment and is stopped again afterwards
+  // (its sign-in settings may still change below).
+  if (!control('server', 'service-start').running) stop('TD Server did not start with the new address.');
   const d = control('client', 'service-defaults');
   control('client', 'service-configure', {bind: '0.0.0.0', publicOrigin: origin, serverUrl, serverCaCert: d.serverCaCert});
+  control('client', 'service-stop'); control('server', 'service-stop');
   const c = control('client', 'service-defaults');
   if (c.publicOrigin !== origin) stop('TD Client kept the browser address ' + c.publicOrigin + '.');
   done('TD Client uses ' + origin);
@@ -95,8 +99,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const tlsDir = lab.tlsDir && fs.existsSync(path.join(lab.tlsDir, 'root.crt')) ? lab.tlsDir : path.join(path.dirname(ssoFile), 'tls');
     const certs = require(path.join(payloads.server, 'application', 'shared', 'certificates.cjs'));
     const cert = path.join(tlsDir, 'server.crt'), key = path.join(tlsDir, 'server.key'), rootKey = path.join(tlsDir, 'root.key'), rootCert = path.join(tlsDir, 'root.crt');
-    const cover = certs.coverage(cert);
-    await certs.issueLeaf({rootKey, rootCert, key, cert, hostname: address, dns: cover.dns, addresses: [...new Set([...cover.addresses, address])]});
+    if (fs.existsSync(cert) && fs.existsSync(rootKey)) {
+      const cover = certs.coverage(cert);
+      await certs.issueLeaf({rootKey, rootCert, key, cert, hostname: address, dns: cover.dns, addresses: [...new Set([...cover.addresses, address])]});
+    } else await certs.ensureCertificates({directory: tlsDir, hostname: address, names: [address, 'localhost'], ips: [address, '127.0.0.1'], caName: 'TD Simulator Lab SSO CA'});
     for (const f of [key, cert]) fs.chmodSync(f, 0o600);
     writeJSON(ssoFile, {...lab, issuer: ssoNew, bind: address, port, callback: origin + '/auth/callback', tlsDir});
     labRoot = rootCert;
