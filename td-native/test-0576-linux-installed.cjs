@@ -219,22 +219,40 @@ function mailServer() {
     pass('Restored TD started for other devices at ' + status.publicOrigin + ' (this computer’s own address, not the Mac’s), certificate from this computer');
     return;
   }
+  if (phase === 'lab-sso') {
+    // The lab company sign-in, set up as on Willy's Mac (TD Simulator's sign-in service on 127.0.0.1, TD Server using it
+    // with its certificate), so the Tailscale script must move it too.
+    const status = control('client', 'service-status'), current = status.publicOrigin;
+    const issuer = 'https://127.0.0.1:8782';
+    control('simulator', 'sso-setup', {issuer, callback: current + '/auth/callback', organization: 'E2E lab', email: 'operator@example.test', password: 'Lab-operator-Pass-2026', bind: '127.0.0.1'});
+    control('simulator', 'sso-switch', {enabled: true});
+    const secret = control('simulator', 'sso-secret', {email: 'operator@example.test'});
+    await waitFor('the lab sign-in answers', async () => (control('simulator', 'sso-status')).ready, 90000);
+    const labRoot = fs.readFileSync(path.join(lab, 'sso', 'tls', 'root.crt'), 'utf8');
+    process.env.TRANSPORT_DESK_REQUEST_DIR = path.join(serverRoot, 'data');
+    const sso = require(path.join(apps.server, 'application', 'server', 'sso-config.cjs'));
+    const saved = await sso.save({type: 'oidc', issuer, clientId: control('simulator', 'sso-status').clientId, clientSecret: secret.clientSecret, prdAcr: 'urn:td:lab:mfa', caPem: labRoot});
+    assert.equal(saved.issuer, issuer);
+    pass('Lab company sign-in set up as on the Mac: TD Simulator’s sign-in service at ' + issuer + ', TD Server uses it with its certificate');
+    return;
+  }
   if (phase === 'tailnet') {
-    // Section 5.5: a computer whose devices reach it only through a private network such as Tailscale. The browser
-    // address is set by hand to that network's address (here a test interface named tailscale0, like Tailscale's).
-    const address = process.argv[4];
-    const origin = 'https://' + address + ':8765';
-    for (const app of ['client', 'server']) control(app, 'service-stop');
-    control('server', 'service-configure', {bind: '127.0.0.1', publicOrigin: origin, serverUrl: 'https://127.0.0.1:8766'});
-    assert(control('server', 'service-start').running, 'TD Server starts with the Tailscale browser address');
-    const d = control('client', 'service-defaults');
-    control('client', 'service-configure', {bind: '0.0.0.0', publicOrigin: origin, serverUrl: 'https://127.0.0.1:8766', serverCaCert: d.serverCaCert});
-    assert(control('client', 'service-start').running, 'TD Client starts listening on all networks');
-    const status = control('client', 'service-status');
-    assert.equal(status.publicOrigin, origin, 'the address typed by hand is kept');
-    fs.copyFileSync(control('client', 'service-defaults').rootCertificate, path.join(dir, 'root.crt'));
-    fs.writeFileSync(path.join(dir, 'device.json'), JSON.stringify({origin, addressChanged: true}));
-    pass('Browser address set by hand to the private-network (Tailscale-style) address ' + origin + ' and kept; TD Server and TD Client restarted with it');
+    // After desktop/scripts/td-vm-tailscale.sh (Willy's Oracle VM over Tailscale): every TD address is the Tailscale one.
+    const address = process.argv[4], origin = 'https://' + address + ':8765', issuer = 'https://' + address + ':8782';
+    assert.equal(control('server', 'service-defaults').publicOrigin, origin, 'TD Server browser address');
+    const client = control('client', 'service-status');
+    assert.equal(client.publicOrigin, origin, 'TD Client browser address'); assert(client.running, 'TD Client running');
+    assert(control('server', 'service-status').running, 'TD Server running'); assert(control('simulator', 'sim-status').running, 'TD Simulator running');
+    const labConfig = JSON.parse(fs.readFileSync(path.join(lab, 'sso', 'config.json'), 'utf8'));
+    assert.deepEqual({issuer: labConfig.issuer, bind: labConfig.bind, callback: labConfig.callback}, {issuer, bind: address, callback: origin + '/auth/callback'});
+    assert(new crypto.X509Certificate(fs.readFileSync(path.join(lab, 'sso', 'tls', 'server.crt'))).checkIP(address), 'lab sign-in certificate covers ' + address);
+    process.env.TRANSPORT_DESK_REQUEST_DIR = path.join(serverRoot, 'data');
+    assert.equal(require(path.join(apps.server, 'application', 'server', 'sso-config.cjs')).settings().issuer, issuer, 'TD Server uses the moved lab sign-in');
+    const certs = path.join(home, 'Downloads', 'TD-certificates');
+    for (const f of ['TD-root.crt', 'TD-lab-sign-in-root.crt']) fs.copyFileSync(path.join(certs, f), path.join(dir, f));
+    fs.copyFileSync(path.join(certs, 'TD-root.crt'), path.join(dir, 'root.crt'));
+    fs.writeFileSync(path.join(dir, 'device.json'), JSON.stringify({origin, addressChanged: true, issuer}));
+    pass('After the Tailscale script: TD Server and TD Client use ' + origin + ', the lab sign-in moved to ' + issuer + ' (certificate renewed, TD return address set), TD Server uses it, the two certificates are in Downloads/TD-certificates');
     return;
   }
   if (phase === 'device') {
@@ -245,6 +263,12 @@ function mailServer() {
     assert.equal(health.status, 200, 'the certificate is trusted for ' + origin + ' and TD answers'); assert.equal(health.body.version, '0.5.7.7');
     const cookie = await signIn(origin, ca, expected.admin.id, expected.admin.password);
     pass('From another machine: HTTPS to ' + origin + ' is trusted with the TD root certificate; the original Mac administrator signs in with the original password');
+    if (device.issuer) {
+      const labCa = fs.readFileSync(path.join(dir, 'TD-lab-sign-in-root.crt'));
+      const discovery = await get(device.issuer + '/.well-known/openid-configuration', {ca: labCa});
+      assert.equal(discovery.status, 200, 'the lab sign-in answers at ' + device.issuer); assert.equal(discovery.body.issuer, device.issuer);
+      pass('From another machine: the lab sign-in answers at ' + device.issuer + ', trusted with TD-lab-sign-in-root.crt');
+    }
     if (device.addressChanged) {
       // Changing the browser address after setup is a setup decision: TD pauses operations and names the change until an
       // administrator confirms it (Setup > Review and confirm). Set the address before the first start after a restore to avoid this.

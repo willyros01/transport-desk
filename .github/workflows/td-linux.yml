@@ -337,14 +337,18 @@ jobs:
           docker run --rm --add-host "$(hostname):$ip" -v /tmp/td-device:/work -v /tmp/td-tests:/tests -e NODE_PATH=/tests/node_modules \
             "mcr.microsoft.com/playwright:v$version-noble" node /tests/test-0576-linux-installed.cjs device /work
           cp /tmp/td-device/other-device-transports.png "$RUNNER_TEMP/screens/" || true
-      - name: Private network like Tailscale on the VM - browser address set by hand, used from another machine
+      - name: Private network like Tailscale on the VM - td-vm-tailscale.sh moves every TD address, used from another machine
         run: |
           # A test network interface named like Tailscale's (TD's automatic choice never uses it).
           sudo ip link add tailscale0 type dummy
           sudo ip addr add 100.100.1.2/32 dev tailscale0
           sudo ip link set tailscale0 up
+          # The lab company sign-in as on the Mac, then Willy's one-step script moves every TD address to the Tailscale one.
+          sudo -u tdfresh -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs lab-sso /tmp/td-migration
+          sudo cp desktop/scripts/td-vm-tailscale.sh /tmp/td-tests/ && sudo chmod a+r /tmp/td-tests/td-vm-tailscale.sh
+          sudo -u tdfresh -H bash -c 'cd ~ && bash -s 100.100.1.2' < /tmp/td-tests/td-vm-tailscale.sh
           sudo -u tdfresh -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs tailnet /tmp/td-migration 100.100.1.2
-          sudo cp /tmp/td-migration/device.json /tmp/td-migration/root.crt /tmp/td-device/
+          sudo cp /tmp/td-migration/device.json /tmp/td-migration/root.crt /tmp/td-migration/TD-lab-sign-in-root.crt /tmp/td-device/
           sudo chmod -R a+rX /tmp/td-device
           version=$(node -p "require('/tmp/td-tests/node_modules/playwright/package.json').version")
           docker run --rm -v /tmp/td-device:/work -v /tmp/td-tests:/tests -e NODE_PATH=/tests/node_modules \
