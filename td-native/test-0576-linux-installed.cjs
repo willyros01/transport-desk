@@ -31,6 +31,15 @@ function control(app, action, input = {}) {
   if (r.status !== 0) throw Error(app + ' ' + action + ': ' + ((r.stderr || '').trim() || r.error));
   return JSON.parse(r.stdout);
 }
+// Company sign-in discovery as TD Server itself does it: its own runtime, with the operating system's trusted list
+// (TD Server runs with NODE_USE_SYSTEM_CA=1) and only the CA TD Server has saved for the sign-in service.
+function serverDiscovery() {
+  const node = path.join(apps.server, 'runtime', process.arch === 'arm64' ? 'arm64' : 'x64', 'node');
+  const code = 'const s=require("./sso-config.cjs"),c=s.settings();import("openid-client").then(async o=>{try{await o.discovery(new URL(c.issuer),c.clientId,c.clientSecret,undefined,await s.discoveryOptions(c,6));console.log("DISCOVERY OK",!!c.caPem)}catch(e){console.log("DISCOVERY FAILED",e.cause?.code||e.code||e.message)}})';
+  const r = spawnSync(fs.existsSync(node) ? node : process.execPath, ['-e', code], {cwd: path.join(apps.server, 'application', 'server'), encoding: 'utf8', timeout: 60000,
+    env: {...process.env, NODE_USE_SYSTEM_CA: '1', NODE_OPTIONS: '', TRANSPORT_DESK_REQUEST_DIR: path.join(serverRoot, 'data')}});
+  return (r.stdout || '').trim() + (r.stderr ? ' ' + r.stderr.trim().split('\n').pop() : '');
+}
 const serverRoot = path.join(home, '.transportdesk-cs'), clientRoot = path.join(home, '.transportdesk-client'), lab = path.join(home, '.td-rfc-lab'), ownerStore = path.join(home, '.transportdesk-owner');
 // What must survive an upgrade unchanged: all TD records (not logs, process records or caches that change while running).
 function fingerprint() {
@@ -233,7 +242,23 @@ function mailServer() {
     const sso = require(path.join(apps.server, 'application', 'server', 'sso-config.cjs'));
     const saved = await sso.save({type: 'oidc', issuer, clientId: control('simulator', 'sso-status').clientId, clientSecret: secret.clientSecret, prdAcr: 'urn:td:lab:mfa', caPem: labRoot});
     assert.equal(saved.issuer, issuer);
-    pass('Lab company sign-in set up as on the Mac: TD Simulator’s sign-in service at ' + issuer + ', TD Server uses it with its certificate');
+    // A person who signs in with the lab sign-in (each person stores its address: Willy's VM, "not set up in Transport Desk").
+    const access = require(path.join(apps.server, 'application', 'server', 'access.cjs'));
+    let person = access.accounts().find(u => (u.authType === 'sso' ? u : u.ssoLink)?.ssoIssuer === issuer);
+    if (!person) {
+      const local = access.accounts().find(u => u.authType === 'local' && u.enabled && !u.ssoLink);
+      assert(local, 'a restored local account to link to the lab sign-in');
+      person = await access.linkSso({id: local.id, login: 'operator@example.test'}, {id: local.id, admin: true});
+    }
+    assert.equal(person.ssoLink?.ssoIssuer || person.ssoIssuer, issuer);
+    fs.writeFileSync(path.join(dir, 'lab-person.json'), JSON.stringify({id: person.id, login: person.ssoLink?.login || person.login}));
+    // As after a Mac restore: on the Mac the lab sign-in CA is trusted through the keychain, so TD Server has no CA of its own
+    // for it (Willy's VM: "Company sign-in is unavailable", UNABLE_TO_VERIFY_LEAF_SIGNATURE).
+    const vault = require(path.join(apps.server, 'application', 'server', 'vault.cjs')), v = vault.open();
+    delete v.identityProvider.caHash; vault.save(v); require(path.join(apps.server, 'application', 'server', 'trust.cjs')).remove('sso-issuer');
+    const before = serverDiscovery();
+    assert.match(before, /DISCOVERY FAILED/, 'before the script, TD Server must not trust the lab sign-in (as on Willy\'s VM): ' + before);
+    pass('Lab company sign-in set up as on the Mac: sign-in service at ' + issuer + ', ' + person.name + ' signs in with it, TD Server has no CA of its own for it (' + before + ')');
     return;
   }
   if (phase === 'tailnet') {
@@ -248,11 +273,30 @@ function mailServer() {
     assert(new crypto.X509Certificate(fs.readFileSync(path.join(lab, 'sso', 'tls', 'server.crt'))).checkIP(address), 'lab sign-in certificate covers ' + address);
     process.env.TRANSPORT_DESK_REQUEST_DIR = path.join(serverRoot, 'data');
     assert.equal(require(path.join(apps.server, 'application', 'server', 'sso-config.cjs')).settings().issuer, issuer, 'TD Server uses the moved lab sign-in');
+    // The person follows the new lab sign-in address, and TD recognizes the lab sign-in's answer for that person.
+    const access = require(path.join(apps.server, 'application', 'server', 'access.cjs')), wanted = JSON.parse(fs.readFileSync(path.join(dir, 'lab-person.json'), 'utf8'));
+    const person = access.accounts().find(u => u.id === wanted.id);
+    assert.equal((person.authType === 'sso' ? person : person.ssoLink).ssoIssuer, issuer, 'the person follows the new lab sign-in address');
+    assert(access.accounts().every(u => { const e = u.authType === 'sso' ? u : u.ssoLink; return !e || !/^https:\/\/127\.0\.0\.1:8782$/.test(e.ssoIssuer); }), 'nobody keeps the old lab sign-in address');
+    const found = access.resolveSso({sub: 'lab-subject-1', email: wanted.login, email_verified: true});
+    assert.equal(found?.id, wanted.id, 'TD recognizes the lab sign-in answer for ' + wanted.login + ' (not "not set up in Transport Desk")');
+    assert(fs.readdirSync(path.join(serverRoot, 'data')).some(f => f.startsWith('access.json.before-')), 'a copy of the people file is kept');
+    // TD Server trusts the lab sign-in through the VM's trusted list, without a CA of its own.
+    const after = serverDiscovery();
+    assert.match(after, /DISCOVERY OK false/, 'TD Server reaches the lab sign-in: ' + after);
+    // Both certificates are in the VM's trusted list, readable by every account (Willy's VM: 0600 copies, openssl code 21).
+    for (const [name, source] of [['td-root.crt', control('client', 'service-defaults').rootCertificate], ['td-lab-sign-in-root.crt', path.join(lab, 'sso', 'tls', 'root.crt')]]) {
+      const file = '/usr/local/share/ca-certificates/' + name, st = fs.statSync(file);
+      assert.equal(st.mode & 0o777, 0o644, file + ' readable by every account'); assert.equal(st.uid, 0, file + ' owned by root');
+      assert.equal(fs.readFileSync(file, 'utf8').trim(), fs.readFileSync(source, 'utf8').trim(), file + ' is the right certificate');
+    }
+    const tls = spawnSync('openssl', ['s_client', '-connect', address + ':8765', '-CApath', '/etc/ssl/certs'], {input: '', encoding: 'utf8', timeout: 20000});
+    assert.match(tls.stdout || '', /Verify return code: 0 \(ok\)/, 'this account verifies TD\'s address with the VM\'s trusted list');
     const certs = path.join(home, 'Downloads', 'TD-certificates');
     for (const f of ['TD-root.crt', 'TD-lab-sign-in-root.crt']) fs.copyFileSync(path.join(certs, f), path.join(dir, f));
     fs.copyFileSync(path.join(certs, 'TD-root.crt'), path.join(dir, 'root.crt'));
     fs.writeFileSync(path.join(dir, 'device.json'), JSON.stringify({origin, addressChanged: true, issuer}));
-    pass('After the Tailscale script: TD Server and TD Client use ' + origin + ', the lab sign-in moved to ' + issuer + ' (certificate renewed, TD return address set), TD Server uses it, the two certificates are in Downloads/TD-certificates');
+    pass('After the Tailscale script: TD Server and TD Client use ' + origin + ', the lab sign-in moved to ' + issuer + ' (certificate renewed, TD return address set), TD Server uses it, the two certificates are in Downloads/TD-certificates; the lab-sign-in person moved and is recognized; TD Server and this account trust both certificates through the VM\'s list (644)');
     return;
   }
   if (phase === 'device') {

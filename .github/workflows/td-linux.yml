@@ -346,7 +346,13 @@ jobs:
           # The lab company sign-in as on the Mac, then Willy's one-step script moves every TD address to the Tailscale one.
           sudo -u tdfresh -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs lab-sso /tmp/td-migration
           sudo cp desktop/scripts/td-vm-tailscale.sh /tmp/td-tests/ && sudo chmod a+r /tmp/td-tests/td-vm-tailscale.sh
-          sudo -u tdfresh -H bash -c 'cd ~ && bash -s 100.100.1.2' < /tmp/td-tests/td-vm-tailscale.sh
+          # Run as on Willy's VM: in a terminal, as the account that uses TD, typing that account's password when sudo asks.
+          sudo apt-get install -y -qq expect >/dev/null
+          sudo -u tdfresh -H env TD_USER_PASSWORD="$TD_USER_PASSWORD" expect -c '
+            set timeout 900
+            spawn bash /tmp/td-tests/td-vm-tailscale.sh 100.100.1.2
+            expect { -re {password for [^:]*:} { send "$env(TD_USER_PASSWORD)\r"; exp_continue } timeout { puts "TIMED OUT"; exit 2 } eof }
+            lassign [wait] pid spawnid os code; exit $code'
           sudo -u tdfresh -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs tailnet /tmp/td-migration 100.100.1.2
           sudo cp /tmp/td-migration/device.json /tmp/td-migration/root.crt /tmp/td-migration/TD-lab-sign-in-root.crt /tmp/td-device/
           sudo chmod -R a+rX /tmp/td-device
