@@ -1,8 +1,50 @@
 
 # Transport Desk: future to-do list
 
-Items Willy has kept for later. Newest first. Updated 23 Dec 2026 (F-005 to F-008 added); 20 Dec 2026 (F-004 added, F-001 widened to the full SAP HANA
+Items Willy has kept for later. Newest first. Updated 24 Dec 2026 (F-009 to F-012 added from the Mac to Oracle VM migration); 23 Dec 2026 (F-005 to F-008 added); 20 Dec 2026 (F-004 added, F-001 widened to the full SAP HANA
 implementation). Nothing here is to be built until Willy says so.
+
+---
+
+## F-009 to F-012: found during the Mac to Oracle VM migration (0.5.7.7), for 0.5.7.8
+
+Decided by: Willy (Wilfredo Rosales), 24 Dec 2026: "yes to the proposed fix in addition to current fix list". All four go into 0.5.7.8 with F-008.
+
+### F-009: Linux, the TD window trusts TD's own certificate
+- Found: the TD Client window on the VM showed "Unacceptable TLS certificate". setup.cjs adds TD's root to the trusted list only on a Mac
+  (security add-trusted-cert); on Linux nothing is added, so WebKitGTK refuses TD's address.
+- Worked around on the VM by hand: TD root copied to /usr/local/share/ca-certificates/td-root.crt, update-ca-certificates, then
+  chmod 644. The copy first kept the 0600 mode of the source file, so checks run as the user failed (openssl code 21) until chmod 644.
+- Fix: TD does this on Linux itself, with the file readable by every account (644), and the TD Client app restarted afterwards
+  (it reads the trusted list once, at start). Test: open the TD window on Linux after a fresh install and after a restore.
+
+### F-010: Linux, TD Server trusts the lab sign-in certificate
+- Found: "Company sign-in is unavailable" in the browser. TD Server runs with NODE_USE_SYSTEM_CA=1; on the Mac the lab sign-in CA is in the
+  keychain, on Linux it was not, so discovery failed with UNABLE_TO_VERIFY_LEAF_SIGNATURE. The GitHub test missed it because it gave TD
+  Server the CA directly (sso-config caPem), which a migration does not do.
+- Worked around on the VM: lab sign-in root added to the Ubuntu trusted list (644), TD Server restarted.
+- Fix: TD makes the lab sign-in CA trusted for TD Server on Linux (its own trust store or the system list), and the test covers a restore
+  without caPem.
+
+### F-011: Each person points to the sign-in service record, not to its address (part of F-008)
+- Found: after the address change every lab-sign-in account showed "Your company account is not set up in Transport Desk yet". Each
+  person in access.json stores ssoIssuer (the issuer URL); 8 people still held https://127.0.0.1:8782 from the Mac.
+- Worked around on the VM: ssoIssuer moved to https://100.76.200.116:8782 for the 8 people (copy kept as access.json.before-vm-address).
+- Fix: people reference the sign-in service record; an address change updates one place. One-time conversion of access.json at upgrade.
+  Safety rule kept: the same login from a different sign-in service never opens the same account.
+
+### F-012: Long status messages no longer squeeze the row
+- Found: a long import error (request 102, BTP-TEST, the deliberate lab failure) took the whole row; the transport details were squeezed
+  to one letter per line. Cause: rows are a grid "28px 1fr auto"; the status sits in the auto column and grows to its full text, while
+  overflow-wrap: anywhere lets the details shrink to one character.
+- Fix: cap the status column (for example minmax(0, 36em)) and give the details a minimum width; the message wraps. Test with a long
+  message at all text sizes and on a narrow window.
+
+### Script only (no build): td-vm-tailscale.sh gets the steps that were done by hand
+- Move people's ssoIssuer from the old lab address to the new one (with a backup copy of access.json).
+- On Linux, add TD's root and the lab sign-in root to the trusted list with mode 644, then restart the TD Client app.
+- Fix its closing text: when company sign-in is on, say "sign in with your company account", not user ID and password.
+- Certified on GitHub before it is handed over.
 
 ---
 
