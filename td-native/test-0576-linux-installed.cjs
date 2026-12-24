@@ -261,14 +261,26 @@ function mailServer() {
     const origin = device.origin;
     const health = await get(origin + '/api/health', {ca});
     assert.equal(health.status, 200, 'the certificate is trusted for ' + origin + ' and TD answers'); assert.equal(health.body.version, '0.5.7.7');
-    const cookie = await signIn(origin, ca, expected.admin.id, expected.admin.password);
-    pass('From another machine: HTTPS to ' + origin + ' is trusted with the TD root certificate; the original Mac administrator signs in with the original password');
     if (device.issuer) {
+      // Company sign-in is on: people sign in with the company account (TD offers no password sign-in then). From the
+      // other machine: TD sends the browser to the moved lab sign-in, and the lab sign-in accepts TD's return address
+      // (Willy's Mac: "invalid_redirect_uri" after the address changed).
       const labCa = fs.readFileSync(path.join(dir, 'TD-lab-sign-in-root.crt'));
       const discovery = await get(device.issuer + '/.well-known/openid-configuration', {ca: labCa});
       assert.equal(discovery.status, 200, 'the lab sign-in answers at ' + device.issuer); assert.equal(discovery.body.issuer, device.issuer);
-      pass('From another machine: the lab sign-in answers at ' + device.issuer + ', trusted with TD-lab-sign-in-root.crt');
+      const start = await get(origin + '/auth/login', {ca});
+      assert([302, 303].includes(start.status), 'TD starts company sign-in: HTTP ' + start.status + ' ' + JSON.stringify(start.body).slice(0, 200));
+      const to = new URL(start.headers.location);
+      assert.equal(to.origin, device.issuer, 'TD sends the browser to the lab sign-in at ' + device.issuer);
+      assert.equal(to.searchParams.get('redirect_uri'), origin + '/auth/callback', 'TD asks to come back to ' + origin);
+      const page = await get(to.href, {ca: labCa});
+      assert(page.status < 400, 'the lab sign-in accepts TD at ' + origin + ': HTTP ' + page.status + ' ' + String(typeof page.body === 'string' ? page.body : JSON.stringify(page.body)).slice(0, 300));
+      assert(!/invalid_redirect_uri|redirect_uri did not match/.test(typeof page.body === 'string' ? page.body : JSON.stringify(page.body)), 'no invalid_redirect_uri');
+      pass('From another machine: TD and the lab sign-in answer over ' + new URL(origin).hostname + ' (certificates TD-root.crt and TD-lab-sign-in-root.crt); TD sends the browser to the lab sign-in at ' + device.issuer + ' and the lab sign-in accepts TD\'s return address ' + origin + '/auth/callback (no invalid_redirect_uri)');
+      return;
     }
+    const cookie = await signIn(origin, ca, expected.admin.id, expected.admin.password);
+    pass('From another machine: HTTPS to ' + origin + ' is trusted with the TD root certificate; the original Mac administrator signs in with the original password');
     if (device.addressChanged) {
       // Changing the browser address after setup is a setup decision: TD pauses operations and names the change until an
       // administrator confirms it (Setup > Review and confirm). Set the address before the first start after a restore to avoid this.
