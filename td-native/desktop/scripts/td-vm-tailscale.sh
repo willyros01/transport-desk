@@ -189,7 +189,8 @@ phase() { TD_PHASE="$1" TD_STATE="$work/state.json" TD_ADDRESS="$address" TD_SER
 phase configure || exit 1
 
 say ""; say "6. Linux trust: TD's certificate and the lab sign-in certificate (asks for the password of $(id -un) once)"
-roots=$("$node" -e 'const s=require(process.argv[1]);console.log([s.tdRoot,s.labRoot||""].join("\n"))' "$work/state.json")
+roots=$("$node" -e 'const s=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));console.log([s.tdRoot,s.labRoot||""].join("\n"))' "$work/state.json") || fail "Could not read the certificate list."
+[ -n "$roots" ] || fail "Could not read the certificate list."
 td_root=$(printf '%s\n' "$roots" | sed -n 1p); lab_root=$(printf '%s\n' "$roots" | sed -n 2p)
 [ -t 0 ] || fail "No terminal for the password. Run it with ssh -t (see the top of this script)."
 sudo -v || fail "The password was not accepted. Nothing was trusted; TD is stopped. Run the script again."
