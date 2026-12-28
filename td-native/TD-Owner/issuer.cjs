@@ -114,7 +114,7 @@ function backupAuthority(store, password) {
 function readOwnerBackup(archive, password) {
   if (typeof archive !== 'string' || archive.length > 50 * 1024 * 1024) throw new Error('Choose a valid TD Owner backup file (.tdowner).');
   let a; try { a = JSON.parse(archive); } catch { throw new Error('This is not a TD Owner backup file (.tdowner).'); }
-  if (a?.format !== OWNER_FORMAT) throw new Error(a?.format === 'TD-backup-1' ? 'This is a TD Server backup. Use Full Restore in TD Server for it.' : 'This is not a TD Owner backup file (.tdowner).');
+  if (a?.format !== OWNER_FORMAT) throw new Error(['TD-backup-1', 'TD-backup-2'].includes(a?.format) ? 'This is a TD Server backup. Use Full Restore in TD Server for it.' : 'This is not a TD Owner backup file (.tdowner).');
   let p;
   try {
     const salt = Buffer.from(a.salt, 'base64'), iv = Buffer.from(a.iv, 'base64'), tag = Buffer.from(a.tag, 'base64');
