@@ -43,8 +43,8 @@ activation, VM settings or user data have been changed.
   with the backup retained. Repeat install and uninstall use the same launcher.
 
 ## Validation
-Local backup/restore and focused workflow/certificate/cache checks passed.
+Local full backup and restore (fresh, configured, Owner authority and history), ticketing, browser small-item, and focused workflow/certificate/cache/RFC-plan checks passed.
 10k/50k/100k synthetic prefix catalog tests passed. AMD64 and ARM64 service
-manager fixtures exercised installation/adoption/no-op/uninstall/reinstall.
+manager fixtures exercised installation/adoption/no-op/managed upgrade/uninstall/reinstall.
 They do not prove actual native ARM64 or AMD64 VM installs. Native release,
 browser suites, real SAP and device trust tests require further verification.

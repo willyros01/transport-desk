@@ -49,4 +49,11 @@ try {
   const first=model.requests();first[0].value=99;assert.equal(model.requests()[0].value,1);
   model.write(file,{id,createdAt:'2026-12-28T00:00:00Z',value:2});assert.equal(model.requests()[0].value,2);
   console.log('PASS request read cache invalidation and copy isolation');
+  // One landscape user, never an embedded or per-destination password. Each actual SAP client still needs provisioning.
+  process.env.TD_VAULT_KEY=crypto.randomBytes(32).toString('base64');
+  const sap=load('sap-connection'),destinations={};
+  for(const sid of ['DEV','QAS','PRD'])for(const client of ['100','200','300'])if(sid+'/'+client!=='DEV/100')destinations[sid+'/'+client]={sid,client,host:sid.toLowerCase()+'.example.test',sysnr:'00'};
+  sap.store({sid:'DEV',client:'100',host:'dev.example.test',sysnr:'00',user:'TD_RFC',password:'synthetic-only-password',destinations},'erp');
+  const plan=sap.rfcUserPlan('erp');assert.equal(plan.user,'TD_RFC');assert.equal(new Set(plan.destinations.map(x=>x.target)).size,9);assert(!JSON.stringify(plan).includes('synthetic-only-password'));
+  console.log('PASS landscape RFC user plan: nine unique SAP clients without exposing the password');
 } finally {fs.rmSync(root,{recursive:true,force:true});}
