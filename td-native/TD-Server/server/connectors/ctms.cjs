@@ -75,7 +75,7 @@ async function api(landscape, method, route, body, {retry = true} = {}) {
   const diagnostic = 'SAP BTP · HTTP ' + response.status + ' · ' + method + ' · ' + host(where);
   const refusal = (status, message) => fail(status, message, {diagnostic});
   if (response.status === 401) throw refusal(400, 'SAP BTP refused the service key. Check the key.');
-  if (response.status === 403) throw refusal(403, 'SAP BTP denied access. Check the service plan and permissions.');
+  if (response.status === 403) throw refusal(403, 'The service key may not do this in Cloud Transport Management. Imports require the plan "standard" or "transport_operator".');
   if (response.status === 404) throw refusal(404, 'SAP BTP resource not found. Check the service key and nodes.');
   if (response.status === 423) throw refusal(409, 'Another import is running. Try again when it finishes.');
   throw refusal(502, 'SAP BTP returned an error. Check the service and try again.');
