@@ -189,6 +189,7 @@ function showSim(s) {
   show($('simStop'), !!(s.running || s.stoppable));
   show($('simGenerate'), !!s.running);
   show($('simOrganizer'), !!s.running);
+  show($('simCertificates'), !!s.running);
 }
 async function simStatus() { const s = await invoke('sim-status'); showSim(s); return s.running; }
 async function simulatorSso() {
