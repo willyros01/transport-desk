@@ -11,6 +11,16 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'td-owner-test-'));
  assert(invoke('owner-create',{passphrase,confirm:passphrase,understood:'yes'}).keyId);
  const store=path.join(home,'.transportdesk-owner'),owner=require('./TD-Owner/issuer.cjs');
  owner.prepareProduct(store,product);
+ const privateFile=path.join(store,'owner-private.pem'), privateBefore=fs.readFileSync(privateFile), recordsBefore=fs.readdirSync(store).sort();
+ const wrong='incorrect lab passphrase';
+ assert.throws(()=>owner.issue(store,wrong,'Test',0),/Could not unlock the existing Owner key/);
+ assert.deepEqual(fs.readdirSync(store).sort(),recordsBefore);
+ assert.deepEqual(fs.readFileSync(privateFile),privateBefore);
+ // Invalid encrypted envelopes are rejected rather than silently signing without a passphrase.
+ const damaged=path.join(tmp,'damaged');fs.cpSync(store,damaged,{recursive:true});
+ fs.writeFileSync(path.join(damaged,'owner-private.pem'),'-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n');
+ assert.throws(()=>owner.issue(damaged,passphrase,'Test',0),/Could not unlock the existing Owner key/);
+ assert.deepEqual(fs.readdirSync(damaged).sort(),recordsBefore);
  const result=invoke('owner-issue',{passphrase,organization:'Test',days:0});
  assert(result.license.startsWith('TDL2.'));assert(result.admin.startsWith('TDA2.'));
  const data=path.join(tmp,'data');process.env.TRANSPORT_DESK_REQUEST_DIR=data;fs.mkdirSync(data);

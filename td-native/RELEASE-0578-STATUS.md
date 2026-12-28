@@ -48,3 +48,15 @@ Local full backup and restore (fresh, configured, Owner authority and history), 
 manager fixtures exercised installation/adoption/no-op/managed upgrade/uninstall/reinstall.
 They do not prove actual native ARM64 or AMD64 VM installs. Native release,
 browser suites, real SAP and device trust tests require further verification.
+
+## Candidate repair — 2026-12-28 18:49 EST
+Superseded runs 52398002446 (Linux) and 52398002450 (desktop) did not
+pass. Linux package control metadata had a stale 0.5.7.7 preinst marker;
+the marker now matches 0.5.7.8 and an actual fixture .deb passes the
+same dpkg-deb check. Owner wrong-passphrase handling now reports an
+actionable error for every encrypted-key decoding failure without
+issuing a license or rewriting the authority. Direct Owner signing and
+restore regressions and the strengthened browser regression passed
+locally (Chromium; local WebKit lacks GTK dependencies). Native CI
+still must pass the required WebKit test, full native acceptance and
+package checks before restricted Cuberoot publication.

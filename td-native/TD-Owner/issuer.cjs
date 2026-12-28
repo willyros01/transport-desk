@@ -43,15 +43,16 @@ function issueUnlocked(store, passphrase, issuedTo, days=0) {
  if (!Number.isInteger(days)||days<0||days>3650||typeof issuedTo!=='string'||!issuedTo.trim()||issuedTo.length>160)throw Error('Enter organization and validity 0–3650 days.');
  const info=JSON.parse(fs.readFileSync(path.join(store,'owner-public.json')));
  const encryptedKey = fs.readFileSync(path.join(store, 'owner-private.pem'));
+ // Only passphrase-protected PKCS#8 keys are accepted. OpenSSL error codes
+ // differ across releases and may report padding, ASN.1 or decoder failures.
+ if (!/^-----BEGIN ENCRYPTED PRIVATE KEY-----[\s\S]+-----END ENCRYPTED PRIVATE KEY-----\s*$/.test(encryptedKey.toString('utf8'))) {
+   throw new Error('The existing Owner private key is damaged or not passphrase-protected. Restore a verified Owner backup.');
+ }
  let key;
  try {
    key = crypto.createPrivateKey({key: encryptedKey, format: 'pem', passphrase});
- } catch (error) {
-   if (error.code === 'ERR_OSSL_BAD_DECRYPT' || error.code === 'ERR_OSSL_EVP_BAD_DECRYPT' ||
-       /bad decrypt/i.test(error.message)) {
-     throw new Error('Could not unlock the existing Owner key. Enter the passphrase used when that key was created, including any spaces.');
-   }
-   throw error;
+ } catch {
+   throw new Error('Could not unlock the existing Owner key. Enter the passphrase used when that key was created, including any spaces. If the passphrase is correct, restore a verified Owner backup.');
  }
  const actual=crypto.createPublicKey(key).export({format:'pem',type:'spki'});
  if(actual!==info.publicKey)throw Error('Owner key pair does not match.');
