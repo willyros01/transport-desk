@@ -12,10 +12,11 @@
 **Later**
 
 - Top menu: **Transports · Schedule · People · Reports · Setup**. Reports download as Excel or CSV.
-- Roles per landscape and a person's email: People > **Actions > Edit profile**.
-- Setup > More settings: **Ticket system** (Jira, ServiceNow), **Certificate for people's devices**, **Allow release in TD**, the **override token** for Emergency import, and **Add a released transport to an import queue**.
+- Roles per landscape, a person's email and **Approval method for this person's requests**: People > **Actions > Edit profile**. Make sure every approval level has an eligible approver for that method.
+- RFC: **Connect to SAP > RFC user provisioning** lists the SID/client targets. Basis provisions the account in each client; verify each destination, then complete the authorized test imports.
+- Setup > More settings: **Ticket system** (Jira, ServiceNow), **Certificates for people's devices**, **Allow release in TD**, the **override token** for Emergency import, and **Add a released transport to an import queue**.
 - A saved setup change pauses operations: open **Review and confirm**, then **Confirm changes and resume**. You get one email per pause.
-- iPad: tick **Use from other devices on my network (iPad, phone)** in both windows, install root.crt on the iPad, open the address shown.
+- iPad: tick **Use from other devices on my network (iPad, phone)** in both windows, download the verified public CA files or use **Send certificates** in Setup. For each CA, open the file, install its profile in Settings > General > VPN & Device Management, then enable full trust in Settings > General > About > Certificate Trust Settings. Open the TD address shown.
 - A person forgot their password: People > **Send password reset link**.
 - Forgot your own password: TD Server window > Stop > More settings > **Reset a local administrator password** (needs the administrator setup key).
 - **Backup:** Backup & Restore > **Export Complete Environment** (start TD Simulator first in a lab). TD Server keeps the .tdbak file in its **backups** folder; keep a copy and its password apart, off the computer.

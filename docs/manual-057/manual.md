@@ -497,6 +497,8 @@ If something is wrong, the message appears next to the button in plain words, an
 
 ![After Save and test: the connection folds to one line; every route ticked; production protection only into production. In the lab, type 300 as the client of PRD.](images/routes.png)
 
+**One RFC account setting per ABAP landscape (0.5.7.8).** In **Connect to SAP**, expand **RFC user provisioning** after confirming the routes. TD lists the configured SID/client destinations using the landscape RFC user. SAP Basis must provision that dedicated account in every listed client, with the necessary least-privilege roles, using SU01 or approved central user administration/identity management. The same user name and credential can be used across the landscape only if each client is provisioned to accept it. TD does not use TMSADM/TMSSUP or create users. Verify each destination; a successful read/interface check is not proof of release/import permission. Finish the authorized test imports before operations.
+
 **An SAP BTP landscape (Cloud Transport Management).** There is no RFC user. Instead:
 
 1. In the SAP BTP cockpit, create a service key for your Cloud Transport Management instance (plan **standard**, or the **transport_operator** role; an export-only key cannot import).
@@ -553,6 +555,8 @@ People only see and do what their roles allow, and TD Server checks this on ever
 - **In TD:** TD sends them **no** approval emails at all; their approvals wait under **My Approvals** in TD. If they reply to an old email anyway, TD answers "You approve in Transport Desk" and does not use the reply.
 
 Never both at once. Switching moves the waiting requests to the new channel. When a ticket system is set up, the switch has a third choice, **Ticket**: TD then sends that approver no approval emails and shows them no Approve or Reject buttons; the decision is read from the ticket (section 8.5).
+
+**Requester-specific approvals (0.5.7.8).** In People > **Actions > Edit profile**, set **Approval method for this person's requests** to Existing route rules, Email, Ticket, or In TD. The route still needs all its approval levels and distinct authorized approvers. Example: ALICE uses Email while BOB uses Ticket on the same DEV-to-QAS route. Assign approvers of both types at each required level. This applies to new requests; the eligible approvers are recorded when the request is submitted. Revoked approvers cannot act and the production MFA rule is not bypassed.
 
 **Changing a person's email.** In **Actions > Edit profile**, **Email (TD sends all mail here)** can be changed for any person at any time, also an email that came from the company sign-in, and set back. TD never overwrites an email set here with the one the sign-in service sends. Changing it does not pause operations.
 
@@ -650,7 +654,7 @@ Administrators open setup again from **Setup** in the top menu. The four steps s
 
 - the production rule "Production approvals need a fresh company sign-in (MFA) and are decided in TD";
 - **Ticket system** (section 7.7);
-- **Certificate for people's devices**: the root certificate of TD Client (root.crt) that TD attaches to people's first email (section 3.4). TD finds it by itself when TD Client runs on the same computer; otherwise press **Upload certificate**;
+- **Certificates for people's devices**: TD Client's public root CA and, when configured, the distinct company/lab sign-in CA are offered as separate downloads and included in applicable onboarding emails. If the Client is on a different host, upload its verified public root CA. Select an active device user under **Send certificates**, review the recipient and SHA-256 fingerprints, confirm, then send. No password change is triggered. Never send a private key. On iPhone/iPad open one downloaded certificate, immediately install its profile under Settings > General > VPN & Device Management, then turn on full trust under Settings > General > About > Certificate Trust Settings. Repeat for the second CA if required. A lab administrator can also open **Device certificates** from the running TD Simulator on its own computer and transfer the downloaded public files securely;
 - **Allow release in TD**: requesters release their own transports in TD, tasks first, then the request (section 8.2). Off by default. It applies to ABAP landscapes only;
 - the **Override token (16 or more characters) for Emergency import on the transports screen**. The token is set here; the Emergency import itself is on the transports screen (section 8.7);
 - an **Ownership exception** (let a requester request a transport they do not own);
