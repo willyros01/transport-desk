@@ -352,7 +352,7 @@ async function lab(engine) {
     const signInWithLink = async (page, id) => {
       const message = await theLab.waitForMail(id.toLowerCase() + '@example.test', item => item.subject === 'Transport Desk: set your password');
       const cert = message.attachments.find(item => item.filename === 'TD-root-certificate.crt');
-      assert(cert && cert.contentType === 'application/x-x509-ca-cert' && cert.content.equals(rootCrt), id + ': the first email carries TD Client\'s root.crt as TD-root-certificate.crt');
+      assert(cert && cert.contentType === 'application/x-x509-ca-cert' && new (require("node:crypto").X509Certificate)(cert.content).fingerprint256 === new (require("node:crypto").X509Certificate)(rootCrt).fingerprint256, id + ': the first email carries TD Client\'s root.crt as TD-root-certificate.crt');
       assert(/VPN & Device Management/.test(message.text) && !/PRIVATE KEY/.test(cert.content.toString()), id + ': install steps, no private key');
       await page.goto(message.text.match(/https:\/\/\S+\?set-password=\S+/)[0]);
       await page.locator('#set-password-form [name=password]').fill(passwords[id]);

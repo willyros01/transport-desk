@@ -1,5 +1,5 @@
 #!/bin/bash
-# TD 0.5.7.7 TEST: install Transport Desk on Linux the way a person does, with the "Install Transport Desk" launcher,
+# TD 0.5.7.8 TEST: install Transport Desk on Linux the way a person does, with the "Install Transport Desk" launcher,
 # as an ordinary account with administrator rights (sudo group), typing the real password into the terminal window.
 # No test shortcut for the installation: no polkit rule, no passwordless sudo, no graphical installer.
 #
@@ -89,11 +89,13 @@ for i in $(seq 1 60); do
     class=$(as_user xprop -id "$id" WM_CLASS 2>/dev/null | tr 'A-Z' 'a-z' || true)
     case "$class" in *terminal*|*konsole*|*xterm*) term=$id ;; esac
   done
-  [ -n "$term" ] && grep -q "Installing needs administrator rights" "$log" 2>/dev/null && break
+  [ -n "$term" ] && break
   sleep 1
 done
 [ -n "$term" ] || fail "no terminal window opened"
-grep -q "Installing needs administrator rights" "$log" || fail "the installer did not ask for the password"
+focus "$term"; as_user xdotool key 1 Return
+for i in $(seq 1 30); do grep -q "Administrator permission is required" "$log" 2>/dev/null && break; sleep 1; done
+grep -q "Administrator permission is required" "$log" || fail "the installer did not ask for the password"
 echo "Terminal window $term: $(as_user xdotool getwindowname "$term" 2>/dev/null) / $(as_user xprop -id "$term" WM_CLASS 2>/dev/null)"
 sleep 2
 # Type the password into the terminal once it has the keyboard; check that the installer went on, try again if not.
@@ -108,11 +110,11 @@ for attempt in 1 2 3; do
   echo "Attempt $attempt: active window $(as_user xdotool getactivewindow 2>/dev/null) (terminal $term)"
   shot "3-password-$attempt"
   as_user xdotool type --delay 60 "$password"; as_user xdotool key Return
-  for i in $(seq 1 60); do grep -qE '^(Installing \(|NOT INSTALLED|INSTALLED)' "$log" 2>/dev/null && break 2; sleep 1; done
+  for i in $(seq 1 60); do grep -qE '^=== TD SERVICE INTEGRATION:' "$log" 2>/dev/null && break 2; sleep 1; done
 done
-for i in $(seq 1 600); do grep -qE '^(INSTALLED|NOT INSTALLED)' "$log" 2>/dev/null && break; sleep 1; done
+for i in $(seq 1 600); do grep -qE '^(PACKAGES INSTALLED|PACKAGE INSTALLATION COMPLETE|SERVICE ADOPTION COMPLETE|MANAGED UPGRADE COMPLETE|REPEAT INSTALL PASSED|ERROR:)' "$log" 2>/dev/null && break; sleep 1; done
 sleep 2; shot 4-result
-grep -q '^INSTALLED' "$log" || fail "the installer did not finish with INSTALLED"
+grep -qE '^(PACKAGES INSTALLED|PACKAGE INSTALLATION COMPLETE|SERVICE ADOPTION COMPLETE|MANAGED UPGRADE COMPLETE|REPEAT INSTALL PASSED)' "$log" || fail "the installer did not finish with INSTALLED"
 focus "$term"; as_user xdotool key Return; sleep 2
 echo "----- installer window text (log) -----"; cat "$log"; echo "---------------------------------------"
 echo "PASS ($desktop) the Install Transport Desk launcher installed TD as $user: started from the file manager, password typed in the terminal window"

@@ -130,7 +130,7 @@ def step_log(rid, target, row, objects, owner):
 
 
 def default_root():
-    return Path.home()/".td-rfc-lab"/"trans"   # 0.5.7.7: the simulator keeps its transport folder in its own home folder
+    return Path.home()/".td-rfc-lab"/"trans"   # 0.5.7.8: the simulator keeps its transport folder in its own home folder
 
 def atomic(path, payload):
     write_bytes(path,(json.dumps(payload,indent=2,sort_keys=True)+"\n").encode())

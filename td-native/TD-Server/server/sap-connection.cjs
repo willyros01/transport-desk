@@ -123,14 +123,16 @@ function rfcUserPlan(landscapeId) {
     ...Object.entries(cfg.destinations||{}).map(([target,value])=>({target, host:value.host, sysnr:value.sysnr}))];
   return {user:cfg.user, destinations, advice:'Ask Basis to provision the same dedicated RFC user in each listed SAP client (SU01 or your approved CUA/identity management process). Assign only the authorized TD roles. TD does not create accounts or modify TMSADM/TMSSUP.'};
 }
-async function verifyRfcUser(landscapeId) {
+async function verifyRfcUser(landscapeId, target) {
   const plan=rfcUserPlan(landscapeId), cfg=configuration(landscapeId);
   if (!plan) throw error(409,'Configure an ABAP RFC landscape first.');
+  const chosen=plan.destinations.find(item=>item.target===target);
+  if (!chosen) throw error(400,'Choose one configured RFC destination.');
   const rows=[];
-  for (const item of plan.destinations) {
+  for (const item of [chosen]) {
     if (JSON.stringify(configuration(landscapeId))!==JSON.stringify(cfg)) throw error(409,'RFC configuration changed; repeat the verification.');
     try {
-      const value=await call({operation:'CAPABILITIES',target:item.target},{landscapeId});
+      const value=await call({operation:'CAPABILITIES',target:item.target},{landscapeId,timeoutMs:22000});
       rows.push({...item, verified:true, checks:value.checks, pending:value.pending, note:'Read and interface checks only; import and release authorizations require commissioning proof.'});
     } catch (failure) {rows.push({...item, verified:false, note:failure.status?failure.message:'RFC verification failed.'});}
   }

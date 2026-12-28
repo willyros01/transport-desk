@@ -195,7 +195,7 @@ function copyTree(src,dst){
  return files;
 }
 function countFiles(dir){let n=0;for(const e of fs.readdirSync(dir,{withFileTypes:true})){if(e.isSymbolicLink())continue;if(e.isDirectory())n+=countFiles(path.join(dir,e.name));else if(e.isFile())n++}return n}
-// 0.5.7.7: TD never needs the SAP folder /usr/sap/trans (on a real SAP system only <SID>adm uses it, and TD reaches SAP by RFC).
+// 0.5.7.8: TD never needs the SAP folder /usr/sap/trans (on a real SAP system only <SID>adm uses it, and TD reaches SAP by RFC).
 // TD Simulator stands in for the SAP system and always keeps its pretend transport folder in its own home folder,
 // ~/.td-rfc-lab/trans, on Linux, Mac and Windows: no administrator rights, nothing created outside the home folder.
 // Simulator data that 0.5.7.6 or older kept in a TD-marked SAP-path folder is copied over once; that old folder is

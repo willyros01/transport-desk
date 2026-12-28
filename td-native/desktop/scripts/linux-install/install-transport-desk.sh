@@ -11,7 +11,7 @@ set -Eeuo pipefail
 umask 077
 VERSION='@VERSION@'
 PACKAGE_VERSION='@PACKAGE_VERSION@'
-if [[ "$PACKAGE_VERSION" != '0.5.7+7' ]]; then echo "Release package hashes must be updated before using this installer."; exit 1; fi
+if [[ "$PACKAGE_VERSION" != '0.5.7+8' ]]; then echo "Release package hashes must be updated before using this installer."; exit 1; fi
 # Existing launcher starts this script with no arguments. Never require shell commands.
 if [[ $# == 0 ]]; then
  self=$(readlink -f "$0")
@@ -35,11 +35,11 @@ if [[ $# == 0 ]]; then
  case "$choice" in 1) action=--install;; 2) action=--uninstall-plan;; 3|'') finish 0;; *) echo "Invalid selection. No changes made."; finish 1;; esac
  account=$(id -un)
  [[ $account != root ]] || { echo "Open this installer as your normal desktop user, not root."; finish 1; }
- echo "Administrator permission is required. Enter your Linux password if requested."
- sudo -v || finish 1
  logdir="${XDG_CACHE_HOME:-$HOME/.cache}/transport-desk"
  mkdir -p "$logdir"; log="$logdir/install.log"
  printf '\n=== %s ===\n' "$(date)" | tee -a "$log"
+ echo "Administrator permission is required. Enter your Linux password if requested." | tee -a "$log"
+ sudo -v || finish 1
  if [[ $action == --uninstall-plan ]]; then
   sudo bash "$self" --uninstall-plan --user "$account" --packages "$here" 2>&1 | tee -a "$log" || finish 1
   printf '\nClose all TD desktop windows and ensure no transactions or restores are active.\n'
@@ -223,17 +223,13 @@ else
 fi
 # Pin the approved package hashes. Only use authentic packages decrypted by Cuberoot.
 declare -A sha=(
- [server]=d0b40bae798401e47b5999feee802695bab26d04f903e10dae3e1006e33f3271
- [client]=fc4df0d70f45c048f96d8339f755c203eba7a10ea6ab5ff173f2fd40e84a2e0b
- [simulator]=ced23ca5973f25f159651e9aff1bc57018b0d7e38c89288aa2fdf3fc61894a8c
- [owner]=d6721bac8ab51164145e0f1b170f5fa7c2f5facd9f5448c4f0e19c106cda0871
+ [server]=@HASH_SERVER@
+ [client]=@HASH_CLIENT@
+ [simulator]=@HASH_SIMULATOR@
+ [owner]=@HASH_OWNER@
 )
-if [[ $arch == arm64 ]]; then
- sha[server]=4779508bfa10a4675d8abc5fdaa4a32ae73853b7e63d6022761b51c3ba511e09
- sha[client]=2d08c2f0fb36873e87908b57eb1550e3c1638aad593a5b57a4d89fab768b3220
- sha[simulator]=ec95eb4c684d324c4c4b26c3b966b0a102d3f88c39b9e79ef4d3412ae8e45951
- sha[owner]=d02c69a1435f673c546e306f8a1c701ff0e48de6454ad9d5efbe25468603f787
-fi
+[[ "$arch" == '@ARCH@' ]] || die "Download the installer for $arch."
+for hash in "${sha[@]}"; do [[ $hash =~ ^[0-9a-f]{64}$ ]] || die "Release package hashes are missing."; done
 roles=(simulator server client owner)
 # Browser duplicate downloads have a suffix such as " (1).deb".
 # Search the installer folder and original installer archive folder. Only accepted hashes are used.
@@ -384,7 +380,13 @@ if [[ $mode == --undo ]]; then
  exit
 fi
 # Existing managed installation: do not replace packages under live services.
-if (( present && ${#needed[@]} )); then die "A managed installation needs a different release-aware upgrade procedure; nothing changed."; fi
+if (( present && ${#needed[@]} )); then
+ for c in "${cs[@]}"; do
+  [[ ${have[$c]:-} == "$version" || -n ${selected[$c]:-} ]] || die "Download all matching Server, Client and Simulator packages before upgrading."
+  systemctl is-enabled --quiet "td-$c.service" || die "Managed $c is disabled; no changes."
+  systemctl is-active --quiet "td-$c.service" || die "Managed $c is not active; no changes."
+ done
+fi
 if (( ${#needed[@]} )); then
  files=()
  # Stage verified packages into a root-only folder, preventing replacement after validation.
@@ -397,11 +399,34 @@ if (( ${#needed[@]} )); then
   [[ $(dpkg-deb -f "$f" Package) == "td-$c" && $(dpkg-deb -f "$f" Version) == "$version" && $(dpkg-deb -f "$f" Architecture) == "$arch" ]] || die "Wrong package metadata."
   files+=("$f")
  done
- assert_no_td_processes
- snapshot pre-package-install
  plan=$(apt-get -s --no-remove install "${files[@]}") || die "APT installation preview failed."
  if grep -Eq '^(Remv|Purg) ' <<<"$plan"; then die "APT would remove existing software."; fi
- apt-get -y --no-remove install "${files[@]}" </dev/null 9>&- || die "APT installation failed; previous TD data snapshot retained."
+ if (( present )); then
+  assert_no_td_processes ignore-owned
+  # Stop in dependency order, retaining existing registration. On any failure after package
+  # replacement starts, leave services stopped rather than launch mixed binaries.
+  for c in "${reverse[@]}"; do systemctl stop "td-$c.service"; done
+ else
+  for c in "${reverse[@]}"; do
+   [[ -n ${have[$c]:-} ]] || continue
+   if status_ok "$c" >/dev/null; then ctl "$c" stop >/dev/null || die "Could not stop $c. Close its desktop window."; fi
+  done
+ fi
+ assert_no_td_processes
+ snapshot pre-package-install
+ apt-get -y --no-remove install "${files[@]}" </dev/null 9>&- || die "APT installation failed; previous TD data snapshot retained. Managed services remain stopped; repair package installation before starting."
+ if (( present )); then
+  for c in "${cs[@]}"; do
+   [[ $(dpkg-query -W -f='${db:Status-Status} ${Version}' "td-$c") == "installed $version" ]] || die "Mixed package versions; services remain stopped."
+  done
+  for c in "${cs[@]}"; do
+   if ! systemctl start "td-$c.service" || ! status_ok "$c" >/dev/null; then
+    for stop in "${reverse[@]}"; do systemctl stop "td-$stop.service" || true; done
+    die "Upgrade readiness failed; all managed services stopped, previous data snapshot retained."
+   fi
+  done
+  printf '%s\n' "$VERSION" > "$marker"
+ fi
  echo "Verified package installation completed."
 fi
 # Restore the original installer's desktop shortcuts for newly installed packages.
@@ -446,7 +471,7 @@ if (( present )); then
   grep -Fxq "0::/system.slice/td-$c.service" "/proc/$pid/cgroup" || die "$c is outside its service."
   echo "$c: active, enabled, healthy, correct cgroup."
  done
- echo "REPEAT INSTALL PASSED — no services restarted, no files changed."
+ if (( ${#needed[@]} )); then echo "MANAGED UPGRADE COMPLETE — matching packages and registered services active."; else echo "REPEAT INSTALL PASSED — no services restarted, no files changed."; fi
  exit
 fi
 # Fresh installation requires initial configuration or restore before services may run.
@@ -526,7 +551,7 @@ fingerprint(){
 fingerprint > "$tmp/before"
 install -m 755 "$tmp/td-cloud-control" "$wrapper"
 for u in "${units[@]}"; do install -m 644 "$tmp/$u" "/etc/systemd/system/$u"; done
-printf '0.5.7.7\n' > "$marker"
+printf '%s\n' "$VERSION" > "$marker"
 systemctl daemon-reload
 for c in "${cs[@]}"; do
  systemctl start "td-$c.service"

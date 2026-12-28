@@ -10,7 +10,7 @@ function openOnDesktop(target,reveal=false){
 }
 async function main(){
  const action=process.argv[2],body=JSON.parse(fs.readFileSync(0,'utf8')||'{}');
- if(action==='inspect')return {component,home:os.homedir(),version:'0.5.7.7'};
+ if(action==='inspect')return {component,home:os.homedir(),version:'0.5.7.8'};
  if(component==='simulator'){
    const sim=require('./simulator.cjs');
    if (['sso-status','sso-setup','sso-switch','sso-secret','sso-rotate','sso-end-sessions','sso-user'].includes(action)) {
@@ -27,7 +27,7 @@ async function main(){
    if(action==='sim-start')return sim.start();
    if(action==='sim-reset-password')return sim.resetPassword();
    if(action==='sim-bw')return sim.setBw(body.enabled);
-   if(action==='sim-open-organizer'){const url='http://127.0.0.1:8780';return {url,opened:await openOnDesktop(url)}}
+   if(action==='sim-open-organizer'||action==='sim-open-certificates'){const url='http://127.0.0.1:8780'+(action==='sim-open-certificates'?'/certificates':'');return {url,opened:await openOnDesktop(url)}}
    // 0.5.7.3: the lab ticket lists (pretend Jira and ServiceNow) and the lab BTP node queues, fixed addresses only.
    if(action==='sim-open-lab'){const url={jira:'https://127.0.0.1:8791/',servicenow:'https://127.0.0.1:8792/',ctms:'https://127.0.0.1:8793/'}[body.page];if(!url)throw Error('Unknown lab page.');return {url,opened:await openOnDesktop(url)}}
    if(action==='sim-stop')return sim.stop();
@@ -63,7 +63,7 @@ async function main(){
  if(action==='owner-backup'){
    if(body.password!==body.confirm)throw Error('Enter the same Owner backup password twice.');
    const r=owner.backupAuthority(store,body.password);
-   // 0.5.7.7: kept in TD Owner's own folder, never inside an Owner backup (only the authority's records are backed up).
+   // 0.5.7.8: kept in TD Owner's own folder, never inside an Owner backup (only the authority's records are backed up).
    const folder=ownerBackups(store);fs.mkdirSync(folder,{recursive:true,mode:0o700});try{fs.chmodSync(folder,0o700)}catch{}
    const file=path.join(folder,'TD-Owner-authority-'+r.keyId+'-'+new Date().toISOString().slice(0,10)+'-'+Date.now().toString(36)+'.tdowner');
    fs.writeFileSync(file,r.archive,{flag:'wx',mode:0o600});

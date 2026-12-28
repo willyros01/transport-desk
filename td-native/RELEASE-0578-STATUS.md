@@ -1,0 +1,50 @@
+# TD 0.5.7.8 engineering candidate — not a production release
+Base: 0.5.7.7 plus the verified installer revision 2. No production Owner key,
+activation, VM settings or user data have been changed.
+
+## Changes and operational instructions
+- People → Actions → Edit profile → Approval method for this person's requests.
+  Existing route rules are the default. Email, Ticket and In TD restrict each
+  approval level to currently authorized approvers of that channel. The Server
+  snapshots eligible IDs when a new request is submitted; disabled/revoked
+  accounts and channel changes cannot approve the saved workflow. Distinct
+  approvers are required. No bypass of production fresh MFA.
+- Setup → More settings → Certificates for people's devices: separate verified
+  CA downloads and SHA-256 fingerprints. Send certificates previews the active
+  recipient, filenames and fingerprints, queues a message without changing
+  credentials, and refuses dispatch if the certificates change after confirmation.
+  Existing onboarding/reset messages attach the applicable private CA certificates.
+- TD Simulator → Device certificates opens the local-only organizer at
+  http://127.0.0.1:8780/certificates. This is not a remotely trusted HTTPS endpoint.
+  Open it in the VM using remote desktop, download the public CA files, verify
+  fingerprints and transfer through a trusted channel. Install ONE profile at a
+  time from Settings → General → VPN & Device Management, then enable full trust
+  under Settings → General → About → Certificate Trust Settings. Repeat.
+- SAP BTP errors are short; setup details expose safe HTTP status/method/host
+  rather than arbitrary upstream bodies. Copy details from the expandable panel.
+- Large catalogs partition disjoint transport key prefixes instead of relying on
+  RFC_READ_TABLE ordering. Request polling caches parsed records, with atomic-write
+  invalidation. Release history is no longer silently sliced. Compressed AES-GCM
+  backup format 2 reads legacy format 1; bounded 128 MiB uncompressed / 64 MiB
+  encrypted payload and 120,000 record limit. This is not a streaming backup or
+  unlimited storage, and the overall dashboard, scheduler and import paths still
+  require large workload benchmarking.
+- Connect to SAP → RFC user provisioning shows a single landscape-level RFC
+  account and each saved SID/client. Verify checks each configured destination
+  without creating users or changing passwords. Basis must provision the actual
+  client users via SU01 or their approved CUA/IdM process. No SAP user-admin
+  authorization is introduced. Real SAP interoperability, automated CUA/IdM
+  provisioning, and actual release/import authorization are not established by
+  a simulator or interface check.
+- Linux installer uses per-architecture hashes of the exact CI-built packages.
+  Managed upgrade stops registered services, preserves data in a private local
+  snapshot, installs matching package versions, restarts in dependency order.
+  On partial package replacement or failed readiness, services remain stopped
+  with the backup retained. Repeat install and uninstall use the same launcher.
+
+## Validation
+Local backup/restore and focused workflow/certificate/cache checks passed.
+10k/50k/100k synthetic prefix catalog tests passed. AMD64 and ARM64 service
+manager fixtures exercised installation/adoption/no-op/uninstall/reinstall.
+They do not prove actual native ARM64 or AMD64 VM installs. Native release,
+browser suites, real SAP and device trust tests require further verification.

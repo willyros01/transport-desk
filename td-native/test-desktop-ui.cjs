@@ -83,8 +83,8 @@ function control(action, input = {}, where = payload) {
     assert.equal(await page.locator('#serviceStart').isVisible(),false,'fresh install must not offer Start before activation');
     await page.getByRole('button',{name:'Restore backup',exact:true}).click();
     await page.locator('#fullRestoreForm').waitFor();
-    assert.equal(await page.locator('#fullRestoreOpen').isVisible(),true,'0.5.7.7: Full Restore is a main button');
-    assert.equal(await page.locator('#fullRestoreForm [name=setupKey]').count(),0,'0.5.7.7: Full Restore needs no administrator setup key');
+    assert.equal(await page.locator('#fullRestoreOpen').isVisible(),true,'0.5.7.8: Full Restore is a main button');
+    assert.equal(await page.locator('#fullRestoreForm [name=setupKey]').count(),0,'0.5.7.8: Full Restore needs no administrator setup key');
     assert.equal(await page.locator('#restoreSummary').isVisible(),false,'restore requires a checked backup first');
     await page.getByRole('button',{name:'New installation',exact:true}).click();
     const fresh = page.locator('#newInstallForm');
@@ -96,7 +96,7 @@ function control(action, input = {}, where = payload) {
     await fresh.getByRole('button',{name:'Activate and create administrator'}).click();
     await page.locator('#serviceStart').waitFor();
     assert.equal(await page.locator('#initialInstall').isVisible(),false,'activated server returns to normal menu');
-    assert.equal(await page.locator('#fullRestoreOpen').isVisible(),true,'0.5.7.7: Full Restore stays visible after activation');
+    assert.equal(await page.locator('#fullRestoreOpen').isVisible(),true,'0.5.7.8: Full Restore stays visible after activation');
     await page.locator('#fullRestoreClose').click();
     console.log('PASS fresh desktop install offers restore or activation, validates real Owner keys and returns to the existing service menu');
     assert.equal(await page.locator('#svcLight').getAttribute('class'), 'light red');
@@ -342,7 +342,7 @@ function control(action, input = {}, where = payload) {
     // 0.5.7.6 manual pictures and checks: Full Restore panel (checked backup, what changes, Restore now, steps, result)
     // and TD Owner restore / authority. The window code is the real one; the answers are example values.
     {
-      const details = {organization: 'Willy Lab Corp', licenseId: '6f1c2d3e-4b5a-4c6d-8e7f-001122334455', createdAt: '2026-12-22T19:40:00Z', version: '0.5.7.7', mode: 'complete',
+      const details = {organization: 'Willy Lab Corp', licenseId: '6f1c2d3e-4b5a-4c6d-8e7f-001122334455', createdAt: '2026-12-22T19:40:00Z', version: '0.5.7.8', mode: 'complete',
         users: 6, administrators: 1, landscapes: 2, requests: 148, simulator: true, simulatorFiles: 310, licenseChanges: false, running: false,
         current: {activated: false, organization: null, licenseId: null, users: 0, administrators: 0, requests: 0, empty: true},
         kept: ['No network settings yet: press Start after the restore and TD uses this computer’s own address', 'This computer’s own key for saved passwords (the vault)']};
@@ -373,7 +373,7 @@ function control(action, input = {}, where = payload) {
       await form.getByRole('button', {name: 'Check backup'}).click();
       await window.locator('#restoreDone.error').getByText('Backup password is incorrect', {exact: false}).waitFor();
       assert.equal(await window.locator('#restoreSummary').isVisible(), false, 'nothing to confirm after a wrong password');
-      // 0.5.7.7: the backups TD Server saved are listed (newest first); choosing one replaces the chosen file.
+      // 0.5.7.8: the backups TD Server saved are listed (newest first); choosing one replaces the chosen file.
       await window.locator('#restoreFolder').getByText('TransportDesk-CS/backups', {exact: false}).waitFor();
       assert.equal(await form.locator('[name=saved] option').count(), 3, 'both saved backups listed');
       await form.locator('[name=saved]').selectOption({index: 1});

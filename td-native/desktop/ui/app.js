@@ -96,7 +96,7 @@ async function status(){
   if(!s.initialized)ownerSaved();
   $('ownerRestore').hidden=s.initialized;$('create').hidden=s.initialized;$('ownerBackup').hidden=!s.initialized;$('prepare').hidden=!s.initialized;$('issue').hidden=!s.initialized;
 }
-// 0.5.7.7: Owner backups are kept in TD Owner's own folder (~/.transportdesk-owner/backups); restore lists them.
+// 0.5.7.8: Owner backups are kept in TD Owner's own folder (~/.transportdesk-owner/backups); restore lists them.
 async function ownerSaved(){
   try{const r=await invoke('owner-backups',{});
     $('ownerSaved').replaceChildren(new Option(r.backups.length?'Choose an Owner backup':'No Owner backups in TD Owner’s folder yet',''),...r.backups.map(b=>new Option(b.name+' — '+new Date(b.modified).toLocaleString(),b.path)));
@@ -390,6 +390,7 @@ function simulatorWindow() {
     const r = await invoke('sim-open-organizer');
     return [r.opened ? 'Transport Organizer opened in your browser (' + r.url + ').' : 'Open ' + r.url + ' in a browser on this computer.'];
   });
+  $('simCertificates').onclick = () => act(group, 'Opening certificates…', async () => {const r=await invoke('sim-open-certificates');return ['Open '+r.url+' on this computer to download the public CA files and verify their fingerprints. Start Simulator first.'];});
   $('simBwSwitch').onclick = () => { const on = $('simBwSwitch').getAttribute('aria-checked') !== 'true'; act(group, on ? 'Turning the BW landscape on…' : 'Turning the BW landscape off…', async () => { showSim(await invoke('sim-bw', {enabled: on})); return [on ? 'BW landscape on: BWD, BWQ and BWP.' : 'BW landscape off: its ports are closed.']; }); };
   $('simReset').onclick = () => { clearFeedback($('simulator')); show($('simConfirm'), true); };
   $('simResetNo').onclick = () => show($('simConfirm'), false);
@@ -402,7 +403,7 @@ function simulatorWindow() {
 
 // ---- TD Server Full Restore (0.5.7.6) ----------------------------------------------------------
 let restoreBusy=false;
-// 0.5.7.7: the backups TD Server saved in its own backups folder, newest first.
+// 0.5.7.8: the backups TD Server saved in its own backups folder, newest first.
 async function savedBackups(){
   const select=$('restoreSaved');if(!select)return;
   try{

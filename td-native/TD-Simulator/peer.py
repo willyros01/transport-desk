@@ -182,6 +182,10 @@ def db_read(req,state,tables=LAB_TABLES):
     for option in req.get("OPTIONS",[]):
         for clause in option["TEXT"].strip().split(" AND "):
             match=re.fullmatch(r"(TRKORR|STRKORR|LANGU|ACTIVE|VERSION) = '([A-Z0-9 ]*)'",clause)
+            prefix=re.fullmatch(r"TRKORR LIKE '([A-Z0-9]{1,10})%'",clause)
+            if prefix:
+                rows=[r for r in rows if r["TRKORR"].startswith(prefix[1])]
+                continue
             if not match:raise ValueError("unsupported lab query")
             rows=[r for r in rows if r[match[1]]==match[2].strip()]
     fields=[r["FIELDNAME"].strip() for r in req["FIELDS"]]

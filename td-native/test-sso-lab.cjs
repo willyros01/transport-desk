@@ -158,7 +158,7 @@ async function main() {
   assert.equal((await action(configDir,'sso-status',{})).clientId, definition.clientId);
   assert.equal(access.accounts().find(user => user.id === 'TEST').ssoLink.login,email);
   console.log('PASS trusted discovery, linked operator OIDC login with MFA, local password fallback on the same account, Off and On across restart');
-  // 0.5.7.7: TD's browser address changes (for example "Use from other devices"): TD updates the lab sign-in's return
+  // 0.5.7.8: TD's browser address changes (for example "Use from other devices"): TD updates the lab sign-in's return
   // address (desktop/service.cjs syncLabSignIn) and the running lab sign-in service picks it up by itself.
   const origin2 = 'https://127.0.0.1:17885';
   const configFile = path.join(configDir, 'config.json'), changed = JSON.parse(fs.readFileSync(configFile, 'utf8'));

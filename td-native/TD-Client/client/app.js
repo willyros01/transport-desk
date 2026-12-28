@@ -237,7 +237,7 @@ $('#backup-export').addEventListener('submit', event => {
     if(password.value!==confirmPassword.value)throw Error('Enter the same backup password twice.');
     if(button.value==='complete'){await backupStatus();if(simulatorRunning===false&&!confirm('TD Simulator is not running, so its data will not be in this backup. Make the backup without simulator data?'))return say($('#backup-export-status'),'Backup cancelled. Start TD Simulator, then export again.','error');}
     const result=await api('/api/admin/backup/export',{mode:button.value,password:password.value});
-    // 0.5.7.7: TD Server keeps the backup in its own backups folder; a copy on this device is optional (for example an iPad).
+    // 0.5.7.8: TD Server keeps the backup in its own backups folder; a copy on this device is optional (for example an iPad).
     password.value=confirmPassword.value='';
     const status=$('#backup-export-status');
     say(status,'Backup saved on the TD Server computer: '+result.savedAs+'. Simulator '+(result.simulator?'included.':'not included.'),'ok');
@@ -1368,9 +1368,15 @@ function fillSap() {
   }
 }
 $('#rfc-user-check').addEventListener('click', event => busy(event.currentTarget,$('#rfc-user-status'),'Checking configured clients…',async()=>{
-  const result=await api('/api/setup/rfc-user-check',{landscapeId:details.landscapeId});
-  $('#rfc-user-destinations').replaceChildren(...result.rows.map(item=>node('p',item.target+' · '+(item.verified?'Connected — '+(item.pending?.length?'missing '+item.pending.join(', '):'read/interface checks passed'):'Not verified')+' · '+item.note,'meta')));
-  say($('#rfc-user-status'),'Checked '+result.rows.length+' configured clients. No SAP users changed.','ok');
+  const plan=details.rfcUserPlan, landscapeId=details.landscapeId;
+  if (!plan) throw Error('Confirm the RFC configuration first.');
+  $('#rfc-user-destinations').replaceChildren();
+  for (const entry of plan.destinations) {
+    const result=await api('/api/setup/rfc-user-check',{landscapeId,target:entry.target});
+    if (details.landscapeId!==landscapeId) return;
+    for (const item of result.rows) $('#rfc-user-destinations').append(node('p',item.target+' · '+(item.verified?'Connected — '+(item.pending?.length?'missing '+item.pending.join(', '):'read/interface checks passed'):'Not verified')+' · '+item.note,'meta'));
+  }
+  say($('#rfc-user-status'),'Checked '+plan.destinations.length+' configured clients. No SAP users changed.','ok');
 }));
 $('#sap-change').addEventListener('click', () => { editingConnection = true; fillSap(); sapForm.elements.password.focus(); });
 const labelOf = (sid, client) => sid + (client ? '/' + client : '');

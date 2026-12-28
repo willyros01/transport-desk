@@ -5,8 +5,9 @@ nodearch="x64" if arch=="amd64" else "arm64"
 base=pathlib.Path(tempfile.mkdtemp(prefix='td-mgr-test-'));root=base/'root';bin=base/'bin';bin.mkdir()
 def write(p,x,mode=0o755):
  p.parent.mkdir(parents=True,exist_ok=True);p.write_text(x);p.chmod(mode)
-original=pathlib.Path(__file__).with_name('linux-install').joinpath('install-transport-desk.sh').read_text().replace('@VERSION@','0.5.7.7').replace('@PACKAGE_VERSION@','0.5.7+7')
-s=original
+original=pathlib.Path(__file__).with_name('linux-install').joinpath('install-transport-desk.sh').read_text().replace('@VERSION@','0.5.7.8').replace('@PACKAGE_VERSION@','0.5.7+8')
+s=original.replace("@ARCH@",arch)
+for role in ("SERVER","CLIENT","SIMULATOR","OWNER"):s=s.replace("@HASH_"+role+"@","0"*64)
 for path in ['/usr/local/sbin','/var/lib/td-cloud-systemd','/usr/lib/TD-','/etc/systemd/system','/run/lock','/proc/']:
  s=s.replace(path,str(root)+path)
 s=s.replace('$(stat -c \'%u:%a\' "$state")','0:700')
@@ -54,24 +55,24 @@ import sys,pathlib
 r=pathlib.Path({str(root)!r});a=sys.argv[1:]
 if "remove" in a:
  for p in a[a.index("remove")+1:]:
-  if "-s" in a:print("Remv "+p+" [0.5.7+7]")
+  if "-s" in a:print("Remv "+p+" [0.5.7+8]")
   else:(r/p).unlink(missing_ok=True)
  if "-s" in a and (r/"unrelated").exists():print("Remv tailscale [1]")
 elif "install" in a:
  for p in a[a.index("install")+1:]:
   c=pathlib.Path(p).name.split("_")[0].lower()
-  if "-s" not in a:(r/c).write_text("installed 0.5.7+7")
+  if "-s" not in a:(r/c).write_text("installed 0.5.7+8")
 ''')
 write(bin/'dpkg-deb','''#!/bin/bash
 case "$3" in
 Package) name=$(basename "$2"); echo "${name%%_*}" | tr A-Z a-z;;
-Version) echo '0.5.7+7';;
+Version) echo '0.5.7+8';;
 Architecture) echo ARCH_FIXTURE;;
 esac
 '''.replace('ARCH_FIXTURE',arch))
 roles=['simulator','server','client','owner']
 for i,c in enumerate(roles):
- write(root/f'td-{c}','installed 0.5.7+7')
+ write(root/f'td-{c}','installed 0.5.7+8')
  if c=='owner':continue
  p=root/f'usr/lib/TD-{c.title()}/payload';(p/'runtime'/nodearch).mkdir(parents=True)
  (p/'runtime'/nodearch/'node').symlink_to(shutil.which('node'))
@@ -112,7 +113,7 @@ try:
  # Untrusted or missing packages are refused.
  run('--install',1)
  for c in roles:
-  write(home/f'Downloads/TD-{c.title()}_0.5.7+7_{arch}.deb','fixture-'+c)
+  write(home/f'Downloads/TD-{c.title()}_0.5.7+8_{arch}.deb','fixture-'+c)
  run('--install',1)
  # Substitute fixture hashes only in the isolated mock copy.
  for c in roles:
@@ -121,6 +122,11 @@ try:
  write(instance,s)
  assert 'SERVICE ADOPTION COMPLETE' in run('--install')
  assert 'REPEAT INSTALL PASSED' in run('--install')
+ # An already managed 0.5.7.7 installation upgrades with the same launcher.
+ for c in roles:write(root/f'td-{c}','installed 0.5.7+7')
+ assert 'MANAGED UPGRADE COMPLETE' in run('--install')
+ assert 'REPEAT INSTALL PASSED' in run('--install')
+ assert (home/'.transportdesk-owner/owner-public.json').read_text()=='{}'
  assert 'SERVICE INTEGRATION REMOVED' in run('--undo')
  for c in roles[:3]:write(root/f'{c}.running','1')
  (root/'fail-start').touch()

@@ -1,5 +1,7 @@
-name: Linux 0.5.7.7 build and installed acceptance
+name: Linux 0.5.7.8 build and installed acceptance
 on:
+  push:
+    branches: [td-0578-release-candidate]
   # 0.5.7.6: started deliberately (workflow_dispatch) after the tests pass, so a push never starts or replaces a build.
   workflow_dispatch:
     inputs:
@@ -42,6 +44,9 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Run existing regression and full live test before packaging
         run: |
+          node test-0578.cjs
+          TD-Simulator/.venv/bin/python test-0578-catalog.py
+          python3 desktop/scripts/test-linux-installer-manager.py "$(dpkg --print-architecture)"
           node test-057-backup.cjs
           node test-0576-restore.cjs
           node test-sso-lab.cjs
@@ -69,10 +74,10 @@ jobs:
             packages=(src-tauri/target/release/bundle/deb/*.deb)
             test "${#packages[@]}" = 1
             deb=${packages[0]}
-            test "$(dpkg-deb -f "$deb" Version)" = 0.5.7+7
+            test "$(dpkg-deb -f "$deb" Version)" = 0.5.7+8
             test "$(dpkg-deb -f "$deb" Architecture)" = "$(dpkg --print-architecture)"
-            # Every package stops its running copy before an upgrade. 0.5.7.7: no package touches /usr/sap/trans.
-            dpkg-deb -I "$deb" preinst | grep -q 'Transport Desk 0.5.7.7, every TD package'
+            # Every package stops its running copy before an upgrade. 0.5.7.8: no package touches /usr/sap/trans.
+            dpkg-deb -I "$deb" preinst | grep -q 'Transport Desk 0.5.7.8, every TD package'
             if dpkg-deb -I "$deb" postinst 2>/dev/null | grep -q 'usr/sap'; then echo "No TD package may create /usr/sap/trans"; exit 1; fi
             if dpkg-deb -f "$deb" Depends | grep -qi gdebi; then echo "GDebi must not be a dependency"; exit 1; fi
             if dpkg-deb -c "$deb" | grep -Ei 'owner-private|issued-keys|\.transportdesk-owner'; then echo "Owner signing material must never be in a package"; exit 1; fi
@@ -86,7 +91,7 @@ jobs:
             marker=$(echo "$manifest" | grep '/payload/COMPONENT$')
             payload=$(dirname "$marker")
             test "$(cat "$marker")" = "$component"
-            "$payload/runtime/$arch/node" "$payload/control.cjs" inspect <<< '{}' | jq -e --arg c "$component" '.component == $c and .version == "0.5.7.7"'
+            "$payload/runtime/$arch/node" "$payload/control.cjs" inspect <<< '{}' | jq -e --arg c "$component" '.component == $c and .version == "0.5.7.8"'
             ln -s "$payload" "$RUNNER_TEMP/td-installed/$component"
             mkdir -p "release-stage/$component"
             cp "$deb" "release-stage/$component/"
@@ -102,7 +107,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 8
-          name: td-linux-0.5.7.7-${{ matrix.runner }}-customer
+          name: td-linux-0.5.7.8-${{ matrix.runner }}-customer
           path: |
             td-native/desktop/release-stage/client/
             td-native/desktop/release-stage/server/
@@ -111,26 +116,20 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 8
-          name: td-linux-0.5.7.7-${{ matrix.runner }}-owner
+          name: td-linux-0.5.7.8-${{ matrix.runner }}-owner
           path: td-native/desktop/release-stage/owner/
           if-no-files-found: error
-      - name: Linux installer (Install Transport Desk launcher and script, the same for AMD64 and ARM64)
-        if: ${{ matrix.runner == 'ubuntu-24.04' }}
+      - name: Render architecture-specific double-click installer with verified package hashes
         working-directory: td-native/desktop
         run: |
-          version=$(jq -r .version src-tauri/tauri.conf.json)      # 0.5.7+7 inside the packages
-          shown=$(echo "$version" | tr '+' '.')                     # 0.5.7.7 for people
-          mkdir -p release-stage/installer
-          sed "s/@VERSION@/$shown/g; s/@PACKAGE_VERSION@/$version/g" scripts/linux-install/install-transport-desk.sh > release-stage/installer/install-transport-desk.sh
-          sed "s/@VERSION@/$shown/g" scripts/linux-install/Install-Transport-Desk.desktop > release-stage/installer/Install-Transport-Desk.desktop
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          python3 scripts/render-linux-installer.py "$version" "$(dpkg --print-architecture)"
           bash -n release-stage/installer/install-transport-desk.sh
           desktop-file-validate release-stage/installer/Install-Transport-Desk.desktop || true
-          ! grep -n '@VERSION@\|@PACKAGE_VERSION@' release-stage/installer/*
       - uses: actions/upload-artifact@v4
-        if: ${{ matrix.runner == 'ubuntu-24.04' }}
         with:
           retention-days: 8
-          name: td-linux-0.5.7.7-installer
+          name: td-linux-0.5.7.8-installer-${{ matrix.runner }}
           path: td-native/desktop/release-stage/installer/
           if-no-files-found: error
 
@@ -209,11 +208,11 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@v4
         with:
-          pattern: td-linux-0.5.7.7-${{ matrix.runner }}-{customer,owner}
+          pattern: td-linux-0.5.7.8-${{ matrix.runner }}-{customer,owner}
           path: ${{ runner.temp }}/new
       - uses: actions/download-artifact@v4
         with:
-          name: td-linux-0.5.7.7-installer
+          name: td-linux-0.5.7.8-installer-${{ matrix.runner }}
           path: ${{ runner.temp }}/new/installer
       - uses: actions/download-artifact@v4
         if: ${{ matrix.mode == 'upgrade' }}
@@ -269,7 +268,7 @@ jobs:
           sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs prepare-previous /tmp/td-upgrade
           pgrep -u tduser -af '/usr/lib/TD-' | tee "$RUNNER_TEMP/running-before.txt"
           test -s "$RUNNER_TEMP/running-before.txt"
-      - name: Install Transport Desk 0.5.7.7 as an ordinary account from the file manager (${{ matrix.desktop }}), the real password typed in the terminal window
+      - name: Install Transport Desk 0.5.7.8 as an ordinary account from the file manager (${{ matrix.desktop }}), the real password typed in the terminal window
         run: |
           mapfile -t debs < <(find "$RUNNER_TEMP/new" -name "*.deb" | sort); test "${#debs[@]}" = 4
           if [ "${{ matrix.mode }}" = upgrade ]; then sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs snapshot /tmp/td-upgrade; fi
@@ -277,7 +276,7 @@ jobs:
           before_sap=$(test -e /usr/sap/trans && echo yes || echo no)
           sudo bash desktop/scripts/test-linux-install-click.sh tduser "$TD_USER_PASSWORD" ${{ matrix.desktop }} "$RUNNER_TEMP/screens" \
             "$RUNNER_TEMP/new/installer/Install-Transport-Desk.desktop" "$RUNNER_TEMP/new/installer/install-transport-desk.sh" "${debs[@]}"
-          for p in td-server td-client td-simulator td-owner; do test "$(dpkg-query -W -f='${Version}' $p)" = 0.5.7+7; done
+          for p in td-server td-client td-simulator td-owner; do test "$(dpkg-query -W -f='${Version}' $p)" = 0.5.7+8; done
           if [ "${{ matrix.mode }}" = upgrade ]; then
             if pgrep -u tduser -af '/usr/lib/TD-'; then echo "A 0.5.7.6 TD app was still running after the upgrade"; exit 1; fi
             echo "PASS the upgrade stopped the running TD Server, TD Client and TD Simulator before replacing their files"
@@ -289,9 +288,9 @@ jobs:
           fi
           for app in TD-Server TD-Client TD-Simulator TD-Owner; do sudo test -x "/home/tduser/Desktop/$app.desktop"; done
           echo "PASS desktop shortcuts for the four apps"
-          sudo test -d /home/tduser/Downloads/TD-0.5.7.7
-          test -z "$(sudo find /home/tduser/Downloads -maxdepth 1 -type f \( -name 'TD-*.deb' -o -name 'install-transport-desk*' -o -name 'Install-Transport-Desk*' \))"
-          echo "PASS the installation files were moved into Downloads/TD-0.5.7.7"
+          sudo test -f /home/tduser/Downloads/install-transport-desk.sh
+          sudo test -f /home/tduser/Downloads/Install-Transport-Desk.desktop
+          echo "PASS the same installer is retained for upgrades and uninstall"
           for p in td-server td-client td-simulator td-owner; do
             desktop=$(dpkg -L $p | grep '\.desktop$'); test -n "$desktop"; grep -E '^(Name|Exec)=' "$desktop"
           done

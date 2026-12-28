@@ -1,5 +1,5 @@
 ---
-title: Transport Desk 0.5.7.7
+title: Transport Desk 0.5.7.8
 subtitle: Complete Installation and Operations Manual
 ---
 
@@ -76,7 +76,7 @@ There is one Debian package (.deb) per part: **TD-Server**, **TD-Client**, **TD-
    - **KDE**: double-click **Install-Transport-Desk.desktop**, press **Execute**, then **Continue**.
    - **GNOME** (standard Ubuntu): right-click **install-transport-desk.sh**, choose **Properties**, switch on **Executable as Program**, close the window, then right-click the file again and choose **Run as a Program**.
 3. A terminal window opens and lists the TD files it found for this computer. Type **your own password** and press **Enter** (nothing is shown while you type). Your account must be allowed to administer the computer.
-4. Wait for **INSTALLED: Transport Desk 0.5.7.7**, then press **Enter** to close the window.
+4. Wait for **INSTALLED: Transport Desk 0.5.7.8**, then press **Enter** to close the window.
 5. Open each part from its **desktop shortcut** (TD-Server, TD-Client, TD-Simulator, TD-Owner) or from the **Applications** menu (type **TD** in its search). TD runs as your ordinary account; it never needs to run as root.
 
 ![XFCE: double-click Install Transport Desk, then Launch Anyway.](images/linux-install-launch.png)
@@ -85,16 +85,16 @@ There is one Debian package (.deb) per part: **TD-Server**, **TD-Client**, **TD-
 
 What the installer does:
 
-- It installs or upgrades only the Transport Desk 0.5.7.7 files for this computer (AMD64 or ARM64) that are in the folder, with **apt**, Ubuntu's own installer. Other files are ignored.
+- It installs or upgrades only the Transport Desk 0.5.7.8 files for this computer (AMD64 or ARM64) that are in the folder, with **apt**, Ubuntu's own installer. Other files are ignored.
 - A running TD app is stopped before its files are replaced. Start it again afterwards.
 - It puts a shortcut for each installed part on the desktop.
-- It moves the TD files it used into the folder **Downloads/TD-0.5.7.7**, so Downloads stays clean.
+- It moves the TD files it used into the folder **Downloads/TD-0.5.7.8**, so Downloads stays clean.
 - It always ends with **INSTALLED** or **NOT INSTALLED** and the reason (for example: files for the other kind of computer, a wrong password, or an account that may not install software). A copy of everything it showed is kept in **~/.cache/transport-desk/install.log**.
 - It creates nothing outside the TD folders. TD never needs **/usr/sap/trans** (section 6.7).
 
 > **Note:** If the installer says the account may not install software, ask the computer's administrator to add your account to the **sudo** group, or to run the installer. Terminal alternative for administrators: in Downloads, `bash install-transport-desk.sh`.
 
-## 2.4 Upgrading to 0.5.7.7
+## 2.4 Upgrading to 0.5.7.8
 
 Do this right after downloading the new installers. Your settings, people and history are kept, and operations do **not** pause after an upgrade from 0.5.6 or 0.5.7.
 
@@ -115,13 +115,13 @@ Do this right after downloading the new installers. Your settings, people and hi
    - Ubuntu: the file `vault-key` in TD Server's `data` folder. Back it up together with the data folder.
 5. In a lab, start TD Simulator first. Open TD Server and press **Start**, then TD Client and press **Start**.
 
-**What 0.5.7.7 adds:**
+**What 0.5.7.8 adds:**
 
 - **Linux installer for every desktop**: Install Transport Desk installs or upgrades with your password typed in a terminal window, also on remote screens; Linux packages download one by one, nothing to unpack (section 2.3).
 - **Backups in TD's own folders**: TD Server keeps complete backups in its **backups** folder and Full Restore lists them; TD Owner does the same for Owner backups (chapter 19).
 - **TD Simulator keeps its transport folder in your home folder** (~/.td-rfc-lab/trans) on every system; TD never needs /usr/sap/trans. Simulator data from an older version is copied over once (section 6.7).
 - **Company sign-in follows TD's address**: when the browser address changes (for example **Use from other devices**), the lab sign-in service accepts TD at the new address.
-- Backups made with 0.5.7.5 and 0.5.7.6 restore in 0.5.7.7.
+- Backups made with 0.5.7.5 and 0.5.7.6 restore in 0.5.7.8.
 
 **What 0.5.7.6 added:**
 
@@ -338,7 +338,7 @@ The iPad screens for these steps cannot be captured by the tests, so they are de
 
 TD checks its network address at startup and every 15 seconds while running. On a network that resolves the computer’s name, a router address change does not change the browser link. The local root certificate remains the same, and TD updates its HTTPS certificate for current addresses. If the name cannot be resolved, use the current numeric address shown by TD Client. A fixed router reservation is normally unnecessary.
 
-If the computer name itself changes, open the new address shown in TD Client. Company-managed DNS and certificate settings are never automatically replaced. For company sign-in, the identity provider must allow the canonical HTTPS callback address (the lab sign-in service in TD Simulator follows TD's address by itself, from 0.5.7.7); a renamed computer or an old callback containing an IP address may require the identity-provider administrator to update the registration. Existing emails with the former IP address may need to be reissued.
+If the computer name itself changes, open the new address shown in TD Client. Company-managed DNS and certificate settings are never automatically replaced. For company sign-in, the identity provider must allow the canonical HTTPS callback address (the lab sign-in service in TD Simulator follows TD's address by itself, from 0.5.7.8); a renamed computer or an old callback containing an IP address may require the identity-provider administrator to update the registration. Existing emails with the former IP address may need to be reissued.
 
 ## 5.5 Over a private network (Tailscale) or a computer in the cloud
 
@@ -438,7 +438,7 @@ To test MFA, tick **Require an authenticator code for this account**. Under **Sh
 
 ## 6.7 The lab transport directory (~/.td-rfc-lab/trans)
 
-Like a real SAP system, the simulator keeps its transport files (cofiles, data, buffers, logs) in a transport directory. From 0.5.7.7 this folder is always in your own home folder, on every system:
+Like a real SAP system, the simulator keeps its transport files (cofiles, data, buffers, logs) in a transport directory. From 0.5.7.8 this folder is always in your own home folder, on every system:
 
 | Computer | Folder |
 | --- | --- |

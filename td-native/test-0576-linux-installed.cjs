@@ -2,7 +2,7 @@
 // TD 0.5.7.6 on Linux with the real installed Debian packages, run as an ordinary (non-root) account, the way Willy's
 // Ubuntu 24.04 XFCE VM runs TD. Phases (called by .github/workflows/td-linux.yml):
 //   prepare-previous <dir>  TD 0.5.7.6 installed: activate, configure, start TD Server, TD Client, TD Simulator (data to keep)
-//   verify-upgrade <dir>    after the upgrade to 0.5.7.7 (Install Transport Desk launcher): data unchanged, simulator data
+//   verify-upgrade <dir>    after the upgrade to 0.5.7.8 (Install Transport Desk launcher): data unchanged, simulator data
 //                           copied from /usr/sap/trans to ~/.td-rfc-lab/trans, apps start again, sign-in works
 //   restore <dir>           never-configured account: Owner authority and complete Mac backup restored, TD started for
 //                           other devices on the network; writes <dir>/device.json for the other-device check
@@ -129,7 +129,7 @@ function mailServer() {
 (async () => {
   if (phase === 'mail-server') return mailServer();
   if (phase === 'simulator-folder') {
-    // 0.5.7.7: an ordinary account starts the simulator with no password and no repair; it keeps its transport folder in
+    // 0.5.7.8: an ordinary account starts the simulator with no password and no repair; it keeps its transport folder in
     // its own home folder ~/.td-rfc-lab/trans, and nothing is created at /usr/sap/trans.
     const existed = fs.existsSync('/usr/sap/trans');
     const sim = control('simulator', 'sim-start');
@@ -168,17 +168,17 @@ function mailServer() {
     return;
   }
   if (phase === 'verify-upgrade') {
-    for (const app of ['server', 'client', 'simulator', 'owner']) assert.equal(control(app, 'inspect').version, '0.5.7.7', app + ' upgraded');
+    for (const app of ['server', 'client', 'simulator', 'owner']) assert.equal(control(app, 'inspect').version, '0.5.7.8', app + ' upgraded');
     const before = JSON.parse(fs.readFileSync(path.join(dir, 'before-upgrade.json'), 'utf8')), after = fingerprint();
     assert.deepEqual(Object.keys(after).sort(), Object.keys(before).sort(), 'the same TD records after the upgrade');
     // TD Server records, Owner records and certificates byte for byte; the simulator's own files may be rewritten by the
     // simulator itself when the upgrade stops it, so they must all still be there.
     const changed = Object.keys(before).filter(k => !k.startsWith('lab:') && after[k] !== before[k]);
     assert.deepEqual(changed, [], 'records changed by the upgrade');
-    pass('Upgrade 0.5.7.6 → 0.5.7.7 kept every TD record (' + Object.keys(before).length + ' files: licence, users, settings, certificates, simulator data) unchanged');
+    pass('Upgrade 0.5.7.6 → 0.5.7.8 kept every TD record (' + Object.keys(before).length + ' files: licence, users, settings, certificates, simulator data) unchanged');
     const sim = control('simulator', 'sim-start');
-    assert(sim.running, 'TD Simulator 0.5.7.7 starts'); assert(!sim.note, 'no folder problem: ' + sim.note);
-    // 0.5.7.7: the simulator now keeps its folder in the home folder; the 0.5.7.6 data in /usr/sap/trans came over.
+    assert(sim.running, 'TD Simulator 0.5.7.8 starts'); assert(!sim.note, 'no folder problem: ' + sim.note);
+    // 0.5.7.8: the simulator now keeps its folder in the home folder; the 0.5.7.6 data in /usr/sap/trans came over.
     const own = path.join(lab, 'trans'), record = JSON.parse(fs.readFileSync(path.join(lab, 'transport-directory.json'), 'utf8'));
     assert.equal(record.dir, own); assert.equal(record.copiedFrom, '/usr/sap/trans');
     const oldTrans = JSON.parse(fs.readFileSync(path.join(dir, 'before-upgrade-trans.json'), 'utf8')), nowTrans = transFiles(own);
@@ -186,8 +186,8 @@ function mailServer() {
     for (const [k, v] of Object.entries(oldTrans)) assert.equal(nowTrans[k], v, k + ' copied unchanged');
     assert(fs.existsSync('/usr/sap/trans/.td-simulator'), 'the old folder is left as it was');
     pass('The simulator’s ' + Object.keys(oldTrans).length + ' transport files (cofiles, data) from /usr/sap/trans are in ' + own + ', unchanged; /usr/sap/trans is left as it was');
-    assert(control('server', 'service-start').running, 'TD Server 0.5.7.7 starts with the kept settings');
-    assert(control('client', 'service-start').running, 'TD Client 0.5.7.7 starts with the kept settings');
+    assert(control('server', 'service-start').running, 'TD Server 0.5.7.8 starts with the kept settings');
+    assert(control('client', 'service-start').running, 'TD Client 0.5.7.8 starts with the kept settings');
     const origin = control('client', 'operations-address').url, ca = fs.readFileSync(control('client', 'service-defaults').rootCertificate);
     const cookie = await signIn(origin, ca, 'TDUSER', 'Vm-upgrade-Lynx-2026');
     const session = await get(origin + '/api/session', {ca, cookie});
@@ -304,7 +304,7 @@ function mailServer() {
     const device = JSON.parse(fs.readFileSync(path.join(dir, 'device.json'), 'utf8')), ca = fs.readFileSync(path.join(dir, 'root.crt'));
     const origin = device.origin;
     const health = await get(origin + '/api/health', {ca});
-    assert.equal(health.status, 200, 'the certificate is trusted for ' + origin + ' and TD answers'); assert.equal(health.body.version, '0.5.7.7');
+    assert.equal(health.status, 200, 'the certificate is trusted for ' + origin + ' and TD answers'); assert.equal(health.body.version, '0.5.7.8');
     if (device.issuer) {
       // Company sign-in is on: people sign in with the company account (TD offers no password sign-in then). From the
       // other machine: TD sends the browser to the moved lab sign-in, and the lab sign-in accepts TD's return address

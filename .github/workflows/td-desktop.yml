@@ -1,15 +1,17 @@
-name: TD 0.5.7.7 Mac and Windows build
+name: TD 0.5.7.8 Mac and Windows build
 on:
+  push:
+    branches: [td-0578-release-candidate]
   # 0.5.7.6: started deliberately (workflow_dispatch) after the tests pass, so a push never starts or replaces a build.
   workflow_dispatch:
     inputs:
       mac_runner:
         type: string
         default: macos-26
-        description: GitHub Mac for the Mac jobs (0.5.7.7 - started on two Mac kinds at once; the one that gets a Mac first is kept)
+        description: GitHub Mac for the Mac jobs (0.5.7.8 - started on two Mac kinds at once; the one that gets a Mac first is kept)
 concurrency:
   # One group per Mac kind, never cancelled by a later start (two builds may run side by side).
-  group: td-desktop-${{ github.ref }}-${{ inputs.mac_runner }}
+  group: td-desktop-${{ github.ref }}-${{ (inputs.mac_runner || 'macos-26') }}
   cancel-in-progress: false
 permissions:
   contents: read
@@ -20,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 0.5.7.7: the Mac network check runs inside mac_universal, so the build needs only one GitHub Mac.
+        # 0.5.7.8: the Mac network check runs inside mac_universal, so the build needs only one GitHub Mac.
         os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
@@ -69,6 +71,8 @@ jobs:
           node test-sso-lab.cjs
           node test-0562.cjs
           node test-batch-replies.cjs
+          node test-0578.cjs
+          TD-Simulator/.venv/bin/python test-0578-catalog.py
           TD-Simulator/.venv/bin/python TD-Simulator/test_phase_history.py
           TD-Simulator/.venv/bin/python TD-Simulator/test_transport_store.py
           node test-056-repairs.cjs
@@ -101,7 +105,7 @@ jobs:
           NODE_PATH="$PWD/node_modules" node ../docs/manual-057/build-pdf.cjs
       - uses: actions/upload-artifact@v4
         with:
-          name: td-manuals-0.5.7.7
+          name: td-manuals-0.5.7.8
           path: docs/manual-057/TD-*.pdf
           if-no-files-found: error
   windows:
@@ -221,7 +225,7 @@ jobs:
           run-id: 51278436273
           pattern: td-installer-windows-latest-*
           path: ${{ runner.temp }}/previous
-      - name: Windows shortcuts - install 0.5.7.7 over 0.5.7.6 through every page, Start menu, all four side by side
+      - name: Windows shortcuts - install 0.5.7.8 over 0.5.7.6 through every page, Start menu, all four side by side
         shell: pwsh
         working-directory: td-native/desktop
         run: scripts/test-windows-shortcuts.ps1 -Installers release-stage -Previous "$env:RUNNER_TEMP/previous" -Version 0.5.7 -PreviousVersion 0.5.7

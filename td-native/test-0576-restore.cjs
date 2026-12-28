@@ -174,7 +174,7 @@ async function restoreTests(source) {
   assert.equal(control(serverPayload, freshHome('older'), 'full-restore-validate', {archive: older, password: BACKUP_PASSWORD}).version, '0.5.7.5');
   const future = server(fresh, `const p=b.decode(fs.readFileSync(process.env.AF,'utf8'),process.env.PASS);p.version='9.9.9';return b.encode(p,process.env.PASS);`, {AF: source.file, PASS: BACKUP_PASSWORD});
   assert.throws(() => control(serverPayload, freshHome('future'), 'full-restore-validate', {archive: future, password: BACKUP_PASSWORD}), /Unsupported backup version/);
-  pass('Backups made by 0.5.7.5 restore in 0.5.7.7; an unknown version is refused');
+  pass('Backups made by 0.5.7.5 restore in 0.5.7.8; an unknown version is refused');
   // A Windows simulator writes its folder mark with a Windows line ending: such a backup restores everywhere, mark in standard form.
   const windowsMark = server(fresh, `const p=b.decode(fs.readFileSync(process.env.AF,'utf8'),process.env.PASS);p.simulator.files['trans/.td-simulator']=Buffer.from('TD simulator only\\r\\n').toString('base64');return b.encode(p,process.env.PASS);`, {AF: source.file, PASS: BACKUP_PASSWORD});
   const wHome = freshHome('windows-mark');
@@ -242,7 +242,7 @@ async function restoreTests(source) {
   assert(started.running, 'TD Server starts with the restored data');
   step('HTTPS health of the restored TD Server');
   const health = await new Promise((resolve, reject) => require('node:https').get({host: '127.0.0.1', port: ports[1], path: '/api/health', timeout: 20000, ca: fs.readFileSync(path.join(serverHome(target), 'tls', 'root.crt')), headers: {Host: '127.0.0.1:' + ports[1]}}, r => { let b = ''; r.on('data', c => b += c); r.on('end', () => resolve(JSON.parse(b))); }).on('timeout', function () { this.destroy(Error('health check timed out')); }).on('error', reject));
-  assert.equal(health.version, '0.5.7.7'); assert.equal(health.publicOrigin, 'https://127.0.0.1:' + ports[0]);
+  assert.equal(health.version, '0.5.7.8'); assert.equal(health.publicOrigin, 'https://127.0.0.1:' + ports[0]);
   pass('TEST D: configured running installation: restore stops TD Server, keeps this computer’s addresses and certificates, restored data starts and answers over HTTPS');
 
   // Undo last restore: the data from before the restore comes back, once.
@@ -253,7 +253,7 @@ async function restoreTests(source) {
   assert.throws(() => control(serverPayload, target, 'full-restore-undo', {confirm: true}), /no earlier restore/);
   pass('Undo last restore puts back the previous licence and data; the checkpoint is used once');
 
-  // 0.5.7.7: the lab company sign-in follows TD Server's browser address (Willy's Mac: ticking "Use from other devices"
+  // 0.5.7.8: the lab company sign-in follows TD Server's browser address (Willy's Mac: ticking "Use from other devices"
   // changed the address and the lab sign-in refused TD with invalid_redirect_uri).
   control(serverPayload, target, 'service-stop');
   const ssoFile = path.join(target, '.td-rfc-lab', 'sso', 'config.json'); fs.mkdirSync(path.dirname(ssoFile), {recursive: true});
@@ -318,7 +318,7 @@ function simulatorFolderTests() {
   };
   const base = path.join(tmp, 'sapfs');
   const own = home => path.join(home, '.td-rfc-lab', 'trans');
-  // 0.5.7.7: the simulator always uses its own home folder ~/.td-rfc-lab/trans; TD never needs /usr/sap/trans.
+  // 0.5.7.8: the simulator always uses its own home folder ~/.td-rfc-lab/trans; TD never needs /usr/sap/trans.
   // 1. Nothing there before: the home folder is used, nothing is created at the SAP path.
   const absent = path.join(base, 'a', 'trans'), homeA = freshHome('simA');
   let r = run(homeA, absent); assert.equal(r.dir, own(homeA)); assert.equal(r.note, ''); assert(!fs.existsSync(absent), 'nothing created at the SAP path');
@@ -339,10 +339,10 @@ function simulatorFolderTests() {
   // 4. The next start keeps using the home folder (no second copy).
   fs.writeFileSync(path.join(old, 'cofiles', 'K900099.DEV'), 'later');
   r = run(homeC, old); assert.equal(r.dir, own(homeC)); assert(!fs.existsSync(path.join(own(homeC), 'cofiles', 'K900099.DEV')), 'copied only once');
-  pass('Simulator folder (0.5.7.7): always ~/.td-rfc-lab/trans; nothing is created at /usr/sap/trans; a real SAP folder is never touched; simulator data from an older TD-marked folder is copied over once, file for file, and the old folder is left as it was');
+  pass('Simulator folder (0.5.7.8): always ~/.td-rfc-lab/trans; nothing is created at /usr/sap/trans; a real SAP folder is never touched; simulator data from an older TD-marked folder is copied over once, file for file, and the old folder is left as it was');
 }
 
-// 0.5.7.7: backups are kept in TD's own folders (TD Server: <TD Server folder>/backups, TD Owner: ~/.transportdesk-owner/backups),
+// 0.5.7.8: backups are kept in TD's own folders (TD Server: <TD Server folder>/backups, TD Owner: ~/.transportdesk-owner/backups),
 // never inside a backup, and Full Restore / Restore Owner authority list them.
 function savedBackupTests(source) {
   const home = freshHome('saved-backups');
@@ -363,7 +363,7 @@ function savedBackupTests(source) {
   // A new backup made afterwards does not contain the backups folder.
   const inside = server(home, `const x=await b.create('configuration',process.env.P);const p=b.decode(x.archive,process.env.P);return Object.keys(p.files).filter(n=>/backups|tdbak/.test(n));`, {P: BACKUP_PASSWORD});
   assert.deepEqual(inside, []);
-  pass('Backups (0.5.7.7): TD Server keeps them in ' + path.join('<TD Server folder>', 'backups') + ' (private), Full Restore lists them and restores from the list; the backups folder is never inside a backup');
+  pass('Backups (0.5.7.8): TD Server keeps them in ' + path.join('<TD Server folder>', 'backups') + ' (private), Full Restore lists them and restores from the list; the backups folder is never inside a backup');
   const backup = control(ownerPayload, ownerHome, 'owner-backup', {password: OWNER_BACKUP_PASSWORD, confirm: OWNER_BACKUP_PASSWORD, reveal: false});
   assert.equal(path.dirname(backup.path), path.join(ownerHome, '.transportdesk-owner', 'backups'));
   const ownerList = control(ownerPayload, ownerHome, 'owner-backups');
@@ -378,7 +378,7 @@ function savedBackupTests(source) {
   const restored = control(ownerPayload, newOwner, 'owner-restore', {file: fromList.path, password: OWNER_BACKUP_PASSWORD});
   assert.equal(restored.keyId, backup.keyId);
   assert(fs.existsSync(path.join(folder, path.basename(backup.path))), 'the copied Owner backup is kept after the restore');
-  pass('Owner backups (0.5.7.7): kept in ~/.transportdesk-owner/backups, listed by Restore Owner authority and restored from the list on a new computer; never inside an Owner backup');
+  pass('Owner backups (0.5.7.8): kept in ~/.transportdesk-owner/backups, listed by Restore Owner authority and restored from the list on a new computer; never inside an Owner backup');
 }
 
 async function crossComputer() {

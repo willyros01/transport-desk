@@ -329,7 +329,7 @@ async function checkServerFirst(c){
  if(!result.ok)throw Error('TD Server is not running or not answering at '+c.serverUrl+' ('+reason(result)+'). Start TD Server first, then start TD Client.');
  if(result.health.publicOrigin&&result.health.publicOrigin!==c.publicOrigin)throw Error('TD Server expects the browser address '+result.health.publicOrigin+', but TD Client uses '+c.publicOrigin+'. Use the same browser address in both windows and press Confirm configuration.');
 }
-// 0.5.7.7: TD Simulator's lab company sign-in accepts exactly one TD return address. Whenever TD Server's browser
+// 0.5.7.8: TD Simulator's lab company sign-in accepts exactly one TD return address. Whenever TD Server's browser
 // address changes (Use from other devices, an address typed by hand, an automatic network change, a restore), the
 // lab sign-in follows it, so company sign-in keeps working. The lab sign-in service notices the change by itself.
 function syncLabSignIn(c){
@@ -440,7 +440,7 @@ async function fullRestore(input,action){
   const r=await backup.undo();
   return {...r,status:await status()};
  }
- // 0.5.7.7: a backup from TD Server's own backups folder (listed in the window) or a file chosen anywhere.
+ // 0.5.7.8: a backup from TD Server's own backups folder (listed in the window) or a file chosen anywhere.
  if(typeof input.file==='string'&&input.file&&!input.archive){
   if(!input.file.endsWith('.tdbak'))throw Error('Choose a TD backup file (.tdbak).');
   let st;try{st=fs.statSync(input.file)}catch{throw Error('The backup file '+input.file+' was not found.')}

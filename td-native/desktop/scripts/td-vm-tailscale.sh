@@ -1,5 +1,5 @@
 #!/bin/bash
-# Transport Desk 0.5.7.7: make a restored TD on a Linux VM work over Tailscale, in one go.
+# Transport Desk 0.5.7.8: make a restored TD on a Linux VM work over Tailscale, in one go.
 #
 # Run it on the VM as the account that uses TD (not root), right after TD Server > Full Restore and BEFORE the first
 # Start. It uses the installed TD apps' own code (no settings typed in windows) and changes:

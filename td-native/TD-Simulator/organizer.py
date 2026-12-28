@@ -51,6 +51,40 @@ def release(peer,user,rid):
         state.setdefault("released",[]).append(rid)
         title=next((r[2] for r in LAB_TABLES["E07T"][1]+catalog.get("E07T",[]) if r[0]==rid),"Transport request")
         state["queues"].setdefault("QAS",[]).append(dict(TRKORR=rid,TARCLI="200",AS4TEXT=title));peer.write_state(state)
+def device_certificates():
+    """Local lab bootstrap only; fixed public CA files, never an arbitrary file or private key."""
+    import json, re, datetime
+    from asn1crypto import x509, pem
+    home=Path.home()
+    candidates=[]
+    try:
+        cfg=json.loads((home/".transportdesk-client"/"runtime.json").read_text())
+        candidates.append(("TD-root.crt",Path(cfg["caCert"])))
+    except (OSError,ValueError,KeyError,TypeError):pass
+    try:
+        cfg=json.loads((home/".td-rfc-lab"/"sso"/"config.json").read_text())
+        if cfg.get("enabled"):candidates.append(("TD-lab-sign-in-root.crt",home/".td-rfc-lab"/"sso"/"tls"/"root.crt"))
+    except (OSError,ValueError,TypeError):pass
+    result={}
+    for name,file in candidates:
+        try:
+            if not file.is_file() or file.stat().st_size>256*1024:continue
+            data=file.read_bytes()
+            if b"PRIVATE KEY" in data:continue
+            blocks=re.findall(br"-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----",data)
+            for i,block in enumerate(blocks):
+                kind,_,der=pem.unarmor(block)
+                if kind!="CERTIFICATE":continue
+                cert=x509.Certificate.load(der)
+                now=datetime.datetime.now(datetime.timezone.utc)
+                if not cert.ca or not cert['tbs_certificate']['validity']['not_before'].native<=now<=cert['tbs_certificate']['validity']['not_after'].native:continue
+                fingerprint=hashlib.sha256(der).hexdigest().upper()
+                if any(value[1]==fingerprint for value in result.values()):continue
+                filename=name if i==0 else name.replace(".crt",f"-{i+1}.crt")
+                result[filename]=(pem.armor("CERTIFICATE",der),fingerprint)
+        except (OSError,ValueError,TypeError):continue
+    return result
+
 def serve(peer,port=8780):
     initialize(peer);sessions={};lock=threading.RLock();attempts={}
     esc=html.escape
@@ -76,7 +110,7 @@ def serve(peer,port=8780):
                     if status=="D":form+=f'<form method="post" action="/#request-{esc(rid)}">{token}<input name="action" type="hidden" value="release"><input name="rid" type="hidden" value="{esc(rid)}"><button>Release my tasks and request</button></form>'
                     if request==rid:form+=feedback()
                     form+='</article>'
-            body=('<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lab SAP Transport Organizer</title><style>body{font:20px system-ui;background:#101c2b;color:#f4f7fb;margin:24px;max-width:900px}article,form{background:#20354b;padding:18px;border-radius:12px;margin:14px 0}label{display:block;margin:12px 0}input,select,button{font:inherit;padding:10px;max-width:95%;border-radius:8px}input,select{display:block}button{background:#2879bd;color:white;border:0}p{overflow-wrap:anywhere}.brand{display:flex;align-items:center;gap:.6em}.brand span{position:relative;display:block;flex:none;width:2.75em;height:1.38em;background:#f5f8ff;overflow:hidden;border-radius:.25em}.brand img{display:block;width:100%;height:100%;object-fit:contain}.action-feedback{padding:.5em;border-left:4px solid #61d3e5}</style><div class="brand"><span aria-hidden="true"><img src="/td-approved-logo.png" alt=""></span><strong>Transport Desk</strong></div><h1>Simulated SAP Transport Organizer</h1><p>DEV/100 · Isolated lab only · Release in SAP before using Transport Desk.</p>'+form+'</html>').encode()
+            body=('<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lab SAP Transport Organizer</title><style>body{font:20px system-ui;background:#101c2b;color:#f4f7fb;margin:24px;max-width:900px}article,form{background:#20354b;padding:18px;border-radius:12px;margin:14px 0}label{display:block;margin:12px 0}input,select,button{font:inherit;padding:10px;max-width:95%;border-radius:8px}input,select{display:block}button{background:#2879bd;color:white;border:0}p{overflow-wrap:anywhere}.brand{display:flex;align-items:center;gap:.6em}.brand span{position:relative;display:block;flex:none;width:2.75em;height:1.38em;background:#f5f8ff;overflow:hidden;border-radius:.25em}.brand img{display:block;width:100%;height:100%;object-fit:contain}.action-feedback{padding:.5em;border-left:4px solid #61d3e5}</style><div class="brand"><span aria-hidden="true"><img src="/td-approved-logo.png" alt=""></span><strong>Transport Desk</strong></div><h1>Simulated SAP Transport Organizer</h1><p>DEV/100 · Isolated lab only · Release in SAP before using Transport Desk.</p>'+form+'<p><a style="color:#a9d5ff" href="/certificates">Device certificates</a></p></html>').encode()
             self.send_response(200);self.send_header("Content-Type","text/html; charset=utf-8");self.send_header("Cache-Control","no-store");self.send_header("Content-Security-Policy","default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");self.send_header("X-Content-Type-Options","nosniff")
             if cookie is not None:self.send_header("Set-Cookie",f"lab={cookie}; HttpOnly; SameSite=Strict; Path=/"+("; Max-Age=0" if not cookie else ""))
             self.end_headers();self.wfile.write(body)
@@ -87,6 +121,16 @@ def serve(peer,port=8780):
                 image=Path(__file__).with_name("td-approved-logo.png").read_bytes()
                 self.send_response(200);self.send_header("Content-Type","image/png");self.send_header("X-Content-Type-Options","nosniff")
                 self.end_headers();self.wfile.write(image);return
+            if self.path=="/certificates":
+                items=device_certificates()
+                links="".join(f'<p><a href="/certificates/{esc(name)}">{esc(name)}</a><br>SHA-256: {esc(fingerprint)}</p>' for name,(_,fingerprint) in items.items())
+                body=('<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TD device certificates</title><style>body{font:22px system-ui;margin:24px;overflow-wrap:anywhere;max-width:900px}a{color:#075ca5}</style><h1>TD device certificates</h1><p>Download on this computer only. Transfer the public CA files to your other device by a trusted method. Verify the fingerprints before installing. Do not expose this lab page to the internet.</p>'+(links or '<p>No current CA files found. Configure TD Client and start the relevant lab services first.</p>')+'<p>iPhone/iPad: open one file, then Settings → General → VPN &amp; Device Management → Install. Next Settings → General → About → Certificate Trust Settings → Full trust. Repeat for the next certificate.</p><p><a href="/">Back to Transport Organizer</a></p></html>').encode()
+                self.send_response(200);self.send_header("Content-Type","text/html; charset=utf-8");self.send_header("Cache-Control","no-store");self.send_header("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");self.end_headers();self.wfile.write(body);return
+            if self.path.startswith("/certificates/"):
+                name=self.path.removeprefix("/certificates/")
+                value=device_certificates().get(name)
+                if not value:self.send_error(404);return
+                self.send_response(200);self.send_header("Content-Type","application/x-x509-ca-cert");self.send_header("Content-Disposition",f'attachment; filename="{name}"');self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff");self.end_headers();self.wfile.write(value[0]);return
             if self.path!="/":self.send_error(403);return
             self.render()
         def do_POST(self):

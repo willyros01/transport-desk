@@ -1,5 +1,5 @@
 #!/bin/bash
-# Transport Desk 0.5.7.7: copy the TD backup files from this Mac to the Oracle VM over Tailscale (SSH).
+# Transport Desk 0.5.7.8: copy the TD backup files from this Mac to the Oracle VM over Tailscale (SSH).
 #
 # What it copies (the newest of each, unless files are named on the command line):
 #   TD-complete-<date>.tdbak            complete TD backup: TD Server's backups folder

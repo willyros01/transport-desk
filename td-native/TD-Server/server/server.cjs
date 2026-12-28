@@ -579,7 +579,7 @@ async function start() {
         return;
       }
       if (method === 'GET' && route === '/api/health') {
-        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.5.7.7', operational: commission.operational(), restorePending: backup.isPending()});
+        return json(response, 200, {service: 'td-server', publicOrigin, version: '0.5.7.8', operational: commission.operational(), restorePending: backup.isPending()});
       }
       if (backup.isPending() && route !== '/api/session') throw model.error(423, 'Restore is waiting. Stop TD Server and TD Simulator, then start TD Server to apply it.');
       if (method === 'GET' && route === '/auth/silent') {
@@ -708,7 +708,7 @@ async function start() {
         if (method === 'POST' && route === '/api/setup/rfc-user-check') {
           if (!user.admin) throw model.error(403,'Administrator access required.');
           const id=landscapes.get(data.landscapeId || undefined).id;
-          return json(response, 200, await require('./sap-connection.cjs').verifyRfcUser(id));
+          return json(response, 200, await require('./sap-connection.cjs').verifyRfcUser(id,data.target));
         }
         if (method === 'POST' && route === '/api/setup/btp') return json(response, 200, await setupSteps.btpConnect(data, user));
         if (method === 'POST' && route === '/api/setup/btp/routes') return json(response, 200, await setupSteps.btpRoutes(data, user));
@@ -975,7 +975,7 @@ async function start() {
   web.requestTimeout = 30_000;
   web.headersTimeout = 15_000;
   web.listen(port, process.env.TD_SERVER_BIND || '127.0.0.1', () => {
-    console.log('TD server 0.5.7.7 listening at ' + serverOrigin);
+    console.log('TD server 0.5.7.8 listening at ' + serverOrigin);
     // A failed SAP refresh must not stop the startup checks: they retry on their own schedule.
     (async()=>{if(require('./sap-connection.cjs').configuration().host)await refreshBackend().catch(e=>console.error('SAP refresh at start:',e.message));await commission.startup();})().catch(e=>console.error('Startup check:',e.message));
     console.log('Next automatic import:',schedule.upcoming||'none');
