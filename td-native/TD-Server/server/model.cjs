@@ -58,7 +58,7 @@ function read(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-function write(file,value){require('../shared/files.cjs').writeJSON(file,value);}
+function write(file,value){require('../shared/files.cjs').writeJSON(file,value); if (path.dirname(file) === requestsDir) requestCache = null;}
 
 function initialize() {
   fs.mkdirSync(requestsDir, {recursive: true, mode: 0o700});
@@ -97,10 +97,18 @@ function catalogLandscape(transportId) {
   try { return read(tmsFile).catalog?.find(item => item.id === transportId)?.landscapeId; } catch { return undefined; }
 }
 
+// Reuse parsed records between polling cycles. Atomic file replacement changes the directory
+// metadata; periodic rescan also detects out-of-band edits. Return copies to callers.
+let requestCache = null;
 function requests() {
-  return fs.readdirSync(requestsDir).filter(name => /^[0-9a-f-]{36}\.json$/.test(name))
-    .map(name => read(path.join(requestsDir, name)))
-    .sort((first, second) => first.createdAt.localeCompare(second.createdAt));
+  const stat = fs.statSync(requestsDir, {bigint:true}), stamp = String(stat.ino) + ':' + stat.mtimeNs + ':' + stat.ctimeNs;
+  if (!requestCache || requestCache.stamp !== stamp || Date.now() - requestCache.at > 5000) {
+    const records = fs.readdirSync(requestsDir).filter(name => /^[0-9a-f-]{36}\.json$/.test(name))
+      .map(name => read(path.join(requestsDir, name)))
+      .sort((first, second) => first.createdAt.localeCompare(second.createdAt));
+    requestCache = {stamp, at:Date.now(), records};
+  }
+  return structuredClone(requestCache.records);
 }
 
 function getRequest(id) {
@@ -135,8 +143,10 @@ function submit(input, requester, scopes, requestBatch) {
   // 0.5.7: an optional ticket number (checked by tickets.cjs in server.cjs; checked here again for safety).
   const ticket = typeof input.ticket === 'string' ? input.ticket.trim() : '';
   if (ticket && !/^[A-Za-z0-9._-]{1,40}$/.test(ticket)) throw error(400, 'Enter a ticket number of up to 40 letters, digits, - _ or .');
+  const workflow = require('./access.cjs').requestWorkflow(requester, route);
+  if (workflow?.channel === 'ticket' && !ticket) throw error(400, 'Enter the ticket number for this ticket-only request.');
   const record = {
-    ...(requestBatch?{requestBatch}:{}), ...(ticket?{ticket}:{}), id: randomUUID(), transportId: input.transportId, route, reason, requesterId: requester.id, requesterName: requester.name, transportDescription: transport.description || "", sapOwner: transport.owner, sapRequesterId: requester.sapUserId,
+    ...(workflow ? {approvalWorkflow:workflow} : {}), ...(requestBatch?{requestBatch}:{}), ...(ticket?{ticket}:{}), id: randomUUID(), transportId: input.transportId, route, reason, requesterId: requester.id, requesterName: requester.name, transportDescription: transport.description || "", sapOwner: transport.owner, sapRequesterId: requester.sapUserId,
     createdAt: new Date().toISOString(), runAt: when.toISOString(), approvals: [], ...(forced?{force:{enabled:true,actorId:requester.id,subject:requester.subject||null,reason}}:{})
   };
   write(path.join(requestsDir, record.id + '.json'), record);
@@ -149,6 +159,11 @@ function decide(id, expectedRole, user, decision, via = 'app', reason = '', batc
   if (record.cancellation || record.override || record.rejection || !role || role !== expectedRole) throw error(409, 'The current approval step changed. Refresh and try again.');
   if (typeof reason !== 'string' || reason.trim().length > 500 || (decision === 'reject' && !reason.trim())) {
     throw error(400, 'A denial requires a reason. Use up to 500 characters.');
+  }
+  if (record.approvalWorkflow) {
+    const channel = via === 'app' ? 'td' : via === 'email' ? 'email' : via === 'ticket' ? 'ticket' : '';
+    if (!require('./access.cjs').mayApprove(user, record) || channel !== record.approvalWorkflow.channel)
+      throw error(403, 'This approval does not match the saved requester workflow.');
   }
   const entry = {role, actorId: user.id, actorName: user.name, at: new Date().toISOString(), via};
   if (reason.trim()) entry.reason = reason.trim();

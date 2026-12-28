@@ -65,22 +65,24 @@ function createTicketService({mail, isOperational}) {
     return tickets.testConnection(merged);
   }
   /** What the request form needs (every signed-in person). */
-  function forRequests() {
+  function forRequests(user) {
     const value = tickets.settings();
-    return {system: value.system, systemName: tickets.name(value), required: value.system !== 'none' && value.required, routesNeedingTicket: rules.routesNeedingTicket()};
+    return {system: value.system, systemName: tickets.name(value), required: value.system !== 'none' && value.required, routesNeedingTicket: user?.requestApprovalChannel === 'ticket' ? model.landscape.routes.filter(route => route.approvers.length).map(route => route.id) :
+      user?.requestApprovalChannel ? [] : rules.routesNeedingTicket()};
   }
   /** Check the ticket of a new request: valid, and present when required or when an approver approves in the ticket. */
-  function checkRequest(input, routeId) {
+  function checkRequest(input, routeId, user) {
     const ticket = tickets.cleanTicket(input.ticket), value = tickets.settings();
+    if (user?.requestApprovalChannel === 'ticket' && (!tickets.apiReady() || !ticket)) throw model.error(400, 'Enter a ticket number and configure the ticket API for this requester.');
     if (value.system === 'none') return '';
     if (!ticket && value.required) throw model.error(400, 'Enter the ticket number: your administrator made it required.');
-    if (!ticket && rules.routesNeedingTicket().includes(routeId)) throw model.error(400, 'Enter the ticket number: an approver of this route approves in the ticket.');
+    if (!ticket && !user?.requestApprovalChannel && rules.routesNeedingTicket().includes(routeId)) throw model.error(400, 'Enter the ticket number: an approver of this route approves in the ticket.');
     return ticket;
   }
   function changeTicket(input, user) {
     const {record: current} = model.getRequest(input.id);
     const ticket = tickets.cleanTicket(input.ticket), value = tickets.settings();
-    if (!ticket && value.system !== 'none' && (value.required || rules.routesNeedingTicket().includes(current.route.id))) throw model.error(400, 'This request needs a ticket number.');
+    if (!ticket && (current.approvalWorkflow?.channel === 'ticket' || (value.system !== 'none' && (value.required || (!current.approvalWorkflow && rules.routesNeedingTicket().includes(current.route.id)))))) throw model.error(400, 'This request needs a ticket number.');
     const saved = model.setTicket(input.id, ticket, user);
     mail.tick();
     return saved;

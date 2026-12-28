@@ -705,6 +705,11 @@ async function start() {
         if (method === 'POST' && route === '/api/setup/wizard') return json(response, 200, commission.navigate(data.to, user));
         if (method === 'POST' && route === '/api/setup/connect') return json(response, 200, await setupSteps.connect(data, user));
         if (method === 'POST' && route === '/api/setup/routes') return json(response, 200, await setupSteps.confirmRoutes(data, user));
+        if (method === 'POST' && route === '/api/setup/rfc-user-check') {
+          if (!user.admin) throw model.error(403,'Administrator access required.');
+          const id=landscapes.get(data.landscapeId || undefined).id;
+          return json(response, 200, await require('./sap-connection.cjs').verifyRfcUser(id));
+        }
         if (method === 'POST' && route === '/api/setup/btp') return json(response, 200, await setupSteps.btpConnect(data, user));
         if (method === 'POST' && route === '/api/setup/btp/routes') return json(response, 200, await setupSteps.btpRoutes(data, user));
         if (method === 'POST' && route === '/api/setup/people') return json(response, 200, setupSteps.people(user));
@@ -760,7 +765,7 @@ async function start() {
           approvalPolicy: access.approvalPolicy(), overrideConfigured: override.configured(),
           importProblem: scheduler.lastError && (user.admin || model.landscape.routes.some(item => access.permitted(user, item.id, 'import'))) ? {text: scheduler.lastError, at: scheduler.lastErrorAt} : null,
           // 0.5.7: the landscapes this person belongs to (administrators: all), for the landscape chips.
-          tickets: ticketService.forRequests(), ticketAlert: ticketService.banner(user),
+          tickets: ticketService.forRequests(user), ticketAlert: ticketService.banner(user),
           landscapes: landscapes.several() ? landscapes.list().filter(item => access.landscapesOf(user).includes(item.id)).map(item => ({id: item.id, name: item.name})) : []
         });
       }
@@ -784,7 +789,7 @@ async function start() {
         for(const item of data.items){
           try{
             if(!item || !commission.routeEnabled(item.routeId)) throw model.error(403,'Route unavailable.');
-            const ticket=ticketService.checkRequest({ticket:data.ticket},item.routeId);
+            const ticket=ticketService.checkRequest({ticket:data.ticket},item.routeId,user);
             const record=model.submit({...item,reason:data.reason,runAt:data.runAt,ticket},user,scopes,batch);
             submitted.push(record);
             pendingOverlap.add(record.id);
@@ -803,7 +808,7 @@ async function start() {
         await refreshBackend();
         if (!commission.routeEnabled(data.routeId)) throw model.error(403, 'This route is not enabled for this installation.');
         const scopes = access.routeIds.filter(id => access.permitted(user, id, 'request'));
-        const submitted = model.submit({...data, ticket: ticketService.checkRequest(data, data.routeId)}, user, scopes);
+        const submitted = model.submit({...data, ticket: ticketService.checkRequest(data, data.routeId,user)}, user, scopes);
         // The overlap check never blocks: if SAP cannot be asked, the request says so and continues.
         pendingOverlap.add(submitted.id);
         let record;
@@ -915,6 +920,23 @@ async function start() {
       if (method === 'POST' && route === '/api/admin/test-sap') return json(response, 200, await require('./sap-connection.cjs').ping());
       if (method === 'POST' && route === '/api/admin/override-token') return json(response, 200, override.configure(data, user));
       // 0.5.7 operations setting (never pauses operations): the certificate people install on their devices.
+      if (method === 'GET' && route === '/api/admin/device-certificates/download') {
+        const items = require('./device-cert.cjs').certificates();
+        return json(response, 200, items.map(({bytes, ...item}) => ({...item, pem: bytes.toString('utf8')})));
+      }
+      if (method === 'POST' && route === '/api/admin/device-certificates/send') {
+        const person = access.accounts().find(item => item.id === data.id && (item.enabled || item.requestedEnabled) && item.authType !== 'email');
+        if (!person || !access.addressOk(person.email)) throw model.error(400, 'Choose an active person with a device sign-in.');
+        const items = require('./device-cert.cjs').certificates();
+        if (!items.length) throw model.error(409, 'No private CA certificates are currently configured.');
+        if (data.confirm !== true || data.email !== person.email || JSON.stringify(data.fingerprints) !== JSON.stringify(items.map(item => item.fingerprint)))
+          throw model.error(409, 'Confirm the current recipient and certificate fingerprints before sending.');
+        const queued = mail.queueDirect({key: 'certificates:' + require('node:crypto').randomUUID(), to: [person.email], subject: 'Transport Desk: device certificates',
+          text: 'Hello ' + person.name + ',\nYour administrator ' + user.name + ' sent current TD public CA certificates. No password reset was requested.',
+          audience: 'Device certificates (sent by ' + user.id + ')', deviceCertificate: true, certificateFingerprints:items.map(item => item.fingerprint)});
+        mail.tick();
+        return json(response, 200, {queued, to: person.email, filenames: items.map(item => item.filename)});
+      }
       if (method === 'GET' && route === '/api/admin/device-certificate') return json(response, 200, require('./device-cert.cjs').status());
       if (method === 'POST' && route === '/api/admin/device-certificate') return json(response, 200, data.remove === true ? require('./device-cert.cjs').removeUpload() : require('./device-cert.cjs').upload(data.pem));
       if (method === 'POST' && route === '/api/admin/microsoft-start') return json(response,200,await require('./microsoft-quick.cjs').begin(user.id,data));
@@ -940,7 +962,7 @@ async function start() {
       throw model.error(404, 'Endpoint not found.');
     } catch (err) {
       if (!err.status) console.error(err.message);
-      if (!response.destroyed && !response.headersSent) json(response, err.status || 500, {error: err.status ? err.message : 'Simulator operation failed.'});
+      if (!response.destroyed && !response.headersSent) json(response, err.status || 500, {error: err.status ? err.message : 'Simulator operation failed.', ...(err.diagnostic ? {diagnostic:err.diagnostic} : {})});
     }
   });
   web.once('error', error => { console.error(error.message); process.exit(1); });

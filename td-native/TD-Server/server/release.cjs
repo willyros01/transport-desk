@@ -27,7 +27,7 @@ function save(input, actor) {
   return settings();
 }
 function history() { try { return read(logFile); } catch { return []; } }
-function remember(entry) { const rows = history(); rows.push(entry); write(logFile, rows.slice(-5000)); return entry; }
+function remember(entry) { const rows = history(); rows.push(entry); write(logFile, rows); return entry; }
 /** Latest release in TD per transport: Map(transportId -> entry). */
 function latest() { return new Map(history().map(entry => [entry.transportId, entry])); }
 

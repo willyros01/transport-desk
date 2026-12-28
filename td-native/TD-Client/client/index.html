@@ -265,11 +265,12 @@
           <div class="actions"><button type="button" id="routes-confirm">Confirm routes</button></div>
           <p id="routes-status" class="status" role="status"></p>
         </div>
+        <details id="rfc-user-plan" class="card" hidden><summary>RFC user provisioning</summary><p id="rfc-user-advice" class="meta"></p><div id="rfc-user-destinations"></div><div class="actions"><button type="button" id="rfc-user-check" class="secondary">Verify RFC access</button></div><p id="rfc-user-status" class="status" role="status"></p></details>
         <form id="btp-form" class="card" hidden novalidate autocomplete="off">
           <label class="f">Service key of SAP Cloud Transport Management (paste it whole)<input name="serviceKey" type="password" autocomplete="off" spellcheck="false"></label>
           <label class="f">Certificate (CA file), only if your company uses its own certificate authority<input name="caFile" type="file" accept=".crt,.pem,.cer"></label>
           <div class="actions"><button id="btp-test">Test connection</button></div>
-          <p id="btp-status" class="status" role="status"></p>
+          <p id="btp-status" class="status" role="status"></p><details id="btp-diagnostics" hidden><summary>Error details</summary><p id="btp-error-detail" class="meta"></p><button type="button" id="btp-error-copy" class="secondary">Copy details</button></details>
           <div id="btp-nodes" hidden>
             <p class="meta">Tick the nodes TD moves transports through, in delivery order, and the production node. Forwarding to the next node is cTMS's own node setting (shown).</p>
             <div id="btp-node-rows" class="rows"></div>
@@ -365,7 +366,8 @@
             <p id="ticket-status" class="status" role="status"></p>
             <ol id="ticket-history" class="checks"></ol>
           </form>
-          <form id="device-cert-form" class="block"><b>Certificate for people's devices</b><p id="device-cert-status" class="meta"></p><div class="g2"><label class="f">Root certificate of TD Client (root.crt)<input name="file" type="file" accept=".crt,.pem,.cer,application/x-x509-ca-cert,application/x-pem-file"></label><div class="actions end"><button class="secondary">Upload certificate</button><button type="button" id="device-cert-remove" class="link" hidden>Remove upload</button></div></div><p class="status" role="status"></p></form>
+          <form id="device-cert-form" class="block"><b>Certificates for people's devices</b><p id="device-cert-status" class="meta"></p><div id="device-cert-downloads"></div><div class="g2"><label class="f">Root certificate of TD Client (root.crt)<input name="file" type="file" accept=".crt,.pem,.cer,application/x-x509-ca-cert,application/x-pem-file"></label><div class="actions end"><button class="secondary">Upload certificate</button><button type="button" id="device-cert-remove" class="link" hidden>Remove upload</button></div></div><p class="status" role="status"></p></form>
+          <form id="device-cert-send-form" class="block"><b>Send certificates</b><label class="f">Person<select name="id"></select></label><p id="device-cert-preview" class="meta"></p><label class="check"><input name="confirm" type="checkbox" required><span>I checked the recipient and certificate fingerprints.</span></label><button class="secondary">Send certificates</button><p class="status" role="status"></p></form>
           <form id="release-setting-form" class="block"><label class="check"><input name="allowed" type="checkbox"><span>Allow release in TD: requesters release their own transports (tasks first, then the request)</span></label><button class="secondary">Save</button><p class="status" role="status"></p></form>
           <form id="override-token-form" class="block"><label class="f">Override token (16 or more characters) for Emergency import on the transports screen<input name="token" type="password" autocomplete="new-password" minlength="16" maxlength="256"></label><button class="secondary">Save override token</button><p class="status" role="status"></p></form>
           <form id="exception-form" class="block"><b>Ownership exception</b><div class="g3"><label class="f">Transport<input name="transportId" maxlength="10" autocapitalize="characters"></label><label class="f">Requester (user ID)<input name="requesterId" maxlength="40"></label><label class="f">Reason<input name="reason" maxlength="500"></label></div><div class="actions"><button class="secondary">Allow this requester</button><button type="button" class="secondary" id="exception-revoke">Revoke</button></div><p class="status" role="status"></p></form>
@@ -460,6 +462,7 @@
           <button type="button" id="edit-person-login" class="link" hidden></button>
           <label id="edit-person-sap" class="f">SAP user<input name="sapUserId"></label>
           <label id="edit-person-ticket" class="f" hidden>Ticket login (ServiceNow user name or Jira account email)<input name="ticketLogin" spellcheck="false" autocapitalize="off"></label>
+          <label id="edit-request-workflow" class="f">Approval method for this person's requests<select name="requestApprovalChannel"><option value="">Existing route rules</option><option value="email">Email only</option><option value="ticket">Ticket only</option><option value="td">In TD only</option></select></label>
           <fieldset><legend>TD roles</legend>
             <label><input type="checkbox" name="roles" value="Administrator"> Administrator</label>
             <label><input type="checkbox" name="roles" value="Requester"> Requester</label>

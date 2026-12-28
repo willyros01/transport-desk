@@ -387,13 +387,13 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
   }
   // deviceCertificate: a first email to a person (0.5.7): TD's root certificate and the install steps are added
   // when the email is sent (device-cert.cjs), so a CA change reaches the next emails.
-  function queueDirect({key: alertKey, to, subject, text, audience = 'Administrator alert', deviceCertificate = false}) {
+  function queueDirect({key: alertKey, to, subject, text, audience = 'Administrator alert', deviceCertificate = false, certificateFingerprints = null}) {
     const queued = [];
     for (const address of to) {
       const id = createHash('sha256').update(JSON.stringify(['admin-alert', alertKey, address.toLowerCase()])).digest('hex');
       const file = path.join(adminDirectory, id + '.json');
       if (fs.existsSync(file)) continue;
-      write(file, {id, key: alertKey, to: address, audience, subject, text, ...(deviceCertificate ? {deviceCertificate: true} : {}), createdAt: new Date().toISOString(), status: 'Queued', attempts: 0});
+      write(file, {id, key: alertKey, to: address, audience, subject, text, ...(deviceCertificate ? {deviceCertificate: true} : {}), ...(certificateFingerprints ? {certificateFingerprints} : {}), createdAt: new Date().toISOString(), status: 'Queued', attempts: 0});
       queued.push(address);
     }
     deliverAdminAlerts().catch(() => console.error('Direct emails could not be delivered.'));
@@ -443,6 +443,13 @@ function createMail(mode, {isOperational = () => false, publicOrigin = '', pendi
         const file = path.join(adminDirectory, message.id + '.json');
         try {
           const extra = message.deviceCertificate ? require('./device-cert.cjs').forEmail(publicOrigin) : null;
+          if (message.certificateFingerprints) {
+            const actual = (extra?.attachments || []).map(item => new (require('node:crypto').X509Certificate)(item.content).fingerprint256);
+            if (JSON.stringify(actual) !== JSON.stringify(message.certificateFingerprints)) {
+              write(file, {...message,status:'Failed',error:'Certificates changed after confirmation. Send a new certificate email.'});
+              continue;
+            }
+          }
           const text = message.text + (extra?.text || '');
           await service.transport.sendMail({from: {name: 'Transport Desk', address: service.from}, replyTo: service.replyTo, to: message.to,
             subject: message.subject, text, html: noticeHtml(text), ...(extra ? {attachments: extra.attachments} : {})});

@@ -33,6 +33,29 @@ function channel(user, where) {
   return value === 'email' ? 'email' : 'td';
 }
 const CHANNELS = ['email', 'td', 'ticket'];
+// The requester's chosen method restricts (never expands) the existing approver permissions.
+function requestWorkflow(requester, route, users = accounts()) {
+  const method = requester?.requestApprovalChannel;
+  if (!CHANNELS.includes(method) || !route.approvers.length) return null;
+  if (method === 'ticket' && !require('./tickets.cjs').apiReady()) throw error(409, 'Configure the ticket API before submitting a ticket-only request.');
+  if (method !== 'td' && approvalPolicy().requirePrdMfa && require('./policy.cjs').isProductionRoute(route))
+    throw error(409, 'Production approvals require fresh MFA in TD.');
+  const eligible = Object.fromEntries(route.approvers.map(role => [role, users.filter(user => user.id !== requester.id &&
+    permitted(user, route.id, role) && channel(user, route) === method).map(user => user.id)]));
+  // Verify distinct approvers can cover sequential levels; one person may not approve twice.
+  const assignments = new Map();
+  function assign(role, seen) {
+    for (const id of eligible[role]) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (!assignments.has(id) || assign(assignments.get(id), seen)) { assignments.set(id, role); return true; }
+    }
+    return false;
+  }
+  if (!route.approvers.every(role => assign(role, new Set()))) throw error(409, 'No complete ' + method + ' approval path is configured for this requester and route. Ask your administrator.');
+  return {channel: method, eligible};
+}
+
 // The person's SAP user in a landscape: its own SAP user ID there, else the main SAP user ID.
 function sapUserFor(user, where) {
   const id = landscapeOf(where);
@@ -46,6 +69,7 @@ function landscapesOf(user) {
 // Eligible for the current approval step (independent of the channel).
 function mayApprove(user, record) {
   const next = record.route.approvers[record.approvals.length];
+  if (record.approvalWorkflow && (!record.approvalWorkflow.eligible[next]?.includes(user?.id) || channel(user, record) !== record.approvalWorkflow.channel)) return false;
   return !record.cancellation && !record.override && !record.rejection && Boolean(next) && permitted(user, record.route.id, next) &&
     user.id !== record.requesterId && !record.approvals.some(item => item.actorId === user.id);
 }
@@ -164,7 +188,11 @@ async function saveUser(input, actor, {bootstrap = false} = {}) {
   // 0.5.7: the login of this person in the ticket system (ServiceNow user name or Jira account email); empty = email.
   const ticketLogin = typeof input.ticketLogin === 'string' ? input.ticketLogin.trim() : existing?.ticketLogin || '';
   if (ticketLogin.length > 250 || /[\x00-\x1f\s]/.test(ticketLogin)) throw error(400, 'Enter the ticket login without spaces (up to 250 characters).');
-  const user = {id, sapUserId, name: verified.name || name, authType, emailOnly: authType === 'email', approvalChannel,
+  const requestApprovalChannel = input.requestApprovalChannel ?? (requester ? existing?.requestApprovalChannel : '') ?? '';
+  if (requestApprovalChannel !== '' && !CHANNELS.includes(requestApprovalChannel)) throw error(400, 'Choose a valid requester approval method.');
+  if (requestApprovalChannel && (!requester || authType === 'email')) throw error(400, 'Only a requester can select an approval workflow.');
+  if (requestApprovalChannel === 'ticket' && !require('./tickets.cjs').apiReady()) throw error(409, 'Configure the ticket API first.');
+  const user = {id, sapUserId, requestApprovalChannel, name: verified.name || name, authType, emailOnly: authType === 'email', approvalChannel,
     ...(Object.keys(landscapeSapUsers).length ? {landscapeSapUsers} : {}), ...(Object.keys(landscapeChannels).length ? {landscapeChannels} : {}),
     ...verified, ...(existing?.ssoLink ? {ssoLink: existing.ssoLink} : {}), ...(ticketLogin ? {ticketLogin} : {}), email, requestedEnabled: input.enabled, enabled, permissions, admin: input.admin,
     revision: require('node:crypto').randomUUID(), updatedBy: actor?.id || 'first-administrator', updatedAt: new Date().toISOString()};
@@ -201,6 +229,6 @@ function resolveSso(claims) {
   if (typeof claims.name === 'string' && claims.name.length <= 80) user.name = claims.name;
   user.revision = require('node:crypto').randomUUID(); write(accessFile, state); return user;
 }
-module.exports = {initializeAccess, accounts, addressOk, bootstrapRequired, permitted, channel, sapUserFor, landscapesOf, CHANNELS, mayApprove, canReview, canSee, configuration, saveUser,
+module.exports = {requestWorkflow, initializeAccess, accounts, addressOk, bootstrapRequired, permitted, channel, sapUserFor, landscapesOf, CHANNELS, mayApprove, canReview, canSee, configuration, saveUser,
   approvalPolicy, saveApprovalPolicy, emailSettings, resolveSso, linkSso, unlinkSso};
 Object.defineProperty(module.exports, 'routeIds', {get: () => landscape.routes.map(route => route.id)});

@@ -239,6 +239,7 @@ function createPeople({commission, mail, publicOrigin}) {
       if (rolesToGrant[role] && !previous.includes(role)) permissions = grant(permissions, rolesToGrant[role], registry().several() ? registry().firstId() : undefined);
     }
     await update(user, {email, sapUserId:text(input.sapUserId), admin:selected.includes('Administrator'), permissions,
+      requestApprovalChannel:selected.includes('Requester') ? input.requestApprovalChannel ?? user.requestApprovalChannel ?? '' : '',
       ...(typeof input.ticketLogin === 'string' ? {ticketLogin: text(input.ticketLogin)} : {})}, actor);
     return settled(list(actor, mode));
   }
@@ -267,7 +268,7 @@ function createPeople({commission, mail, publicOrigin}) {
         : user.authType === 'local'))).map(user => {
       const perLandscape = landscapeRoles(user);
       return {id: user.id, name: user.name, email: user.email, login: mode === 'sso' ? user.ssoLink?.login || user.login || '' : '', authType: user.authType, sapUserId: user.sapUserId || '', self: user.id === actor?.id,
-        roles: roleNames(user), linkedSso: Boolean(user.ssoLink),
+        requestApprovalChannel: user.requestApprovalChannel || '', roles: roleNames(user), linkedSso: Boolean(user.ssoLink),
         ...(registry().several() ? {landscapes: perLandscape, tags: [...(user.admin ? ['Administrator'] : []), ...perLandscape.flatMap(item => item.tags)]} : {}),
         channel: access.channel(user), ticketLogin: user.ticketLogin || '', pendingSignIn: mode === 'sso' && (user.ssoLink ? !user.ssoLink.subject : user.authType === 'sso' && !user.enabled),
         passwordSet: user.authType !== 'local' || identities.hasPassword(user.id), linkPending: links.pending(user.id)};

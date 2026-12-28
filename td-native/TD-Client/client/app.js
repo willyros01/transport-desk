@@ -21,7 +21,7 @@ async function api(path, data) {
     if (response.status === 401 && session?.user && path !== '/api/session') api('/api/session').then(current => {
       if (!current.user || current.user.id !== session?.user?.id) location.reload();
     }).catch(() => {});
-    throw Object.assign(new Error(result.error || 'Transport Desk did not answer. Try again.'), {status: response.status});
+    throw Object.assign(new Error(result.error || 'Transport Desk did not answer. Try again.'), {status: response.status, diagnostic:result.diagnostic});
   }
   return result;
 }
@@ -1080,6 +1080,8 @@ function openPersonEditor(person) {
   form.elements.sapUserId.value = person.sapUserId;
   show($('#edit-person-sap'), !emailOnly);
   form.elements.ticketLogin.value = person.ticketLogin || '';
+  form.elements.requestApprovalChannel.value = person.requestApprovalChannel || '';
+  show($('#edit-request-workflow'), !emailOnly);
   form.elements.ticketLogin.placeholder = person.login || person.email || '';   // 0.5.7.3: the company sign-in email is the default
   show($('#edit-person-ticket'), person.roles.includes('Approver') && (people.ticketChannel || person.channel === 'ticket'));
   for (const input of form.querySelectorAll('[name=roles]')) {
@@ -1103,7 +1105,7 @@ $('#edit-person').addEventListener('submit', event => {
   busy($('#edit-person-save'), $('#edit-person-status'), 'Saving profile…', async () => {
     const roles = [...form.querySelectorAll('[name=roles]:checked')].map(input => input.value);
     people = await api('/api/admin/people/edit', {id:form.dataset.id, email:form.elements.email.value,
-      sapUserId:form.elements.sapUserId.value, roles, ...(!$('#edit-person-ticket').hidden ? {ticketLogin:form.elements.ticketLogin.value} : {})});
+      sapUserId:form.elements.sapUserId.value, roles, requestApprovalChannel:roles.includes('Requester') ? form.elements.requestApprovalChannel.value : '', ...(!$('#edit-person-ticket').hidden ? {ticketLogin:form.elements.ticketLogin.value} : {})});
     paintPeople();
     say($('#edit-person-status'), 'Profile saved.', 'ok');
   });
@@ -1346,6 +1348,7 @@ let editingConnection = false, reviewKey = '';
 const SAP_FIELDS = ['sid', 'host', 'sysnr', 'client', 'user', 'port', 'sncPartner', 'sncName', 'sncLib'];
 function fillSap() {
   if (typeof paintSetupLandscapes === 'function') paintSetupLandscapes(details); // 0.5.7 (landscapes.js)
+  show($('#rfc-user-plan'), false);
   if (typeof paintBtpSetup === 'function' && paintBtpSetup(details)) return;   // 0.5.7: SAP BTP landscape (landscapes.js)
   const c = details.connection || {}, f = sapForm.elements, review = details.review;
   for (const key of SAP_FIELDS) prefill(f[key], c[key] || '');
@@ -1359,7 +1362,16 @@ function fillSap() {
   }
   show($('#route-review'), Boolean(review) && !editingConnection);
   if (review) paintReview(review);
+  const plan=details.rfcUserPlan;
+  if (plan) {show($('#rfc-user-plan'),true); put($('#rfc-user-advice'),plan.advice);
+    $('#rfc-user-destinations').replaceChildren(...plan.destinations.map(item=>node('p',item.target+' · '+plan.user+' · '+item.host, 'meta')));
+  }
 }
+$('#rfc-user-check').addEventListener('click', event => busy(event.currentTarget,$('#rfc-user-status'),'Checking configured clients…',async()=>{
+  const result=await api('/api/setup/rfc-user-check',{landscapeId:details.landscapeId});
+  $('#rfc-user-destinations').replaceChildren(...result.rows.map(item=>node('p',item.target+' · '+(item.verified?'Connected — '+(item.pending?.length?'missing '+item.pending.join(', '):'read/interface checks passed'):'Not verified')+' · '+item.note,'meta')));
+  say($('#rfc-user-status'),'Checked '+result.rows.length+' configured clients. No SAP users changed.','ok');
+}));
 $('#sap-change').addEventListener('click', () => { editingConnection = true; fillSap(); sapForm.elements.password.focus(); });
 const labelOf = (sid, client) => sid + (client ? '/' + client : '');
 function paintReview(review) {
@@ -1689,11 +1701,47 @@ $('#setup-more').addEventListener('toggle', async event => {
   paintOutbox(config);
   await loadTickets().catch(failure => say($('#ticket-status'), failure.message, 'error'));
   paintDeviceCert(await api('/api/admin/device-certificate').catch(() => null));
+  const recipients = (await api('/api/admin/people')).people || [];
+  $('#device-cert-send-form').elements.id.replaceChildren(...recipients.filter(person => person.authType !== 'email').map(person => new Option(person.name + ' — ' + person.email, person.id)));
+  certRecipients = recipients; paintCertPreview();
 });
 // The certificate attached to people's first emails (TD Client on this computer, else the uploaded file).
+let certRecipients = [], certItems = [];
+function paintCertPreview() {
+  const form = $('#device-cert-send-form'), person = certRecipients.find(item => item.id === form.elements.id.value);
+  put($('#device-cert-preview'), person ? person.email + ' — ' + certItems.map(item => item.filename + ' · SHA-256 ' + item.fingerprint).join(' | ') : 'Choose a person.');
+  form.elements.confirm.checked = false;
+}
+$('#device-cert-send-form').elements.id.addEventListener('change', paintCertPreview);
+$('#device-cert-send-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.currentTarget, person = certRecipients.find(item => item.id === form.elements.id.value);
+  busy(sendButton(form), form.querySelector('.status'), 'Queueing…', async () => {
+    if (!person || !certItems.length) throw Error('Choose a person and check the available certificates.');
+    const result = await api('/api/admin/device-certificates/send', {id:person.id,email:person.email,
+      fingerprints:certItems.map(item => item.fingerprint),confirm:form.elements.confirm.checked});
+    form.elements.confirm.checked = false;
+    say(form.querySelector('.status'), 'Queued for ' + result.to + '. Check the outbox for delivery.', 'ok');
+  });
+});
 function paintDeviceCert(state) {
   if (!state) return;
   put($('#device-cert-status'), state.text);
+  certItems = state.certificates || [];
+  $('#device-cert-downloads').replaceChildren(...certItems.map(item => {
+    const section = node('div', null, 'block'), button = node('button', 'Download ' + item.filename, 'secondary');
+    button.type = 'button';
+    button.addEventListener('click', async () => {
+      try {
+        const found = (await api('/api/admin/device-certificates/download')).find(entry => entry.fingerprint === item.fingerprint);
+        if (!found) throw Error('Certificate changed. Refresh settings first.');
+        const url = URL.createObjectURL(new Blob([found.pem], {type:'application/x-x509-ca-cert'}));
+        const link = node('a'); link.href=url; link.download=found.filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+      } catch (error) { say($('#device-cert-form .status'), error.message, 'error'); }
+    });
+    section.append(button, node('p', 'SHA-256: ' + item.fingerprint, 'meta')); return section;
+  }));
+  paintCertPreview();
   show($('#device-cert-remove'), state.uploaded);
 }
 $('#device-cert-form').addEventListener('submit', event => {

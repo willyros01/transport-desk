@@ -56,24 +56,49 @@ function current() {
   const from = found.source === 'client' ? 'TD Client on this computer' : 'uploaded by an administrator';
   if (issuedByPublicAuthority(checked.pem)) return {attach: false, source: found.source, public: true, subject: checked.subject,
     text: 'TD Client uses a certificate from a public authority (' + checked.subject + '). Devices already trust it, so nothing is attached.'};
-  return {attach: true, source: found.source, subject: checked.subject, notAfter: checked.notAfter, hash: checked.hash, bytes: found.bytes,
+  return {attach: true, source: found.source, subject: checked.subject, notAfter: checked.notAfter, hash: checked.hash, bytes: Buffer.from(checked.pem),
     text: 'First emails carry ' + FILENAME + ' (' + checked.subject + ', ' + from + ', valid until ' + checked.notAfter.slice(0, 10) + ').'};
 }
-function status() { const {bytes, ...rest} = current(); return {...rest, uploaded: Boolean(trust.load(STORE)), filename: FILENAME}; }
-function steps(origin) {
-  return '\n\nBefore you open Transport Desk on a new device, install the attached certificate ' + FILENAME + ' once:\n' +
-    '1. iPhone or iPad: open the attachment in Mail and tap Allow to download the profile.\n' +
-    '2. Open Settings > General > VPN & Device Management, tap the TD profile and tap Install.\n' +
-    '3. Open Settings > General > About > Certificate Trust Settings and turn on full trust for the TD certificate.\n' +
-    '4. Open ' + (origin || 'the Transport Desk address') + ' in Safari.\n' +
-    '5. Mac or Windows: open the attachment and add it to the trusted root certificates (Keychain Access: Always Trust; Windows: Trusted Root Certification Authorities).';
+// Only configured, public CA certificates are delivered. Never return original uploaded bytes.
+const SSO_FILENAME = 'TD-lab-sign-in-root.crt';
+function certificates() {
+  const items = [], primary = current();
+  if (primary.attach) items.push({...primary, filename: FILENAME});
+  const sso = require('./sso-config.cjs').settings();
+  if (sso.configured && sso.caPem) {
+    const checked = trust.check(sso.caPem);
+    if (!issuedByPublicAuthority(checked.pem) && !items.some(item => item.hash === checked.hash))
+      items.push({...checked, filename: SSO_FILENAME, source: 'sign-in', bytes: Buffer.from(checked.pem)});
+  }
+  // A bundle is delivered as individual root certificates, so iOS installs each profile separately.
+  const seen = new Set();
+  return items.flatMap(item => {
+    const blocks = item.bytes.toString('utf8').match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g);
+    return blocks.map((block, index) => {
+      const certificate = new X509Certificate(block), fingerprint = certificate.fingerprint256;
+      if (seen.has(fingerprint)) return null;
+      seen.add(fingerprint);
+      return {filename: index ? item.filename.replace('.crt', '-' + (index+1) + '.crt') : item.filename,
+        source: item.source, subject: certificate.subject, fingerprint, bytes: Buffer.from(certificate.toString().trim() + '\n')};
+    }).filter(Boolean);
+  });
 }
-/** Mail parts for a first email: {text, attachments} or null when nothing is attached. */
+function status() { const {bytes, ...rest} = current(); return {...rest, uploaded: Boolean(trust.load(STORE)), filename: FILENAME,
+  certificates: certificates().map(({bytes, ...item}) => item)}; }
+function steps(origin) {
+  return '\n\nInstall each attached public CA certificate separately. Verify each SHA-256 fingerprint with your TD administrator before trusting it.\n' +
+    '1. iPhone or iPad: open one attachment in Mail or Files. Tap Allow or Close when Profile Downloaded appears.\n' +
+    '2. Immediately open Settings > General > VPN & Device Management, select the downloaded profile, tap Install and confirm with your device passcode.\n' +
+    '3. Open Settings > General > About > Certificate Trust Settings and enable full trust for that CA.\n' +
+    '4. Repeat steps 1–3 for the next certificate, then open ' + (origin || 'the Transport Desk address') + ' in Safari.\n' +
+    '5. Mac or Windows: add each verified CA to the trusted root certificates (Keychain Access or Trusted Root Certification Authorities).';
+}
 function forEmail(origin) {
-  const found = current();
-  if (!found.attach) return null;
-  return {text: steps(origin), attachments: [{filename: FILENAME, contentType: CONTENT_TYPE, content: Buffer.from(found.bytes)}]};
+  const items = certificates();
+  if (!items.length) return null;
+  return {text: steps(origin) + '\n\n' + items.map(item => item.filename + ': SHA-256 ' + item.fingerprint).join('\n'),
+    attachments: items.map(item => ({filename: item.filename, contentType: CONTENT_TYPE, content: item.bytes}))};
 }
 function upload(pem) { trust.save(STORE, pem); return status(); }
 function removeUpload() { trust.remove(STORE); return status(); }
-module.exports = {current, status, forEmail, upload, removeUpload, steps, FILENAME, CONTENT_TYPE};
+module.exports = {current, status, certificates, forEmail, upload, removeUpload, steps, FILENAME, CONTENT_TYPE};

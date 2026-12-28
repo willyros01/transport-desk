@@ -201,7 +201,9 @@ $('#btp-form').addEventListener('submit', event => {
   const f = event.currentTarget.elements;
   busy($('#btp-test'), $('#btp-status'), 'Testing the service key…', async () => {
     const file = f.caFile.files[0], ca = file ? await file.text() : '';
-    const result = await api('/api/setup/btp', {landscapeId: setupLandscape, ...(f.serviceKey.value.trim() ? {serviceKey: f.serviceKey.value.trim()} : {}), ...(ca ? {ca} : {})});
+    show($('#btp-diagnostics'),false);
+    let result;
+    try { result = await api('/api/setup/btp', {landscapeId: setupLandscape, ...(f.serviceKey.value.trim() ? {serviceKey: f.serviceKey.value.trim()} : {}), ...(ca ? {ca} : {})}); } catch (failure) { put($('#btp-error-detail'),failure.diagnostic || ('HTTP '+(failure.status || 'unknown')+' · '+failure.message)); show($('#btp-diagnostics'),true); throw failure; }
     f.serviceKey.value = ''; f.caFile.value = '';
     say($('#btp-status'), 'Connected to SAP Cloud Transport Management: ' + result.nodes.length + ' nodes found.', 'ok');
     paintBtpNodes(result.nodes, result.connection);
@@ -213,3 +215,5 @@ $('#btp-save').addEventListener('click', event => busy(event.currentTarget, $('#
   say($('#btp-nodes-status'), 'Nodes saved.', 'ok');
   await refreshSetup();
 }));
+
+$('#btp-error-copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('#btp-error-detail').textContent); say($('#btp-status'),'Details copied.','ok'); } catch { say($('#btp-status'),'Select and copy the visible details.','error'); } });

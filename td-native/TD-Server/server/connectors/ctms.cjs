@@ -70,12 +70,15 @@ async function api(landscape, method, route, body, {retry = true} = {}) {
   if (response.status === 401 && retry) { tokens.delete(landscape.id); return api(landscape, method, route, body, {retry: false}); }
   const text = await response.text(), data = text ? (() => { try { return JSON.parse(text); } catch { return null; } })() : null;
   if (response.status >= 200 && response.status < 300) return data;
-  const said = data?.message || data?.error_description || data?.error || '';
-  if (response.status === 401) throw fail(400, 'SAP BTP refused the token of the service key. Create a new service key and paste it again.');
-  if (response.status === 403) throw fail(403, 'The service key may not do this in Cloud Transport Management (' + (said || 'access denied') + '). Imports need a key of a service instance with the plan "standard" or "transport_operator".');
-  if (response.status === 404) throw fail(404, 'Cloud Transport Management: ' + (said || 'not found') + '.');
-  if (response.status === 423) throw fail(409, 'Cloud Transport Management: ' + (said || 'another import is running for this node') + '. Try again when it has finished.');
-  throw fail(502, 'Cloud Transport Management answered with an error (HTTP ' + response.status + ')' + (said ? ': ' + said : '') + '.');
+  // Upstream bodies may contain tokens, credentials, or very large HTML error pages.
+  // Keep only trusted diagnostic fields, not the raw response.
+  const diagnostic = 'SAP BTP · HTTP ' + response.status + ' · ' + method + ' · ' + host(where);
+  const refusal = (status, message) => fail(status, message, {diagnostic});
+  if (response.status === 401) throw refusal(400, 'SAP BTP refused the service key. Check the key.');
+  if (response.status === 403) throw refusal(403, 'SAP BTP denied access. Check the service plan and permissions.');
+  if (response.status === 404) throw refusal(404, 'SAP BTP resource not found. Check the service key and nodes.');
+  if (response.status === 423) throw refusal(409, 'Another import is running. Try again when it finishes.');
+  throw refusal(502, 'SAP BTP returned an error. Check the service and try again.');
 }
 async function nodes(landscape) {
   const answer = await api(landscape, 'GET', '/nodes');

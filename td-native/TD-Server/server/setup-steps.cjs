@@ -210,7 +210,7 @@ function createSetupSteps({commission, refreshBackend, mail}) {
   async function details(actor, landscapeId) {
     requireAdmin(actor);
     const id = landscapes().list().some(item => item.id === landscapeId) ? landscapeId : landscapes().firstId();
-    const out = {landscapeId: id, landscapes: landscapeList(), types: landscapes().types(), connection: sap().publicSettings(id), review: reviewOf(id) || null,
+    const out = {landscapeId: id, landscapes: landscapeList(), types: landscapes().types(), connection: sap().publicSettings(id), review: reviewOf(id) || null, rfcUserPlan:sap().rfcUserPlan(id),
       mail: {settings: mail.settings(), verification: mail.verification(), inboxError: mail.incoming()?.error || null}};
     if (commission.wizard().step === 3) {
       try { await refreshBackend(false); } catch {}

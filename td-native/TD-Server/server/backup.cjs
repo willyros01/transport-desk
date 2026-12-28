@@ -3,9 +3,10 @@
 // No runtime executables, OS vault keys, server TLS private keys, live sessions or arbitrary paths.
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {writeAtomic,writeJSON}=require('../shared/files.cjs');
-const LIMIT=64*1024*1024, FORMAT='TD-backup-1', version='0.5.7.7';
+const LIMIT=64*1024*1024, RAW_LIMIT=128*1024*1024, FORMAT='TD-backup-2', LEGACY_FORMAT='TD-backup-1', version='0.5.7.8';
+const zlib=require('node:zlib');
 // 0.5.7.6 reads backups made by 0.5.7.5 (same record format) so an upgrade or a migration keeps the current data.
-const SUPPORTED=new Set(['0.5.7.5','0.5.7.6','0.5.7.7']);
+const SUPPORTED=new Set(['0.5.7.5','0.5.7.6','0.5.7.7','0.5.7.8']);
 const fail=(status,message)=>Object.assign(Error(message),{status});
 const root=()=>path.resolve(process.env.TRANSPORT_DESK_REQUEST_DIR||path.join(__dirname,'data'));
 const lab=()=>path.join(os.homedir(),'.td-rfc-lab');
@@ -23,14 +24,15 @@ function labAllowed(name){return validPath(name)&&(/^(?:state(?:-bw)?|tdlab-pass
 function key(password,salt){if(typeof password!=='string'||password.length<12||password.length>256)throw fail(400,'Use a backup password of 12–256 characters.');return crypto.scryptSync(password,salt,32,{N:32768,r:8,p:1,maxmem:64*1024*1024});}
 function encode(payload,password){
  const salt=crypto.randomBytes(16),iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key(password,salt),iv);cipher.setAAD(Buffer.from(FORMAT));
- const plain=Buffer.from(JSON.stringify(payload));if(plain.length>LIMIT)throw fail(413,'Backup is larger than 64 MB. Nothing was changed.');
- const ciphertext=Buffer.concat([cipher.update(plain),cipher.final()]);
+ const plain=Buffer.from(JSON.stringify(payload));if(plain.length>RAW_LIMIT)throw fail(413,'Uncompressed backup exceeds 128 MB. Nothing was changed.');
+ const compressed=zlib.gzipSync(plain);if(compressed.length>LIMIT)throw fail(413,'Compressed backup exceeds 64 MB. Nothing was changed.');
+ const ciphertext=Buffer.concat([cipher.update(compressed),cipher.final()]);
  return JSON.stringify({format:FORMAT,salt:salt.toString('base64'),iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),data:ciphertext.toString('base64')});
 }
 function decode(archive,password){
  if(typeof archive!=='string'||Buffer.byteLength(archive)>Math.ceil(LIMIT*4/3)+1024)throw fail(400,'Choose a valid TD backup file (maximum 86 MB).');
- try{const a=JSON.parse(archive);if(a.format!==FORMAT)throw Error();const salt=Buffer.from(a.salt,'base64'),iv=Buffer.from(a.iv,'base64'),tag=Buffer.from(a.tag,'base64');if(salt.length!==16||iv.length!==12||tag.length!==16)throw Error();
- const c=crypto.createDecipheriv('aes-256-gcm',key(password,salt),iv);c.setAAD(Buffer.from(FORMAT));c.setAuthTag(tag);return validate(JSON.parse(Buffer.concat([c.update(Buffer.from(a.data,'base64')),c.final()])));}
+ try{const a=JSON.parse(archive);if(![FORMAT,LEGACY_FORMAT].includes(a.format))throw Error();const salt=Buffer.from(a.salt,'base64'),iv=Buffer.from(a.iv,'base64'),tag=Buffer.from(a.tag,'base64');if(salt.length!==16||iv.length!==12||tag.length!==16)throw Error();
+ const c=crypto.createDecipheriv('aes-256-gcm',key(password,salt),iv);c.setAAD(Buffer.from(a.format));c.setAuthTag(tag);const decrypted=Buffer.concat([c.update(Buffer.from(a.data,'base64')),c.final()]);return validate(JSON.parse(a.format===FORMAT?zlib.gunzipSync(decrypted,{maxOutputLength:RAW_LIMIT}):decrypted));}
  catch(e){if(e.status)throw e;throw fail(400,'Backup password is incorrect, or the backup is damaged or unsupported.');}
 }
 function bytes(value){if(typeof value!=='string'||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))throw fail(400,'Invalid backup record.');return Buffer.from(value,'base64');}
@@ -39,7 +41,7 @@ function parseFile(files,name){try{return JSON.parse(bytes(files[name]));}catch{
 function validate(p){
  if(!object(p)||!SUPPORTED.has(p.version)||!['configuration','complete'].includes(p.mode)||!object(p.files)||!object(p.vault)||!Number.isFinite(Date.parse(p.createdAt)))throw fail(400,'Unsupported backup version or structure.');
  if(p.vault.serviceEnvironment!==undefined&&(!object(p.vault.serviceEnvironment)||Object.entries(p.vault.serviceEnvironment).some(([k,v])=>!/^TD_(?:SIM_|OIDC_|DIRECTORY_|RFC_|JCO_|SMTP_|IMAP_|ICLOUD_|GRAPH_|WORKSPACE_|MAIL_GATEWAY|JAVA$)/.test(k)||typeof v!=='string')))throw fail(400,'Invalid managed service settings in backup.');
- const names=Object.keys(p.files);if(names.length>20000)throw fail(400,'Too many backup records.');
+ const names=Object.keys(p.files);if(names.length>120000)throw fail(400,'Too many backup records.');
  const seen=new Set();for(const name of names){if(!allowed(name,p.mode)||seen.has(name.toLowerCase()))throw fail(400,'Unexpected backup record.');seen.add(name.toLowerCase());if(name.endsWith('.json'))parseFile(p.files,name);else bytes(p.files[name]);}
  const activation=parseFile(p.files,'activation.json'),license=require('./licensing.cjs').verifyKey(activation.signedKey);
  if(activation.licenseId!==license.licenseId)throw fail(400,'Invalid backup license.');
@@ -76,7 +78,7 @@ function capture(dir,permit){
  const name=prefix+entry.name,file=path.join(current,entry.name);
  if(entry.isSymbolicLink())continue;
  if(entry.isDirectory()){if(!prefix&&['requests','approval-mail','trust'].includes(entry.name)||prefix==='approval-mail/'&&['notifications','admin-alerts','batches'].includes(entry.name))walk(file,name+'/');}
- else if(entry.isFile()&&permit(name)){const data=fs.readFileSync(file);total+=data.length;if(total>LIMIT)throw fail(413,'Backup exceeds the supported size.');output[name]=data.toString('base64');}
+ else if(entry.isFile()&&permit(name)){const data=fs.readFileSync(file);total+=data.length;if(total>RAW_LIMIT*3/4)throw fail(413,'Backup exceeds the supported uncompressed size.');output[name]=data.toString('base64');}
  }}
  walk(dir);return output;
 }

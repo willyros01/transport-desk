@@ -45,7 +45,7 @@ async function call(request,{as,timeoutMs,landscapeId}={}){
  if(cfg.connectionType!=='application')throw error(409,'Configure a direct SAP application-server RFC destination.');
  const env={...process.env,TD_RFC_CONFIG:JSON.stringify(cfg),TD_RFC_CALL:JSON.stringify(request)};
  try{
-  const result=await exec(process.env.TD_PYTHON||'python3',[path.join(__dirname,'rfc-runtime.py')],{env,timeout:timeoutMs||(['IMPORT','IMPORT_BATCH'].includes(request.operation)?3660000:request.operation==='OBJECTS'||request.operation==='IMPORTED'?120000:25000),windowsHide:true,maxBuffer:8*1024*1024});
+  const result=await exec(process.env.TD_PYTHON||'python3',[path.join(__dirname,'rfc-runtime.py')],{env,timeout:timeoutMs||(['IMPORT','IMPORT_BATCH'].includes(request.operation)?3660000:['OBJECTS','IMPORTED','CATALOG','CAPABILITIES'].includes(request.operation)?120000:25000),windowsHide:true,maxBuffer:64*1024*1024});
   const frames=result.stdout.split(/\r?\n/).filter(line=>line.startsWith('TD_RFC_V1 '));
   if(frames.length!==1)throw error(502,'The SAP bridge did not return one authenticated-system response.');
   const response=JSON.parse(frames[0].slice(10));
@@ -103,7 +103,7 @@ async function saveMappings(input,destinationInput=[],landscapeId){
  const destinations={};
  for(const target of layout.systems){
   if(target===cfg.sid+'/'+cfg.client)continue;
-  const [sid,client]=target.split('/'),v=destinationInput.find(d=>d.target===target);
+  const [sid,client]=target.split('/'),v=destinationInput.find(d=>d.target===target) || destinationInput.find(d=>d.target.split('/')[0]===sid) || (sid===cfg.sid?cfg:null);
   if(!v||typeof v.host!=='string'||! /^[a-z0-9.-]+$/i.test(v.host)||! /^\d{2}$/.test(v.sysnr)||v.port&&(! /^\d{1,5}$/.test(v.port)||Number(v.port)<1||Number(v.port)>65535))throw error(400,'Confirm the host, system number and optional port for '+target);
   if(cfg.snc&&(!v.sncPartner||typeof v.sncPartner!=='string'))throw error(400,'Confirm the SNC partner for '+target);
   destinations[target]={sid,client,host:v.host,sysnr:v.sysnr,port:v.port||'',sncPartner:v.sncPartner||''};
@@ -114,4 +114,26 @@ async function saveMappings(input,destinationInput=[],landscapeId){
 const ping=landscapeId=>call({operation:'PING'},{landscapeId});
 // Logs on to another SAP system of the landscape with the same RFC user (setup only); SAP must answer as sid/client.
 const probe=(system,timeoutMs=15000,landscapeId)=>call({operation:'PING'},{as:{sid:system.sid,client:system.client,host:system.host,sysnr:system.sysnr,port:system.port||'',...(system.sncPartner?{sncPartner:system.sncPartner}:{})},timeoutMs,landscapeId});
-module.exports={configuration,publicSettings,save,ping,probe,call,saveMappings,plainMessage,forget,store};
+// A single landscape logon template; each SID/client still requires a real SAP user
+// and approved authorizations. Never create SAP users, change passwords or use TMSADM.
+function rfcUserPlan(landscapeId) {
+  const cfg=configuration(landscapeId);
+  if (!cfg.sid || cfg.kind==='ctms') return null;
+  const destinations = [{target:cfg.sid+'/'+cfg.client, host:cfg.host, sysnr:cfg.sysnr},
+    ...Object.entries(cfg.destinations||{}).map(([target,value])=>({target, host:value.host, sysnr:value.sysnr}))];
+  return {user:cfg.user, destinations, advice:'Ask Basis to provision the same dedicated RFC user in each listed SAP client (SU01 or your approved CUA/identity management process). Assign only the authorized TD roles. TD does not create accounts or modify TMSADM/TMSSUP.'};
+}
+async function verifyRfcUser(landscapeId) {
+  const plan=rfcUserPlan(landscapeId), cfg=configuration(landscapeId);
+  if (!plan) throw error(409,'Configure an ABAP RFC landscape first.');
+  const rows=[];
+  for (const item of plan.destinations) {
+    if (JSON.stringify(configuration(landscapeId))!==JSON.stringify(cfg)) throw error(409,'RFC configuration changed; repeat the verification.');
+    try {
+      const value=await call({operation:'CAPABILITIES',target:item.target},{landscapeId});
+      rows.push({...item, verified:true, checks:value.checks, pending:value.pending, note:'Read and interface checks only; import and release authorizations require commissioning proof.'});
+    } catch (failure) {rows.push({...item, verified:false, note:failure.status?failure.message:'RFC verification failed.'});}
+  }
+  return {...plan, rows, checkedAt:new Date().toISOString()};
+}
+module.exports={rfcUserPlan,verifyRfcUser,configuration,publicSettings,save,ping,probe,call,saveMappings,plainMessage,forget,store};

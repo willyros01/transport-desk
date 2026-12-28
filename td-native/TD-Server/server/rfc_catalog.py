@@ -36,9 +36,35 @@ def header(row,description):
                 status=STATUS.get(row["TRSTATUS"],"Unknown"),description=description,
                 sourceSid=row["TRKORR"][:3],owner=row["AS4USER"],targetSystem=row["TARSYSTEM"])
 
+def catalog_rows(conn, table, predicate, limit=10000):
+    # RFC_READ_TABLE does not promise ordering, so ROWSKIPS can miss or duplicate
+    # transport keys. Recursively split disjoint valid TRKORR prefixes instead.
+    # Fail explicitly rather than returning a truncated catalog.
+    def partition(prefix):
+        where = predicate + (" AND TRKORR LIKE '" + prefix + "%'" if prefix else "")
+        try:
+            return read(conn, table, where, limit)
+        except ValueError as exc:
+            if str(exc) != "RFC_CATALOG_LIMIT" or len(prefix) >= 10:
+                raise
+            alphabet = "K" if len(prefix) == 3 else "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if not prefix else "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+            rows = []
+            for char in alphabet:
+                rows.extend(partition(prefix + char))
+            return rows
+    rows = partition("")
+    unique = {}
+    for row in rows:
+        key = row["TRKORR"]
+        if ID.fullmatch(key):
+            if key in unique and unique[key] != row:
+                raise ValueError("RFC_CATALOG_INCONSISTENT")
+            unique[key] = row
+    return [unique[key] for key in sorted(unique)]
+
 def catalog(conn):
-    rows=read(conn,"E070","STRKORR = ' '")
-    texts=read(conn,"E07T","LANGU = 'E'")
+    rows=catalog_rows(conn,"E070","STRKORR = ' '")
+    texts=catalog_rows(conn,"E07T","LANGU = 'E'")
     descriptions={r["TRKORR"]:r["AS4TEXT"] for r in texts}
     return [header(r,descriptions.get(r["TRKORR"],"")) for r in rows
             if not r["STRKORR"] and ID.fullmatch(r["TRKORR"])]
