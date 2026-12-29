@@ -101,3 +101,6 @@ passed. Native XFCE still requires verification; no application or installer
 production code changed. Desktop run 52416695938 gate passed; Mac queued,
 Windows still building. Preserve successful artifacts and do not start a
 redundant candidate while desktop work remains in flight.
+
+### Native package reuse, 28 Dec 2026 (Toronto)
+The candidate 48a58429b34117c54ca5816bd470de15ec812c29 stays immutable while macOS builds. XFCE reacceptance uses the exact already-built Linux packages and Mac lab backup from run 52416695917. The reacceptance branch permits test/workflow/status changes only and explicitly checks successful package jobs and GNOME/KDE acceptance before downloading artifacts. Publication remains gated on native macOS/Windows and corrected XFCE acceptance passing.

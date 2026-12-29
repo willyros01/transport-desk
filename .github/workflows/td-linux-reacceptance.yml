@@ -1,0 +1,289 @@
+name: TD 0.5.7.8 XFCE installed reacceptance (reuse verified native packages)
+on:
+  push:
+    branches: [td-0578-linux-acceptance]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  linux_acceptance:
+    name: ${{ matrix.title }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            mode: upgrade
+            desktop: xfce
+            title: Ubuntu 24.04 AMD64 XFCE - upgrade, managed lifecycle, restored Mac backup
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: td-native
+    env:
+      TD_USER_PASSWORD: Td-ci-only-Pass-2026
+      TD_PACKAGE_RUN: '52416695917'
+      TD_PACKAGE_HEAD: '48a58429b34117c54ca5816bd470de15ec812c29'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify immutable native build provenance and test-only source changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git merge-base --is-ancestor "$TD_PACKAGE_HEAD" "$GITHUB_SHA"
+          git diff --name-only "$TD_PACKAGE_HEAD" "$GITHUB_SHA" | while IFS= read -r file; do
+            case "$file" in
+              .github/workflows/td-linux.yml|.github/workflows/td-linux-reacceptance.yml|td-native/test-0576-linux-installed.cjs|td-native/RELEASE-0578-STATUS.md) ;;
+              *) echo "Production or unapproved source changed: $file"; exit 1 ;;
+            esac
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TD_PACKAGE_RUN" > "$RUNNER_TEMP/package-run.json"
+          jq -e --arg head "$TD_PACKAGE_HEAD" '.head_sha == $head and .status == "completed" and .head_branch == "td-0578-release-candidate"' "$RUNNER_TEMP/package-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TD_PACKAGE_RUN/jobs?per_page=100" > "$RUNNER_TEMP/package-jobs.json"
+          for name in 'linux (ubuntu-24.04)' 'linux (ubuntu-24.04-arm)' 'Full lab run on macOS exported as a complete backup and an Owner backup (migration source)'; do
+            jq -e --arg name "$name" '[.jobs[]|select(.name == $name and .conclusion == "success")]|length == 1' "$RUNNER_TEMP/package-jobs.json"
+          done
+          for name in 'Ubuntu 24.04 AMD64 GNOME Files' 'Ubuntu 24.04 ARM64 KDE Dolphin'; do
+            jq -e --arg name "$name" '[.jobs[]|select((.name|startswith($name)) and .conclusion == "success")]|length == 1' "$RUNNER_TEMP/package-jobs.json"
+          done
+          echo "PASS previous native packages, Mac backup, GNOME and KDE acceptance; test-only checkpoint"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.TD_PACKAGE_RUN }}
+          pattern: td-linux-0.5.7.8-${{ matrix.runner }}-{customer,owner}
+          path: ${{ runner.temp }}/new
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.TD_PACKAGE_RUN }}
+          name: td-linux-0.5.7.8-installer-${{ matrix.runner }}
+          path: ${{ runner.temp }}/new/installer
+      - uses: actions/download-artifact@v4
+        if: ${{ matrix.mode == 'upgrade' }}
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51294623715
+          pattern: td-linux-0.5.7.6-${{ matrix.runner }}-{customer,owner}
+          path: ${{ runner.temp }}/previous
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.TD_PACKAGE_RUN }}
+          name: td-0576-mac-lab-backup
+          path: ${{ runner.temp }}/migration
+      - name: Ubuntu desktop with ${{ matrix.desktop }}, two ordinary accounts with administrator rights (sudo with their password)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xfce4 xfce4-terminal xvfb xdotool x11-utils dbus-x11 imagemagick jq python3-pil desktop-file-utils
+          case "${{ matrix.desktop }}" in
+            kde) sudo apt-get install -y --no-install-recommends dolphin konsole ;;
+            gnome) sudo apt-get install -y --no-install-recommends nautilus gnome-terminal ;;
+          esac
+          for u in tduser tdfresh; do sudo useradd -m -s /bin/bash "$u"; echo "$u:$TD_USER_PASSWORD" | sudo chpasswd; sudo usermod -aG sudo "$u"; done
+          # No test shortcut: no polkit rule and no passwordless sudo for these accounts; the password is typed.
+          if sudo -l -U tduser | grep -q NOPASSWD; then echo "tduser must not have passwordless sudo"; exit 1; fi
+          mkdir -p /tmp/td-tests
+          cp test-0576-linux-installed.cjs /tmp/td-tests/
+          (cd /tmp/td-tests && npm install --no-save --silent playwright)
+          test -d /tmp/td-tests/node_modules/playwright
+          chmod -R a+rX /tmp/td-tests
+          find "$RUNNER_TEMP/new" -type f
+      - name: As on the VM - TD 0.5.7.6 installed, /usr/sap/trans made by hand, TD running as an ordinary account with data
+        if: ${{ matrix.mode == 'upgrade' }}
+        run: |
+          # As on the VM: /usr/sap/trans was made by hand (tduser, 700, TD mark) before TD was installed; the 0.5.7.6
+          # package then leaves a marked folder as it is.
+          sudo install -d -m 700 -o tduser -g tduser /usr/sap/trans
+          printf 'TD simulator only\n' | sudo -u tduser tee /usr/sap/trans/.td-simulator >/dev/null
+          mapfile -t previous < <(find "$RUNNER_TEMP/previous" -name "*.deb" | sort); test "${#previous[@]}" = 4
+          sudo apt-get install -y "${previous[@]}"
+          test "$(sudo stat -c '%U %a' /usr/sap/trans)" = "tduser 700"
+          # Test only: the Mac run's throwaway signing authority is trusted by this installed TD Server.
+          jq -r .publicAuthority "$RUNNER_TEMP/migration/expected.json" | jq '{version:1,authorities:[.]}' | sudo tee "$(dpkg -L td-server | grep '/server/license-public.json$')" >/dev/null
+          sudo install -d -m 755 -o tduser /tmp/td-upgrade
+          sudo cp "$RUNNER_TEMP/migration/expected.json" /tmp/td-upgrade/
+          sudo chown tduser /tmp/td-upgrade/expected.json
+          sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs prepare-previous /tmp/td-upgrade
+          pgrep -u tduser -af '/usr/lib/TD-' | tee "$RUNNER_TEMP/running-before.txt"
+          test -s "$RUNNER_TEMP/running-before.txt"
+          # Capture exact process identities, not just PIDs (a reused PID is a new process).
+          while read -r pid cmd; do
+            start=$(sudo sed 's/^.*) //' "/proc/$pid/stat" | awk '{print $20}')
+            test -n "$start"; printf '%s %s\n' "$pid" "$start"
+          done < "$RUNNER_TEMP/running-before.txt" > "$RUNNER_TEMP/process-identities-before.txt"
+      - name: Install Transport Desk 0.5.7.8 as an ordinary account from the file manager (${{ matrix.desktop }}), the real password typed in the terminal window
+        run: |
+          mapfile -t debs < <(find "$RUNNER_TEMP/new" -name "*.deb" | sort); test "${#debs[@]}" = 4
+          if [ "${{ matrix.mode }}" = upgrade ]; then sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs snapshot /tmp/td-upgrade; fi
+          test ! -e /usr/sap/trans || echo "/usr/sap/trans exists before the installation (made by hand, as on the VM)"
+          before_sap=$(test -e /usr/sap/trans && echo yes || echo no)
+          sudo bash desktop/scripts/test-linux-install-click.sh tduser "$TD_USER_PASSWORD" ${{ matrix.desktop }} "$RUNNER_TEMP/screens" \
+            "$RUNNER_TEMP/new/installer/Install-Transport-Desk.desktop" "$RUNNER_TEMP/new/installer/install-transport-desk.sh" "${debs[@]}"
+          for p in td-server td-client td-simulator td-owner; do test "$(dpkg-query -W -f='${Version}' $p)" = 0.5.7+8; done
+          if [ "${{ matrix.mode }}" = upgrade ]; then
+            while read -r pid start; do
+              if sudo test -e "/proc/$pid/stat"; then
+                now=$(sudo sed 's/^.*) //' "/proc/$pid/stat" | awk '{print $20}' || true)
+                test "$now" != "$start" || { echo "An original 0.5.7.6 process survived: $pid"; exit 1; }
+              fi
+            done < "$RUNNER_TEMP/process-identities-before.txt"
+            echo "PASS all original TD 0.5.7.6 process identities are gone"
+            # The new installer intentionally registers and starts the updated services.
+            for role in simulator server client; do
+              unit="td-$role.service"
+              sudo systemctl is-active --quiet "$unit"
+              sudo systemctl is-enabled --quiet "$unit"
+              pid=$(sudo systemctl show "$unit" -p MainPID --value)
+              test "$pid" -gt 1
+              sudo grep -Fxq "0::/system.slice/$unit" "/proc/$pid/cgroup"
+            done
+            pgrep -u tduser -af '/usr/lib/TD-' | tee "$RUNNER_TEMP/running-after.txt"
+            while read -r pid cmd; do
+              case "$cmd" in
+                *'/usr/lib/TD-Simulator/'*) role=simulator ;;
+                *'/usr/lib/TD-Server/'*) role=server ;;
+                *'/usr/lib/TD-Client/'*) role=client ;;
+                *) echo "Unexpected TD process: $pid"; exit 1 ;;
+              esac
+              sudo grep -Fxq "0::/system.slice/td-$role.service" "/proc/$pid/cgroup"
+            done < "$RUNNER_TEMP/running-after.txt"
+            echo "PASS new TD services are active, enabled, and all TD workers are supervised"
+            test "$(sudo stat -c '%U %a' /usr/sap/trans)" = "tduser 700"
+            echo "PASS /usr/sap/trans (made by hand) is left as it was"
+          else
+            test "$before_sap" = no && test ! -e /usr/sap/trans
+            echo "PASS no /usr/sap/trans was created by the installation"
+          fi
+          for app in TD-Server TD-Client TD-Simulator TD-Owner; do sudo test -x "/home/tduser/Desktop/$app.desktop"; done
+          echo "PASS desktop shortcuts for the four apps"
+          sudo test -f /home/tduser/Downloads/install-transport-desk.sh
+          sudo test -f /home/tduser/Downloads/Install-Transport-Desk.desktop
+          echo "PASS the same installer is retained for upgrades and uninstall"
+          for p in td-server td-client td-simulator td-owner; do
+            desktop=$(dpkg -L $p | grep '\.desktop$'); test -n "$desktop"; grep -E '^(Name|Exec)=' "$desktop"
+          done
+          echo "PASS application menu entries for all four apps"
+      - name: After the upgrade - same records, apps start again, same administrator password
+        if: ${{ matrix.mode == 'upgrade' }}
+        run: |
+          # Test only: the package contains the official key; load the throwaway
+          # test authority BEFORE restarting the test services (licensing caches it).
+          for role in client server simulator; do sudo systemctl stop "td-$role.service"; done
+          jq -r .publicAuthority "$RUNNER_TEMP/migration/expected.json" | jq '{version:1,authorities:[.]}' | sudo tee "$(dpkg -L td-server | grep '/server/license-public.json$')" >/dev/null
+          for role in simulator server client; do sudo systemctl start "td-$role.service"; done
+          sudo -u tduser -H env PATH="$PATH" TD_TEST_MANAGED_UPGRADE=1 node /tmp/td-tests/test-0576-linux-installed.cjs verify-upgrade /tmp/td-upgrade
+          # Real repeated install: must preserve running process identities.
+          for role in simulator server client; do sudo systemctl show "td-$role.service" -p MainPID --value; done > "$RUNNER_TEMP/pids-before-repeat"
+          sudo bash "$RUNNER_TEMP/new/installer/install-transport-desk.sh" --install --user tduser --packages /home/tduser/Downloads | tee "$RUNNER_TEMP/repeat.log"
+          grep -q 'REPEAT INSTALL PASSED' "$RUNNER_TEMP/repeat.log"
+          for role in simulator server client; do sudo systemctl show "td-$role.service" -p MainPID --value; done > "$RUNNER_TEMP/pids-after-repeat"
+          cmp "$RUNNER_TEMP/pids-before-repeat" "$RUNNER_TEMP/pids-after-repeat"
+          echo "PASS repeat install did not restart services"
+          # Real uninstall and reinstall, same installer, same TD account; keep settings/licence.
+          sudo sha256sum /home/tduser/.transportdesk-cs/runtime.json /home/tduser/.transportdesk-client/runtime.json /home/tduser/.transportdesk-cs/data/activation.json > "$RUNNER_TEMP/retained-hashes"
+          sudo bash "$RUNNER_TEMP/new/installer/install-transport-desk.sh" --uninstall-plan --user tduser --packages /home/tduser/Downloads
+          sudo bash "$RUNNER_TEMP/new/installer/install-transport-desk.sh" --uninstall --confirm-remove --user tduser --packages /home/tduser/Downloads | tee "$RUNNER_TEMP/uninstall.log"
+          grep -q 'UNINSTALL COMPLETE' "$RUNNER_TEMP/uninstall.log"
+          for role in server client simulator owner; do
+            test "$(dpkg-query -W -f='${db:Status-Status}' "td-$role" 2>/dev/null || true)" != installed
+            test ! -e "/etc/systemd/system/td-$role.service"
+          done
+          sudo sha256sum -c "$RUNNER_TEMP/retained-hashes"
+          sudo bash "$RUNNER_TEMP/new/installer/install-transport-desk.sh" --install --user tduser --packages /home/tduser/Downloads | tee "$RUNNER_TEMP/reinstall.log"
+          grep -q 'SERVICE ADOPTION COMPLETE' "$RUNNER_TEMP/reinstall.log"
+          sudo sha256sum -c "$RUNNER_TEMP/retained-hashes"
+          for role in simulator server client; do sudo systemctl is-active --quiet "td-$role.service"; done
+          echo "PASS uninstall/reinstall preserved TD settings and licensing and restored healthy services"
+          # Stop through systemd so later independent fresh-user tests can use the ports.
+          for role in client server simulator; do sudo systemctl stop "td-$role.service"; done
+      - name: Each app opens from its menu entry as the ordinary account (no root)
+        run: |
+          for p in td-server td-client td-simulator td-owner; do
+            exec_line=$(grep -m1 '^Exec=' "$(dpkg -L $p | grep '\.desktop$')" | cut -d= -f2- | sed 's/ %[a-zA-Z]//g')
+            sudo -u tduser -H env DISPLAY=:77 XDG_RUNTIME_DIR=/tmp/xdg-tduser WEBKIT_DISABLE_DMABUF_RENDERER=1 $exec_line >/tmp/td-open-$p.log 2>&1 &
+            title=$(case $p in td-server) echo 'TD Server';; td-client) echo 'TD Client';; td-simulator) echo 'TD Simulator';; td-owner) echo 'TD Owner';; esac)
+            win=""; for i in $(seq 1 60); do win=$(sudo -u tduser env DISPLAY=:77 xdotool search --name "^$title\$" 2>/dev/null | head -n1 || true); [ -n "$win" ] && break; sleep 1; done
+            test -n "$win" || { cat /tmp/td-open-$p.log; echo "$title window did not open"; exit 1; }
+            sleep 5; sudo env DISPLAY=:77 import -window root "$RUNNER_TEMP/screens/open-$p.png" || true
+            pgrep -u tduser -x "$p" >/dev/null
+            sudo -u tduser env DISPLAY=:77 xdotool windowclose "$win" || true; sleep 2; pkill -u tduser -x "$p" || true
+            echo "PASS $title opened from its menu entry as tduser"
+          done
+      - name: TD Simulator starts as the ordinary account in its own home folder, no password, no repair, nothing at /usr/sap/trans
+        run: |
+          jq -r .publicAuthority "$RUNNER_TEMP/migration/expected.json" | jq '{version:1,authorities:[.]}' | sudo tee "$(dpkg -L td-server | grep '/server/license-public.json$')" >/dev/null
+          sudo install -d -m 755 -o tduser /tmp/td-sim
+          sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs simulator-folder /tmp/td-sim
+      - name: Never-configured account - Owner authority and complete Mac backup restored, TD started for other devices
+        run: |
+          sudo install -d -m 700 -o tdfresh /tmp/td-migration
+          sudo cp "$RUNNER_TEMP"/migration/* /tmp/td-migration/
+          sudo chown -R tdfresh /tmp/td-migration
+          sudo -u tdfresh -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs restore /tmp/td-migration
+      - name: Another machine (separate container) - browser address, certificate, original administrator, restored TD operates
+        run: |
+          mkdir -p /tmp/td-device
+          sudo cp /tmp/td-migration/expected.json /tmp/td-migration/device.json /tmp/td-migration/root.crt /tmp/td-device/
+          sudo chmod -R a+rX /tmp/td-device
+          sudo chmod 777 /tmp/td-device
+          version=$(node -p "require('/tmp/td-tests/node_modules/playwright/package.json').version")
+          ip=$(ip -4 route get 1.1.1.1 | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1); exit}')
+          docker run --rm --add-host "$(hostname):$ip" -v /tmp/td-device:/work -v /tmp/td-tests:/tests -e NODE_PATH=/tests/node_modules \
+            "mcr.microsoft.com/playwright:v$version-noble" node /tests/test-0576-linux-installed.cjs device /work
+          cp /tmp/td-device/other-device-transports.png "$RUNNER_TEMP/screens/" || true
+      - name: Private network like Tailscale on the VM - td-vm-tailscale.sh moves every TD address, used from another machine
+        run: |
+          # A test network interface named like Tailscale's (TD's automatic choice never uses it).
+          sudo ip link add tailscale0 type dummy
+          sudo ip addr add 100.100.1.2/32 dev tailscale0
+          sudo ip link set tailscale0 up
+          # The lab company sign-in as on the Mac, then Willy's one-step script moves every TD address to the Tailscale one.
+          sudo -u tdfresh -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs lab-sso /tmp/td-migration
+          sudo cp desktop/scripts/td-vm-tailscale.sh /tmp/td-tests/ && sudo chmod a+r /tmp/td-tests/td-vm-tailscale.sh
+          # Run as on Willy's VM: in a terminal, as the account that uses TD, typing that account's password when sudo asks.
+          sudo apt-get install -y -qq expect >/dev/null
+          # (expect: a pattern list must span several lines, or it is read as one literal pattern.) Started from the home folder.
+          sudo -u tdfresh -H env TD_USER_PASSWORD="$TD_USER_PASSWORD" bash -c 'cd ~ && exec expect -c "$0"' '
+            set timeout 900
+            spawn bash /tmp/td-tests/td-vm-tailscale.sh 100.100.1.2
+            expect {
+              -re {password for [^:]*:} { send "$env(TD_USER_PASSWORD)\r"; exp_continue }
+              timeout { puts "TIMED OUT"; exit 2 }
+              eof
+            }
+            lassign [wait] pid spawnid os code; exit $code'
+          sudo -u tdfresh -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs tailnet /tmp/td-migration 100.100.1.2
+          sudo cp /tmp/td-migration/device.json /tmp/td-migration/root.crt /tmp/td-migration/TD-lab-sign-in-root.crt /tmp/td-device/
+          sudo chmod -R a+rX /tmp/td-device
+          version=$(node -p "require('/tmp/td-tests/node_modules/playwright/package.json').version")
+          docker run --rm -v /tmp/td-device:/work -v /tmp/td-tests:/tests -e NODE_PATH=/tests/node_modules \
+            "mcr.microsoft.com/playwright:v$version-noble" node /tests/test-0576-linux-installed.cjs device /work
+          cp /tmp/td-device/other-device-transports.png "$RUNNER_TEMP/screens/other-device-tailnet.png" || true
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/screens"
+          sudo cp /tmp/td-migration/mail-server.log "$RUNNER_TEMP/screens/" 2>/dev/null || true
+          sudo chmod -R a+r "$RUNNER_TEMP/screens" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: td-0578-xfce-reacceptance-${{ matrix.runner }}-${{ matrix.desktop }}
+          path: |
+            ${{ runner.temp }}/screens/
+            /tmp/td-xfce.log
+            /tmp/td-thunar.log
+            /tmp/td-dolphin.log
+            /tmp/td-nautilus.log
+            /tmp/td-xfwm4.log
+            /tmp/td-open-*.log
+          if-no-files-found: ignore
+          retention-days: 8
