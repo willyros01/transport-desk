@@ -81,3 +81,23 @@ the four installers and manuals are present. Mac job 162131760921 was
 cancelled without any step logs. Switch the default native Mac runner
 to macos-27 (the successful 0.5.7.7 run 51464371070 used xcode-27-arm64).
 No production source is changed by the alternate runner selection.
+
+## 2026-12-28 19:45 EST — XFCE acceptance assertion correction
+Candidate 48a58429b34117c54ca5816bd470de15ec812c29: Linux run
+52416695917 built both architectures, passed Mac lab backup and complete
+GNOME and KDE installed acceptance (fresh installation, restored Mac backup,
+remote browser/certificate and private-network tests). XFCE installation and
+service adoption succeeded, but its obsolete post-install assertion rejected
+ALL running TD processes, including the freshly restarted 0.5.7.8 managed
+workers. Replace it with exact original PID + kernel starttime identity checks,
+active/enabled MainPID and worker cgroup validation. In the test only, stop
+and restart managed services in dependency order after restoring the lab-only
+trust anchor, check status rather than launch manual duplicates, and verify
+same-password and activation state. Extend native XFCE acceptance to exercise
+repeat install (same MainPIDs) and uninstall/reinstall (same runtime and
+activation SHA-256, services removed/recreated), then stop services for other
+account tests. YAML/Bash syntax, Node syntax and actual proc identity fixture
+passed. Native XFCE still requires verification; no application or installer
+production code changed. Desktop run 52416695938 gate passed; Mac queued,
+Windows still building. Preserve successful artifacts and do not start a
+redundant candidate while desktop work remains in flight.

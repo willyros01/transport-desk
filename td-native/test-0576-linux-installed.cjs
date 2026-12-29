@@ -176,7 +176,8 @@ function mailServer() {
     const changed = Object.keys(before).filter(k => !k.startsWith('lab:') && after[k] !== before[k]);
     assert.deepEqual(changed, [], 'records changed by the upgrade');
     pass('Upgrade 0.5.7.6 → 0.5.7.8 kept every TD record (' + Object.keys(before).length + ' files: licence, users, settings, certificates, simulator data) unchanged');
-    const sim = control('simulator', 'sim-start');
+    const managed = process.env.TD_TEST_MANAGED_UPGRADE === '1';
+    const sim = control('simulator', managed ? 'sim-status' : 'sim-start');
     assert(sim.running, 'TD Simulator 0.5.7.8 starts'); assert(!sim.note, 'no folder problem: ' + sim.note);
     // 0.5.7.8: the simulator now keeps its folder in the home folder; the 0.5.7.6 data in /usr/sap/trans came over.
     const own = path.join(lab, 'trans'), record = JSON.parse(fs.readFileSync(path.join(lab, 'transport-directory.json'), 'utf8'));
@@ -186,14 +187,14 @@ function mailServer() {
     for (const [k, v] of Object.entries(oldTrans)) assert.equal(nowTrans[k], v, k + ' copied unchanged');
     assert(fs.existsSync('/usr/sap/trans/.td-simulator'), 'the old folder is left as it was');
     pass('The simulator’s ' + Object.keys(oldTrans).length + ' transport files (cofiles, data) from /usr/sap/trans are in ' + own + ', unchanged; /usr/sap/trans is left as it was');
-    assert(control('server', 'service-start').running, 'TD Server 0.5.7.8 starts with the kept settings');
-    assert(control('client', 'service-start').running, 'TD Client 0.5.7.8 starts with the kept settings');
+    assert(control('server', managed ? 'service-status' : 'service-start').running, 'TD Server 0.5.7.8 starts with the kept settings');
+    assert(control('client', managed ? 'service-status' : 'service-start').running, 'TD Client 0.5.7.8 starts with the kept settings');
     const origin = control('client', 'operations-address').url, ca = fs.readFileSync(control('client', 'service-defaults').rootCertificate);
     const cookie = await signIn(origin, ca, 'TDUSER', 'Vm-upgrade-Lynx-2026');
     const session = await get(origin + '/api/session', {ca, cookie});
     assert.equal(session.body.user?.id, 'TDUSER'); assert.equal(session.body.licensing?.activated, true);
     pass('After the upgrade TD Simulator, TD Server and TD Client start again with the kept settings; the administrator signs in with the same password; licence still active');
-    for (const [app, action] of [['client', 'service-stop'], ['server', 'service-stop'], ['simulator', 'sim-stop']]) control(app, action);
+    if (!managed) for (const [app, action] of [['client', 'service-stop'], ['server', 'service-stop'], ['simulator', 'sim-stop']]) control(app, action);
     return;
   }
   if (phase === 'restore') {

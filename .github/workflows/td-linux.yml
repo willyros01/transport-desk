@@ -268,6 +268,11 @@ jobs:
           sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs prepare-previous /tmp/td-upgrade
           pgrep -u tduser -af '/usr/lib/TD-' | tee "$RUNNER_TEMP/running-before.txt"
           test -s "$RUNNER_TEMP/running-before.txt"
+          # Capture exact process identities, not just PIDs (a reused PID is a new process).
+          while read -r pid cmd; do
+            start=$(sudo sed 's/^.*) //' "/proc/$pid/stat" | awk '{print $20}')
+            test -n "$start"; printf '%s %s\n' "$pid" "$start"
+          done < "$RUNNER_TEMP/running-before.txt" > "$RUNNER_TEMP/process-identities-before.txt"
       - name: Install Transport Desk 0.5.7.8 as an ordinary account from the file manager (${{ matrix.desktop }}), the real password typed in the terminal window
         run: |
           mapfile -t debs < <(find "$RUNNER_TEMP/new" -name "*.deb" | sort); test "${#debs[@]}" = 4
@@ -278,8 +283,33 @@ jobs:
             "$RUNNER_TEMP/new/installer/Install-Transport-Desk.desktop" "$RUNNER_TEMP/new/installer/install-transport-desk.sh" "${debs[@]}"
           for p in td-server td-client td-simulator td-owner; do test "$(dpkg-query -W -f='${Version}' $p)" = 0.5.7+8; done
           if [ "${{ matrix.mode }}" = upgrade ]; then
-            if pgrep -u tduser -af '/usr/lib/TD-'; then echo "A 0.5.7.6 TD app was still running after the upgrade"; exit 1; fi
-            echo "PASS the upgrade stopped the running TD Server, TD Client and TD Simulator before replacing their files"
+            while read -r pid start; do
+              if sudo test -e "/proc/$pid/stat"; then
+                now=$(sudo sed 's/^.*) //' "/proc/$pid/stat" | awk '{print $20}' || true)
+                test "$now" != "$start" || { echo "An original 0.5.7.6 process survived: $pid"; exit 1; }
+              fi
+            done < "$RUNNER_TEMP/process-identities-before.txt"
+            echo "PASS all original TD 0.5.7.6 process identities are gone"
+            # The new installer intentionally registers and starts the updated services.
+            for role in simulator server client; do
+              unit="td-$role.service"
+              sudo systemctl is-active --quiet "$unit"
+              sudo systemctl is-enabled --quiet "$unit"
+              pid=$(sudo systemctl show "$unit" -p MainPID --value)
+              test "$pid" -gt 1
+              sudo grep -Fxq "0::/system.slice/$unit" "/proc/$pid/cgroup"
+            done
+            pgrep -u tduser -af '/usr/lib/TD-' | tee "$RUNNER_TEMP/running-after.txt"
+            while read -r pid cmd; do
+              case "$cmd" in
+                *'/usr/lib/TD-Simulator/'*) role=simulator ;;
+                *'/usr/lib/TD-Server/'*) role=server ;;
+                *'/usr/lib/TD-Client/'*) role=client ;;
+                *) echo "Unexpected TD process: $pid"; exit 1 ;;
+              esac
+              sudo grep -Fxq "0::/system.slice/td-$role.service" "/proc/$pid/cgroup"
+            done < "$RUNNER_TEMP/running-after.txt"
+            echo "PASS new TD services are active, enabled, and all TD workers are supervised"
             test "$(sudo stat -c '%U %a' /usr/sap/trans)" = "tduser 700"
             echo "PASS /usr/sap/trans (made by hand) is left as it was"
           else
@@ -298,9 +328,36 @@ jobs:
       - name: After the upgrade - same records, apps start again, same administrator password
         if: ${{ matrix.mode == 'upgrade' }}
         run: |
-          # Test only: the package replaced the trust file with the official key; the throwaway authority is trusted again.
+          # Test only: the package contains the official key; load the throwaway
+          # test authority BEFORE restarting the test services (licensing caches it).
+          for role in client server simulator; do sudo systemctl stop "td-$role.service"; done
           jq -r .publicAuthority "$RUNNER_TEMP/migration/expected.json" | jq '{version:1,authorities:[.]}' | sudo tee "$(dpkg -L td-server | grep '/server/license-public.json$')" >/dev/null
-          sudo -u tduser -H env PATH="$PATH" node /tmp/td-tests/test-0576-linux-installed.cjs verify-upgrade /tmp/td-upgrade
+          for role in simulator server client; do sudo systemctl start "td-$role.service"; done
+          sudo -u tduser -H env PATH="$PATH" TD_TEST_MANAGED_UPGRADE=1 node /tmp/td-tests/test-0576-linux-installed.cjs verify-upgrade /tmp/td-upgrade
+          # Real repeated install: must preserve running process identities.
+          for role in simulator server client; do sudo systemctl show "td-$role.service" -p MainPID --value; done > "$RUNNER_TEMP/pids-before-repeat"
+          sudo bash "$RUNNER_TEMP/new/installer/install-transport-desk.sh" --install --user tduser --packages /home/tduser/Downloads | tee "$RUNNER_TEMP/repeat.log"
+          grep -q 'REPEAT INSTALL PASSED' "$RUNNER_TEMP/repeat.log"
+          for role in simulator server client; do sudo systemctl show "td-$role.service" -p MainPID --value; done > "$RUNNER_TEMP/pids-after-repeat"
+          cmp "$RUNNER_TEMP/pids-before-repeat" "$RUNNER_TEMP/pids-after-repeat"
+          echo "PASS repeat install did not restart services"
+          # Real uninstall and reinstall, same installer, same TD account; keep settings/licence.
+          sudo sha256sum /home/tduser/.transportdesk-cs/runtime.json /home/tduser/.transportdesk-client/runtime.json /home/tduser/.transportdesk-cs/data/activation.json > "$RUNNER_TEMP/retained-hashes"
+          sudo bash "$RUNNER_TEMP/new/installer/install-transport-desk.sh" --uninstall-plan --user tduser --packages /home/tduser/Downloads
+          sudo bash "$RUNNER_TEMP/new/installer/install-transport-desk.sh" --uninstall --confirm-remove --user tduser --packages /home/tduser/Downloads | tee "$RUNNER_TEMP/uninstall.log"
+          grep -q 'UNINSTALL COMPLETE' "$RUNNER_TEMP/uninstall.log"
+          for role in server client simulator owner; do
+            test "$(dpkg-query -W -f='${db:Status-Status}' "td-$role" 2>/dev/null || true)" != installed
+            test ! -e "/etc/systemd/system/td-$role.service"
+          done
+          sudo sha256sum -c "$RUNNER_TEMP/retained-hashes"
+          sudo bash "$RUNNER_TEMP/new/installer/install-transport-desk.sh" --install --user tduser --packages /home/tduser/Downloads | tee "$RUNNER_TEMP/reinstall.log"
+          grep -q 'SERVICE ADOPTION COMPLETE' "$RUNNER_TEMP/reinstall.log"
+          sudo sha256sum -c "$RUNNER_TEMP/retained-hashes"
+          for role in simulator server client; do sudo systemctl is-active --quiet "td-$role.service"; done
+          echo "PASS uninstall/reinstall preserved TD settings and licensing and restored healthy services"
+          # Stop through systemd so later independent fresh-user tests can use the ports.
+          for role in client server simulator; do sudo systemctl stop "td-$role.service"; done
       - name: Each app opens from its menu entry as the ordinary account (no root)
         run: |
           for p in td-server td-client td-simulator td-owner; do
