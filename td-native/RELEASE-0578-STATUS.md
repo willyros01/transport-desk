@@ -75,3 +75,9 @@ the native graphical test still needs CI. No production installer code
 changed. Desktop run 52411623666 passed the Linux regression/WebKit gate
 and both network-recovery jobs. Its Mac job was cancelled before executing
 steps, and Windows was still running at the time of this checkpoint.
+
+19:25 EST update: Windows completed successfully in run 52411623666;
+the four installers and manuals are present. Mac job 162131760921 was
+cancelled without any step logs. Switch the default native Mac runner
+to macos-27 (the successful 0.5.7.7 run 51464371070 used xcode-27-arm64).
+No production source is changed by the alternate runner selection.
