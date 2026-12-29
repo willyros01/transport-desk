@@ -7,11 +7,11 @@ on:
     inputs:
       mac_runner:
         type: string
-        default: macos-27
+        default: xcode-27
         description: GitHub Mac for the Mac jobs (0.5.7.8 - started on two Mac kinds at once; the one that gets a Mac first is kept)
 concurrency:
   # One group per Mac kind, never cancelled by a later start (two builds may run side by side).
-  group: td-desktop-${{ github.ref }}-${{ (inputs.mac_runner || 'macos-27') }}
+  group: td-desktop-${{ github.ref }}-${{ (inputs.mac_runner || 'xcode-27') }}
   cancel-in-progress: false
 permissions:
   contents: read
@@ -231,7 +231,7 @@ jobs:
         run: scripts/test-windows-shortcuts.ps1 -Installers release-stage -Previous "$env:RUNNER_TEMP/previous" -Version 0.5.7 -PreviousVersion 0.5.7
   mac_universal:
     name: mac_universal
-    runs-on: ${{ inputs.mac_runner || 'macos-27' }}
+    runs-on: ${{ inputs.mac_runner || 'xcode-27' }}
     needs: [linux_amd64, network_recovery]
     timeout-minutes: 180
     defaults:
