@@ -18,7 +18,7 @@ mkdir -p "$shots"; chmod 777 "$shots"
 display=:77
 home=$(getent passwd "$user" | cut -d: -f6)
 downloads="$home/Downloads"
-as_user() { sudo -u "$user" -H env PATH=/usr/sbin:/usr/bin:/sbin:/bin DISPLAY=$display HOME="$home" XDG_RUNTIME_DIR="/tmp/xdg-$user" "$@"; }
+as_user() { sudo -u "$user" -H env PATH=/usr/sbin:/usr/bin:/sbin:/bin DISPLAY=$display HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" XDG_DATA_HOME="$home/.local/share" XDG_RUNTIME_DIR="/tmp/xdg-$user" "$@"; }
 shot() { DISPLAY=$display import -window root "$shots/install-$desktop-$1.png" 2>/dev/null || true; }
 fail() { echo "FAIL: $*"; shot failure; cat "$home/.cache/transport-desk/install.log" 2>/dev/null || true; exit 1; }
 mkdir -p "/tmp/xdg-$user"; chown "$user" "/tmp/xdg-$user"; chmod 700 "/tmp/xdg-$user"
@@ -93,10 +93,26 @@ for i in $(seq 1 60); do
   sleep 1
 done
 [ -n "$term" ] || fail "no terminal window opened"
-focus "$term"; as_user xdotool key 1 Return
-for i in $(seq 1 30); do grep -q "Administrator permission is required" "$log" 2>/dev/null && break; sleep 1; done
-grep -q "Administrator permission is required" "$log" || fail "the installer did not ask for the password"
+# GNOME opens the terminal before the shell is ready, and Xfwm may leave keyboard
+# focus on the file manager. Wait, click the terminal content, verify active window,
+# and submit option 1 through actual keyboard input. Never send it after sudo starts.
 echo "Terminal window $term: $(as_user xdotool getwindowname "$term" 2>/dev/null) / $(as_user xprop -id "$term" WM_CLASS 2>/dev/null)"
+sleep 3
+for attempt in 1 2 3; do
+  grep -q "Administrator permission is required" "$log" 2>/dev/null && break
+  focus "$term"
+  as_user xdotool mousemove --window "$term" 100 160 click 1
+  sleep 1
+  active=$(as_user xdotool getactivewindow 2>/dev/null || true)
+  echo "Select install attempt $attempt: active window $active (terminal $term)"
+  [ "$active" = "$term" ] || continue
+  shot "3-menu-$attempt"
+  as_user xdotool type --clearmodifiers --delay 80 '1'
+  sleep 0.3
+  as_user xdotool key --clearmodifiers Return
+  for i in $(seq 1 10); do grep -q "Administrator permission is required" "$log" 2>/dev/null && break 2; sleep 1; done
+done
+grep -q "Administrator permission is required" "$log" || fail "the installer did not ask for the password"
 sleep 2
 # Type the password into the terminal once it has the keyboard; check that the installer went on, try again if not.
 for attempt in 1 2 3; do

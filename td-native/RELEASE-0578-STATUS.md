@@ -60,3 +60,18 @@ restore regressions and the strengthened browser regression passed
 locally (Chromium; local WebKit lacks GTK dependencies). Native CI
 still must pass the required WebKit test, full native acceptance and
 package checks before restricted Cuberoot publication.
+
+## Installed acceptance repair — 2026-12-28 19:22 EST
+Candidate 3076af2121d8b58b7dcc9118b48fd2616fd30aad: Linux run
+52411623494 built both architectures and the Mac lab backup successfully.
+The GNOME installed-acceptance job failed before entering sudo; its screenshot
+shows the installer at the untouched option 1/2/3 menu. The test now waits
+for terminal readiness, clicks the terminal content, verifies the active
+window and types the choice with a bounded retry, stopping as soon as the
+real sudo prompt is logged. The test user's XDG directories are explicit.
+The acceptance matrix no longer cancels other desktop cases on one failure.
+Bash syntax and a mocked wrong-focus/expected-focus path passed locally;
+the native graphical test still needs CI. No production installer code
+changed. Desktop run 52411623666 passed the Linux regression/WebKit gate
+and both network-recovery jobs. Its Mac job was cancelled before executing
+steps, and Windows was still running at the time of this checkpoint.

@@ -178,7 +178,7 @@ jobs:
     # Runs after the Linux build also when the Mac backup comes from an earlier run (mac_lab_backup skipped).
     if: ${{ !cancelled() && needs.linux.result == 'success' && (needs.mac_lab_backup.result == 'success' || needs.mac_lab_backup.result == 'skipped') }}
     strategy:
-      fail-fast: true
+      fail-fast: false # finish every desktop acceptance test; report all independent failures
       matrix:
         include:
           - runner: ubuntu-24.04
